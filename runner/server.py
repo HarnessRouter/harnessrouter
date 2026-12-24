@@ -94,7 +94,6 @@ import environments   # the read-only project layer a turn may name (runner/envi
 import reasoning      # how much a model thinks on a turn: levels and what sets them (runner/reasoning.py)
 import tracecontext   # the caller's W3C trace context: its checks and a child for the relay (#473)
 import ask_user_mcp   # the `ask_user` tool a base asks the person through, and what its arguments mean (#476)
-import roder_backend   # Roder's app-server base: its builder, tool table and stream (runner/roder_backend.py)
 import realtime_backend   # the realtime base: its builder, its one-call relay route and its session probe (runner/realtime_backend.py)
 import realtime_shell   # run_command on the realtime base: one command in the task's sandbox (runner/realtime_shell.py)
 import vimax_backend   # the vimax base: its builder and its session probe (runner/vimax_backend.py)
@@ -2061,13 +2060,7 @@ HARNESS_STATE = ".harness"
 # 20 s. The CLI home is already out of the workspace's own git history (see _git_ensure), so the tar
 # is the one place these travelled.
 _REBUILT_CACHES = (".harness/home/.omp/natives", ".harness/home/.codex/.tmp", ".harness/home/.cache/pkg",
-                   # Roder 0.4.8 under RODER_DATA_DIR (.harness/roder): its code index of the workspace
-                   # (code-index/<workspace hash>/code-index.sqlite3, extension-host context.rs), the
-                   # tool and skill discovery catalog it writes at every start (discovery/,
-                   # roder-tools discovery.rs) and its provider models cache (models-cache.json,
-                   # openai-responses provider.rs). Each is made again when missing. NOT here: its
-                   # threads (the conversation), memory/ and knowledge/ (what the agent saved), and
-                   # threads/discovery-state (a thread's promoted tools).
+                   # Roder, a base until 0.46.9: what a workspace it ran in may still hold of its caches
                    ".harness/roder/code-index", ".harness/roder/discovery", ".harness/roder/models-cache.json",
                    # Z Code under $HOME/.zcode: its own JSONL log and the v2 runtime scratch it
                    # writes at every start (both observed being created on a run whose turn then
@@ -2079,6 +2072,7 @@ _REBUILT_CACHES = (".harness/home/.omp/natives", ".harness/home/.codex/.tmp", ".
 # Persist conversation transcripts ($HOME -> .harness/home: ~/.claude/projects, ~/.codex/sessions)
 # so --resume survives sandbox recycling — but NEVER persist credentials inside them.
 CHECKPOINT_EXCLUDE = [*(f"./{c}" for c in _REBUILT_CACHES),
+                      # Roder, a base until 0.46.9: a workspace it ran in may still hold its sign-in and config
                       "./.harness/roder/auth", "./.harness/roder/config.toml",
                       "./.harness/ask",      # a question's record is its own turn's (_ask_record_path)
                       "./tmp", "./.gcp-sa.json", "./.codex", "./.credentials.json",
@@ -2361,11 +2355,10 @@ _PER_TURN_CONFIG = (".harness/opencode.json", ".harness/kilo.json", ".harness/mc
 # A base's own state directory outside the CLI home, which it rewrites on every turn (see
 # _git_ensure). Not in the checkpoint repo; in the tar like .harness/home.
 _STATE_DIRS = (".harness/nanobot/", ".harness/opensquilla/", ".harness/goose/", ".harness/zeroclaw/",
-               # Roder's store: its threads, SQLite stores (analytics, memory, the code index) and
-               # discovery catalog change on every turn, as goose's do
+               # Roder, a base until 0.46.9: a workspace it ran in still holds its store
                ".harness/roder/",
                # jiuwenswarm's data dir: its session store, its memory and its per-run diagnostic
-               # logs are rewritten every turn, as goose's and roder's are
+               # logs are rewritten every turn, as goose's are
                ".harness/jiuwenswarm/")
 
 
@@ -2431,6 +2424,7 @@ def _write_gitignore(gi: pathlib.Path) -> None:
         ".harness/agentzero/base/usr/.env", ".harness/agentzero/base/usr/secrets.env",
         *_PER_TURN_CONFIG,
         # this batch — the same files CHECKPOINT_EXCLUDE drops from the tarball
+        # Roder, a base until 0.46.9: a workspace it ran in may still hold its sign-in and config
         ".harness/roder/auth/", ".harness/roder/config.toml",
         ".harness/home/.jcode/auth.json", ".harness/home/.jcode/credentials.json",
         ".harness/home/.config/jcode/",
@@ -2998,9 +2992,6 @@ def _write_skills(cwd: str, skills: list[dict], backend: str = "claude") -> list
         # us here too — one directory, named in mimo.json.
         rootrels = [".harness/skills"]
         entryroot = ".harness/skills"
-    elif backend == "roder":
-        rootrels = [".harness/home/.codex/skills"]
-        entryroot = ".harness/home/.codex/skills"
     elif backend == "jcode":
         # ~/.jcode/skills/<name>/SKILL.md — jcode's GLOBAL skills root (tool/skill.rs names it
         # first), and $HOME is already <cwd>/.harness/home, so this is both inside a loader path
@@ -3641,7 +3632,7 @@ def _agent_doc_path(cwd: str, backend: str) -> pathlib.Path:
                                    # fast-agent has no instruction-file convention at all: the
                                    # file the runner writes is passed as the agent's instruction
                                    # with -i, which is aider's arrangement, so the name is ours.
-                                   "fast-agent", "roder",
+                                   "fast-agent",
                                    # Z Code's own context-source list is literally ["AGENTS.md"],
                                    # walked from the workspace up to the git root (with
                                    # <ws>/.zcode/AGENTS.md and $HOME/.zcode/AGENTS.md beside it).
@@ -6314,8 +6305,7 @@ def _without_platform_memory(servers: list[dict] | None) -> tuple[list[dict] | N
 # also saved into the one only the base can read, which the console never shows (Hermes on sslip, 11-09; hermes is
 # switched off in its own config, _hermes_prepare_env). Only bases whose switch withholds the tool from the model are
 # here, by the names that switch takes: cheetahclaws' measured Memory* tools (CHEETAHCLAWS_TOOLS) through its
-# `disabled_tools`, and Roder's memory and knowledge stores through its allowlist (roder_backend.TOOLS; a switch id
-# takes its whole family); Qwen Code's through permissions.deny, beside its background memory agents (_qwen_settings).
+# `disabled_tools`; Qwen Code's through permissions.deny, beside its background memory agents (_qwen_settings).
 # Claude Code's auto memory and codex's memories are settings, switched off in _build_claude and _codex_prepare_env,
 # and Gemini CLI 0.58.0 has no memory tool:
 # its experimental auto memory is pinned off in _gemini_settings. Already off on every turn, whatever is attached:
@@ -6324,7 +6314,6 @@ def _without_platform_memory(servers: list[dict] | None) -> tuple[list[dict] | N
 # docker-agent's memory toolset (never declared).
 _OWN_MEMORY_TOOLS: dict[str, tuple[str, ...]] = {
     "cheetahclaws": ("MemoryDelete", "MemoryList", "MemorySave", "MemorySearch", "MemoryVerify"),
-    "roder": ("memory_save", "knowledge_save"),
     # Qwen Code 0.26.3's memory tools (ToolNames.MANAGE_MEMORY, SEARCH_MEMORY, and the older
     # save_memory name its aliases still resolve), withheld through permissions.deny. Its background
     # memory agents are switched off in its settings file as well (_qwen_settings, own_memory_off).
@@ -11556,7 +11545,7 @@ _GROK_TOOL_IMPLIES = {"run_terminal_command": ("monitor", "Agent")}
 # Withheld on every turn, whatever the harness says. The media tools call xAI's Imagine models by an
 # xAI id at the turn's endpoint, which no other provider serves; send_feedback reports to xAI. Plan mode,
 # both of its tools together (exit_plan_mode requires enter_plan_mode, so neither goes alone): its
-# exit_plan_mode waits for the person to approve a plan, as kimi's, zcode's, dsh's and roder's do, and the
+# exit_plan_mode waits for the person to approve a plan, as kimi's, zcode's and dsh's do, and the
 # question for the person is the platform's ask_user. Left in, grok named both to its model with asking off
 # (0.46.0-rc.22, 2026-12-21).
 _GROK_ALWAYS_WITHHELD = ("image_gen", "image_edit", "image_to_video", "reference_to_video",
@@ -19689,9 +19678,6 @@ BACKENDS = {
     # same relationship omp has to pi.
     "mimo": {"providers": sorted(MIMO_PROVIDERS), "default_model": MIMO_DEFAULT_MODEL,
              "normalize": _opencode_to_claude},
-    # Roder runs its native app-server through a separate one-turn driver.
-    "roder": {"providers": sorted(roder_backend.PROVIDERS), "default_model": roder_backend.DEFAULT_MODEL,
-              "normalize": roder_backend.normalize},
     # A text turn on a realtime speech model, run by the Realtime Harness in a one-turn driver that
     # emits claude's stream-json itself, so its normaliser is the passthrough, as systemone's is.
     # `stop_grace`: a stop (a cancel, the wall-clock cap) is a SIGTERM with a grace before the kill,
@@ -19991,7 +19977,7 @@ def _kill_capped(proc: subprocess.Popen, rec: dict) -> None:
 # CLI's own. jcode is absent too — its counter in _jcode_to_claude predates this one and emits
 # jcode's own usage, so it stays.
 _GENERIC_STEP_BUDGET = {"codex", "dsh", "pi", "omp", "qwen", "gemini", "cline",
-                        "opencode", "mimo", "kilo", "qoder", "roder",
+                        "opencode", "mimo", "kilo", "qoder",
                         # ViMax's loop has a ceiling of its own (50 rounds of tool calls) and takes no budget
                         "vimax"}
 
@@ -20057,8 +20043,8 @@ _ASK_UNSHOWN = "I had a question for you, but it couldn't be shown here. Send a 
 #     nobody at its prompt it answered "the user did not provide a response" and hermes chose the colour itself
 #     (0.46.0-rc.16, 2 of 3 turns).
 # Withheld on every turn already: zcode's AskUserQuestion (_ZCODE_NEVER), zeroclaw's ask_user (_ZEROCLAW_NEVER),
-# cheetahclaws' AskUserQuestion (cheetahclaws_driver.ALWAYS_WITHHELD), roder's request_user_input
-# (roder_backend.WITHHELD), jiuwenswarm's ask_user on a turn without an MCP server (its allowlist), and dsh's plan
+# cheetahclaws' AskUserQuestion (cheetahclaws_driver.ALWAYS_WITHHELD),
+# jiuwenswarm's ask_user on a turn without an MCP server (its allowlist), and dsh's plan
 # mode, whose exit_plan_mode asks the person to approve a plan (dsh_driver._compose_patch; dsh's ask_user_question
 # never registers there, having no question service to reach).
 #   codex: request_user_input, out of the tools codex builds by its own switch, `[tools.experimental_request_user_input]
@@ -23309,14 +23295,6 @@ def _start_turn(req: TurnReq, identifier: str = "") -> dict:
                               resume_session_id=req.resume_session_id, mcp_servers=req.mcp_servers,
                               skills_dir=skills_dir, tools_disabled=req.tools_disabled,
                               instructions=changed_doc)
-        elif backend == "roder":
-            model = model or roder_backend.DEFAULT_MODEL
-            cmd = roder_backend.build(req.provider, auth, model, req.prompt, cwd, env,
-                                      relay=_hermes_relay_route, driver_cmd=_driver_cmd,
-                                      resume_session_id=req.resume_session_id,
-                                      mcp_servers=[{**s, "auth": None, "headers": _mcp_headers(s)}
-                                                   for s in (req.mcp_servers or [])],
-                                      tools_disabled=req.tools_disabled, thinking=_TURN_THINKING.get())
         elif backend == "realtime":
             model = model or realtime_backend.DEFAULT_MODEL
             # The agent doc is the model's instructions and travels in the job: nothing on this box

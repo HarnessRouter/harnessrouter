@@ -25,7 +25,7 @@ DEFAULTS = {
     "omp": "gpt-6.1-sol", "goose": "gpt-6.1-sol", "kilo": "gpt-6.1-sol", "mimo": "gpt-6.1-sol",
     "jcode": "claude-sonnet-5.5", "opensquilla": "claude-sonnet-5.5", "nanobot": "claude-sonnet-5.5", "zeroclaw": "claude-sonnet-5.5",
     "vibe": "claude-sonnet-5.5", "docker-agent": "claude-sonnet-5.5", "fast-agent": "claude-sonnet-5.5", "dcode": "gpt-6.1-sol",
-    "roder": "gpt-6.1-sol", "systemone": "jev-latest", "qoder": "ultimate",
+    "systemone": "jev-latest", "qoder": "ultimate",
     "realtime": "gpt-realtime-2.1",
     "vimax": "gpt-5.5",
     # zcode and jiuwenswarm (0.44.0): claude-sonnet-5.5, measured (never gpt-5.4)
@@ -86,7 +86,7 @@ def test_it_is_offered_where_qwen3_8_max_is_and_on_fast_agent():
     # and vimax, whose own column ran it (2026-12-08, Vercel)
     assert len(new_bases) == 29 and {"fx", "vimax"} <= new_bases
     # still-qualifying bases and the vendor-locked ones are left alone
-    for base in ("roder", "codex", "claude", "gemini", "systemone", "qoder"):
+    for base in ("codex", "claude", "gemini", "systemone", "qoder"):
         assert NEW not in gw._MODEL_CATALOG[base]["models"], base
 
 

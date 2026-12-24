@@ -4,7 +4,7 @@ With both, an agent kept things in two places, and one of them was the base's pr
 Hermes agent with platform memory also ran Hermes's built-in memory tool, once failing silently ("Unknown action
 'None'") and once saving into Hermes's own store, which the console never shows. So when a turn's MCP servers carry
 the gateway's memories server, each base whose own memory the runner can switch off has it off: Hermes in its
-config (its `memory` and `session_search` toolsets, and the store behind them), cheetahclaws and Roder through the
+config (its `memory` and `session_search` toolsets, and the store behind them), cheetahclaws through the
 switch that withholds a tool from the model. A turn without platform memory keeps the base as it was."""
 import json
 import pathlib
@@ -74,11 +74,6 @@ def started(tmp_path, monkeypatch):
         return ["true"]
     monkeypatch.setattr(server, "_build_cheetahclaws", cheetah)
 
-    def roder(*a, **k):
-        got["tools_disabled"] = list(k.get("tools_disabled") or [])
-        return ["true"]
-    monkeypatch.setattr(server.roder_backend, "build", roder)
-
     def start(backend: str, servers: list[dict], tools_disabled=None, provider="openai-api"):
         got.clear()
         ws = tmp_path / f"ws-{backend}-{len(servers)}"
@@ -108,21 +103,10 @@ def test_a_cheetahclaws_turn_with_platform_memory_withholds_its_memory_tools(sta
     assert got["tools_disabled"] == ["Bash"]
 
 
-def test_a_roder_turn_with_platform_memory_withholds_its_memory_and_knowledge_stores(started, tmp_path):
-    got, _ = started("roder", [GATEWAY_MEMORIES], provider="openai")
-    assert {"memory_save", "knowledge_save"} <= set(got["tools_disabled"])
-    # what those switch ids do to Roder's own allowlist: every tool of both families is gone, nothing else is
-    allowed = set(server.roder_backend.allowlist(got["tools_disabled"]))
-    assert not allowed & set(server.roder_backend.TOOLS["memory_save"] + server.roder_backend.TOOLS["knowledge_save"])
-    assert {"read_file", "exec_command"} <= allowed
-    got, _ = started("roder", [], provider="openai")
-    assert not {"memory_save", "knowledge_save"} & set(got["tools_disabled"])
-
-
 def test_a_base_whose_memory_is_already_off_or_absent_is_left_as_it_was():
     for backend in ("claude", "codex", "jcode", "grok", "agentzero", "zeroclaw", "nanobot"):
         assert server._own_memory_off(backend, ["X"]) == ["X"]
-    assert server._own_memory_off("roder", ["memory_save"]) == ["memory_save", "knowledge_save"], "never twice"
+    assert server._own_memory_off("qwen", ["save_memory"]).count("save_memory") == 1, "never twice"
     assert json.dumps(server._OWN_MEMORY_TOOLS)          # names only, nothing else rides on it
 
 

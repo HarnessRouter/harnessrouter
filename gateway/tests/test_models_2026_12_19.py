@@ -96,7 +96,7 @@ def test_no_base_refuses_them_and_only_the_harnessrouter_responses_route_refuses
     for gone in gw._NOT_OFFERED.values():
         assert not set(NEW) & set(gone)
     refusing = {k for k, v in gw._CHANNEL_REFUSES.items() if set(NEW) & set(v)}
-    assert refusing == {("harnessrouter", "dcode"), ("harnessrouter", "roder")}
+    assert refusing == {("harnessrouter", "dcode")}
     for k in refusing:
         assert HELIUM in gw._CHANNEL_REFUSES[k] and HYDROGEN in gw._CHANNEL_REFUSES[k]
         assert GLIMMER not in gw._CHANNEL_REFUSES[k]

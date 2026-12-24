@@ -360,9 +360,10 @@ def test_mem0_gives_what_is_standing_and_nothing_else(wired, make):
     assert [x["id"] for x in out["records"]] == ["a"] and out["tokens"] > 0 and out["truncated"] is False
 
 
-def test_mem0_reads_a_copy_in_a_scope_of_its_own_and_its_facts_are_about_what_it_linked(wired):
+def test_mem0_reads_a_copy_in_a_scope_of_its_own_and_its_facts_are_about_what_it_linked(wired, monkeypatch):
     """What an agent states is kept as stated (infer off); Mem0 also reads a copy (infer on) as agent hr_read, so its
     merging never touches the stated record, and links each fact it draws to the names in it."""
+    monkeypatch.setattr(memory_mem0, "COPY_CHECKS_S", (0, 0))
     stated = {"id": "s1", "user_id": "m", "memory": "Caroline went to a support group.", "metadata": memory_mem0.Mem0._meta({"type": "note"}, WRITER)}
     drawn = {"id": "f1", "user_id": "m", "memory": "Caroline attended an LGBTQ support group",
              "metadata": memory_mem0.Mem0._meta({"type": "fact", "references": [{"rel": "derived_from", "memory_id": "m", "record_id": "s1"}]}, {"kind": "provider", "id": "mem0"})}

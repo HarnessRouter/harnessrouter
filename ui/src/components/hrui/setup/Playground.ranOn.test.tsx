@@ -6,10 +6,11 @@ import type { CustomHarness, ModelCatalog } from '@/lib/harness';
 import { service } from '../memories/fixtures';
 
 const MSGS = [{ role: 'user', text: 'Hi, it is Dana. I prefer written steps.' }, { role: 'assistant', blocks: [], files: [], status: 'done' }];
+const mockTarget: { backend: string | null } = { backend: null };
 jest.mock('@/lib/conversation', () => ({
   isInternalOutput: () => false,
   useHarnessBus: () => {},
-  useConversationTurn: () => ({
+  useConversationTurn: (o: { target: { backend: string | null } }) => ({ ...(mockTarget.backend = o.target.backend, {}),
     msgs: MSGS, busy: false, stopping: false, liveSessionId: 'hsess_1',
     send: () => Promise.resolve(true), stop: () => {}, setMsgs: () => {}, loadFailed: false, reload: () => {},
   }),
@@ -82,4 +83,12 @@ test('the key listed, a turn that does not say, and a list that does not say: no
   act(() => root.unmount()); root = createRoot(el);
   await open({ model: 'gpt-5.4', ran_on: { provider: 'openrouter' } }, {});
   expect(line()).not.toContain('Ran on');
+});
+
+test('a message on a setup whose base left the catalog still goes to the server, which says why it cannot run', async () => {
+  // with no backend named, the conversation drops a message without a word (lib/conversation.ts send)
+  const gone = { ...H, base: 'gonebase', baseLabel: 'Gone Base' } as CustomHarness;
+  await act(async () => { root.render(<Playground r={rowOf(gone, 'Gone Base', [], false)} onRan={() => {}} onBorn={() => {}} onPreview={() => {}} slot={{ key: 'k', resume: null }} />); });
+  await flush();
+  expect(mockTarget.backend).toBe('gonebase');
 });

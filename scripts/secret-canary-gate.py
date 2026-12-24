@@ -543,7 +543,7 @@ def main() -> int:
     items = b.get("data") or b.get("bases") or []
     only = {x for x in args.only.split(",") if x}
     items = [x for x in items if (not only or x.get("id") in only)]
-    # An opt-in base this instance doesn't hold (status "not_installed", e.g. roder outside HR_BACKENDS)
+    # An opt-in base this instance doesn't hold (status "not_installed", e.g. vimax outside HR_BACKENDS)
     # has no session to read: named, not run. Every DEFAULT base is held to installing by the release
     # gate's own step before this one, so a default base that failed to install never reaches here as
     # a quiet skip.

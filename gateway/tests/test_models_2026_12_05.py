@@ -84,7 +84,7 @@ def test_it_leads_the_open_weight_qwens_in_the_order_and_nowhere_is_it_withheld(
     assert not any(NEW in gone for gone in gw._NOT_OFFERED.values())
     for pair, refused in gw._CHANNEL_REFUSES.items():
         assert (NEW in refused) == (SIB in refused), pair
-    for base in ("codex", "claude", "gemini", "roder", "systemone", "qoder", "realtime"):
+    for base in ("codex", "claude", "gemini", "systemone", "qoder", "realtime"):
         assert NEW not in gw._MODEL_CATALOG[base]["models"], base
 
 

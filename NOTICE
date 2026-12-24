@@ -135,11 +135,6 @@ run, by you, under their own licenses:
                               when HR_BACKENDS names it. The console's Z Code mark,
                               ui/public/logos/zcode.png, is that package's own application icon
                               (resources/icon_512x512.png), scaled to 192 px.
-  Roder (roder)               MIT (RoderAI/roder; the 0.4.8 release archive from its GitHub
-                              releases, tag roder/v0.4.8, pinned by version and by the digests
-                              committed in docker/entrypoint.sh). Opt-in: installed only when
-                              HR_BACKENDS names it. No mark of its own is redistributed: the
-                              console falls back to its generic glyph.
   ViMax (vimax)               MIT (HKUDS/ViMax, PyPI vimax; 1.2.0 from PyPI, with its whole
                               dependency tree pinned by version and hash in docker/locks).
                               Opt-in: installed only when HR_BACKENDS names it. The console's

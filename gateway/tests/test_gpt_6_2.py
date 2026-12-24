@@ -25,7 +25,7 @@ DEFAULTS = {
     "omp": "gpt-6.1-sol", "goose": "gpt-6.1-sol", "kilo": "gpt-6.1-sol", "mimo": "gpt-6.1-sol",
     "jcode": "claude-sonnet-5.5", "opensquilla": "claude-sonnet-5.5", "nanobot": "claude-sonnet-5.5", "zeroclaw": "claude-sonnet-5.5",
     "vibe": "claude-sonnet-5.5", "docker-agent": "claude-sonnet-5.5", "fast-agent": "claude-sonnet-5.5", "dcode": "gpt-6.1-sol",
-    "roder": "gpt-6.1-sol", "systemone": "jev-latest", "qoder": "ultimate",
+    "systemone": "jev-latest", "qoder": "ultimate",
     # jiuwenswarm arrived after the 6.2 line, and its default is the newest Sol (never gpt-5.4):
     # gpt-6.2-sol takes function tools on its chat route through a translating aggregator and the
     # HarnessRouter API, and the pass-through channels grey it (_CHANNEL_REFUSES).
@@ -79,7 +79,7 @@ def test_each_is_offered_exactly_where_its_predecessor_is():
     for base, cat in gw._MODEL_CATALOG.items():
         models = cat["models"]
         if base in gw._STILL_QUALIFYING:
-            # offers only what it has run so far (roder: gpt-6.1-sol alone); the line is not offered, but for the
+            # offers only what it has run so far; the line is not offered, but for the
             # one its own column ran: vimax passed all five scenarios on gpt-6.2-sol (2026-12-08, Vercel)
             ran = {SOL} if base == "vimax" else set()
             assert {ASTRA, SOL} & set(models) == ran, base
@@ -107,8 +107,6 @@ def test_the_bases_that_offer_them():
     assert astra == {b for b, c in measured.items() if "gpt-6-astra" in c["models"]}
     assert astra < sol
     assert not (astra & set(gw.CHAT_ONLY_BACKENDS))
-    # roder qualifies on its one model and is left as it is
-    assert gw._MODEL_CATALOG["roder"]["models"] == ["gpt-6.1-sol"]
 
 
 def test_astra_is_responses_only_and_sol_is_not():

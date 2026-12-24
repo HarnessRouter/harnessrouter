@@ -31,7 +31,7 @@ PROVIDERS = ("anthropic", "bedrock", "openai", "azure-foundry", "openrouter", "t
              "google", "typesafe", "qoder")
 SIB_BASES = 27   # every cross-vendor base but vibe, where v4.1-flash is off for its own answer
 BASES = 28       # those and vibe
-NOT_ON = {"codex", "claude", "gemini", "qoder", "realtime", "roder", "systemone", "vimax"}
+NOT_ON = {"codex", "claude", "gemini", "qoder", "realtime", "systemone", "vimax"}
 # ViMax offers only what its own columns measured (only-reliable, 2026-10-12): it has v4.1-flash, and this one waits for
 # a ViMax run (docs/support-matrix-notes.md, "0.46.0: ViMax qualification")
 UNMEASURED = {"vimax"}
