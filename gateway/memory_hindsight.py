@@ -316,17 +316,21 @@ class Hindsight(mp.Provider):
         return PREFIX + doc_id[len(COPY):] if doc_id.startswith(COPY) else doc_id
 
     async def _read_copy(self, mid: str, rid: str, record: dict, replace: bool = False) -> None:
-        """Hindsight reads what was stated as it reads anything it is given, in the background. A copy not taken
-        costs what Hindsight would have learned from it, never the record."""
+        """Hindsight reads what was stated as it reads anything it is given, in the background. A first copy not taken costs
+        what Hindsight would have learned from it, never the record. One that replaces another must be taken: the old
+        one's facts would stay active beside the new words."""
         said = mp.said(record)
         if not said.strip():
             return
         item = {"content": said, "document_id": self._copy_of(rid), "tags": ["t:read"], "metadata": {"hr_read": rid}, **_stamp(record),
                 **({"update_mode": "replace"} if replace else {})}
         try:
-            await self._call("POST", self._bank(mid) + "/memories", body={"async": True, "items": [item]})
+            r = await self._call("POST", self._bank(mid) + "/memories", body={"async": True, "items": [item]})
+            if replace and r.status_code != 200:
+                raise HindsightUnavailable("the revision was not taken to be read")
         except mp.MemoryError:
-            pass
+            if replace:
+                raise
 
     async def _unit_ids(self, mid: str, need=()) -> dict[str, str]:
         """Each fact of the bank as the record it is read as: a stated record's own fact is that record (its document),
@@ -363,7 +367,8 @@ class Hindsight(mp.Provider):
         return r.json() if r.status_code == 200 else None
 
     async def _units_of(self, mid: str, rid: str) -> list[dict]:
-        """Every fact of one document, or an error: a forget closes each of them, so a part never passes for the whole."""
+        """Every fact of one document, or an error: a forget closes each of them, so a part never passes for the whole. A document the
+        bank doesn't know answers 200 with total 0, so a record without a copy has none; 404 is the bank itself missing."""
         out: dict[str, dict] = {}
         read = 0
         while True:
@@ -371,7 +376,9 @@ class Hindsight(mp.Provider):
             if r.status_code != 200:
                 raise HindsightUnavailable(f"HTTP {r.status_code}")
             doc = r.json() or {}
-            items, total = doc.get("items") or [], int(doc.get("total") or 0)
+            items, total = doc.get("items") or [], doc.get("total")
+            if type(total) is not int:                 # without it a part can't be told from the whole
+                raise HindsightUnavailable("a record's facts came without their number")
             read += len(items)
             out.update((str(u["id"]), u) for u in items)
             if len(out) >= total:
@@ -475,13 +482,15 @@ class Hindsight(mp.Provider):
             version = cur["version"] + 1
             meta = self._meta(merged, writer, version, kept)
             tags = [f"t:{merged['type']}"] + (["standing"] if merged["attributes"].get("standing") else [])
+            # the copy first: it is replaced only when the words change, so a revision that failed after the record had its new
+            # words was finished by no retry. Now a failure leaves the record as it was, and asking again does both
+            if mp.said(merged) != mp.said(cur):
+                await self._read_copy(mid, rid, merged, replace=True)
             r = await self._call("POST", self._bank(mid) + "/memories", body={"async": False, "items": [
                 {"content": mp.said(merged), "document_id": rid, "metadata": meta, "tags": tags, "strategy": STATED, "update_mode": "replace",
                  **_stamp(merged)}]})
             if r.status_code != 200:
                 raise HindsightUnavailable("the revision was not stored")
-            if mp.said(merged) != mp.said(cur):
-                await self._read_copy(mid, rid, merged, replace=True)
             return self._stated(rid, mp.said(merged), meta, _now(), True)
         if rid.startswith(ENTITY):
             raise mp.MemoryError(422, "memory_unsupported", "Hindsight derives its entities: revise what they came from.")
