@@ -455,3 +455,32 @@ def test_a_continued_turn_points_to_the_file_the_text_is_in(turn, monkeypatch): 
     (turn.ws / "AGENT.md").write_text("House rule.\n")
     turn("openhands", "Rule B.", resume="harness")
     assert "Read it in AGENT.md in the workspace" in said[-1] and "House rule." not in said[-1]
+
+
+def _made(ws, backend, name, text):
+    """What a turn hands back after its agent wrote `name`."""
+    server._write_agent_doc(str(ws), backend, "Rule A.", [])
+    server._collected_at_turn_start(str(ws))
+    (ws / name).write_text(((ws / name).read_text() if (ws / name).exists() else "") + text)
+    (ws / "report.md").write_text(text)
+    out = {f["path"] for f in server._produced_visible(str(ws))}
+    server._produced_ack(str(ws))
+    assert "report.md" in out
+    return name in out
+
+
+def test_an_agent_md_made_on_another_base_is_handed_back(tmp_path):
+    assert _made(tmp_path, "claude", "AGENT.md", "one\n") and _made(tmp_path, "claude", "AGENT.md", "two\n")
+
+
+@pytest.mark.parametrize("backend,name", INSTEAD)
+def test_a_file_that_holds_the_harness_s_instructions_is_not_handed_back(tmp_path, backend, name):
+    (tmp_path / name).write_text("theirs\n")
+    assert not _made(tmp_path, backend, name, "one\n")
+
+
+def test_one_the_agent_makes_is_handed_back_until_the_instructions_are_in_it(tmp_path):
+    assert _made(tmp_path, "openhands", "AGENT.md", "one\n")
+    assert not _made(tmp_path, "openhands", "AGENT.md", "two\n")
+    (tmp_path / "AGENT.md").unlink()
+    assert _made(tmp_path, "claude", "AGENT.md", "three\n")

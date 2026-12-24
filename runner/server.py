@@ -4023,13 +4023,14 @@ _HERMES_DOC_LEAD = "<!-- The harness's instructions -->\n"
 
 
 def _outranking_gone(cwd: str, backend: str) -> bool:
-    """Whether a file this base read instead of AGENTS.md is no longer there. Said once: what the runner remembers of it goes."""
+    """Whether a file this base read instead of AGENTS.md is no longer there. Said once: what the runner remembers of it goes,
+    and of any other base's, so a later file of the name is the person's again."""
     gone = False
-    for n in _OUTRANKING_DOCS.get(backend, ()):
+    for n in (n for names in _OUTRANKING_DOCS.values() for n in names):
         if not os.path.lexists(os.path.join(cwd, n)):
             with contextlib.suppress(OSError):
                 os.unlink(_doc_record_path(cwd, n))
-                gone = True
+                gone = gone or n in _OUTRANKING_DOCS.get(backend, ())
     return gone
 
 
@@ -22429,6 +22430,12 @@ def _collected_at_turn_start(ws: str) -> None:
     _collected_init(ws)
 
 
+def _holds_our_doc(ws: str, path: str) -> bool:
+    """Whether this is a project's own HERMES.md, AGENT.md, ... with the harness's instructions written into it (_OUTRANKING_DOCS).
+    By the runner's record, not by name: on a base that reads no such file, or one the agent made just now, it is a file like any other."""
+    return any(path in names for names in _OUTRANKING_DOCS.values()) and os.path.lexists(_doc_record_path(ws, path))
+
+
 def _produced_keep(status: str, path: str) -> bool:
     # A D in EITHER column is a deletion: porcelain's XY spells one made in the worktree " D", and a
     # leading-D check listed every file the agent deleted after its collection (size 0, GET /file 404).
@@ -22476,7 +22483,7 @@ def _produced_list(ws: str) -> list[dict]:
             i += 1
         if _produced_keep(status, path):
             seen.setdefault(path, status.strip() or "?")
-    keep = set(_without_lo_profiles(list(seen)))
+    keep = {q for q in _without_lo_profiles(list(seen)) if not _holds_our_doc(ws, q)}
     seen = {k: v for k, v in seen.items() if k in keep}
     # mtime rides on each item so a reader can put the newest first: a response carries at most
     # HARNESS_RESP_MAX_FILES of them, and git's path order handed a Mario run its first 24 frames
