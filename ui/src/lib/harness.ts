@@ -461,11 +461,6 @@ export function modelAvailability(backend: string | null | undefined, id: string
 /** The provider of the key a turn on this backend runs this model through; '' when none does or it is not read yet. */
 export const modelRunsOn = (backend: string | null | undefined, id: string): string =>
   (backend && _catalog?.[backend]?.runsOn?.[id]) || '';
-/** The one provider whose key runs this model on every one of these backends that can run it; '' when they differ. */
-export function modelRunsOnAll(backends: string[], id: string): string {
-  const on = new Set(backends.filter((b) => modelAvailable(b, id)).map((b) => modelRunsOn(b, id)));
-  return on.size === 1 ? [...on][0] : '';
-}
 /** The voice models that need a connection this instance does not have, with the kind each needs. */
 export function modelsNeeding(backend: string | null | undefined): { id: string; provider: string }[] {
   return Object.entries((backend && _catalog?.[backend]?.needs) || {}).map(([id, provider]) => ({ id, provider }));

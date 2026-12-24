@@ -720,6 +720,7 @@ function Test({ r, model, brainReady, callVoice = '', voiceShown = '', defaultMo
 /** Codex runs a -codex model only in a task no other model family has used (the service refuses the
  *  switch in words, measured 2026-09-05: such a model runs without its tools there). */
 const codexFamily = (m: string) => (/-codex$/i.test(m.trim()) ? 'codex' : 'gpt');
+const codexOnly = (m: string) => `Codex runs ${m} only in a task no other model has used. Start a new task for it.`;
 function codexBlocked(backend: string | null | undefined, seen: string[], m: string): boolean {
   if (backend !== 'codex' || codexFamily(m) !== 'codex') return false;
   return seen.some((x) => x && codexFamily(x) !== 'codex');
@@ -870,8 +871,6 @@ export function Playground({ r, onRan, slot, onBorn, onPreview, previewKey = nul
     if (resumed && lastVoice) setCallVoice(lastVoice);
   }, []);
 
-  // the key a task on this harness runs through, not the instance's for the model (#696)
-  const keyOf = (m: string) => providerName(modelRunsOn(oob?.backend, m));
   // what the pill and the list call a model; '' is the setup's default, or a past task's own last model
   const nameOf = (m: string) => m || (slot.resume ? 'Same model' : `Harness default${harnessDefault ? ` (${harnessDefault})` : ''}`);
   const cantRun = !!model && modelAvailability(oob?.backend, model) === 'no';
@@ -918,7 +917,8 @@ export function Playground({ r, onRan, slot, onBorn, onPreview, previewKey = nul
   const chooseBrain = (id: string) => { setBrainPick(id); setPop(null); setQ(''); pkRef.current?.focus(); void saveBrain(id); };
   const shownBrains = brains.filter((b) => b.label.toLowerCase().includes(q.trim().toLowerCase()));
   const choose = (m: string) => {
-    if (codexBlocked(oob?.backend, seen, m)) return;
+    // the list only names models: why this one cannot go on here is said when it is chosen
+    if (codexBlocked(oob?.backend, seen, m)) { toast(codexOnly(m)); return; }
     setModel(m);
     // the voice cascades from the model: kept where the model has it, else back on that model's default
     if (callVoice && !modelVoices(oob?.backend, callOn(m)).some((v) => v.id.toLowerCase() === callVoice.toLowerCase())) setCallVoice('');
@@ -974,11 +974,10 @@ export function Playground({ r, onRan, slot, onBorn, onPreview, previewKey = nul
             {shown.length ? shown.map((m) => {
               const no = codexBlocked(oob?.backend, seen, m);
               return (
-                <button key={m} type="button" className={`nw-opt dd-o${m === model ? ' sel' : ''}${no ? ' pg-no' : m && keyOf(m) ? ' two' : ''}`} role="option" aria-selected={m === model} aria-disabled={no || undefined}
-                  title={no ? `Codex runs ${m} only in a task no other model has used. Start a new task for it.` : undefined} onClick={() => choose(m)}>
+                <button key={m} type="button" className={`nw-opt dd-o${m === model ? ' sel' : ''}${no ? ' pg-no' : ''}`} role="option" aria-selected={m === model} aria-disabled={no || undefined}
+                  title={no ? codexOnly(m) : undefined} onClick={() => choose(m)}>
                   <span className="chk">{m === model ? CHECK : null}</span>
                   <b className={m ? 'mono' : undefined}>{nameOf(m)}</b>
-                  {no ? <small>new task only</small> : m && m === defaultModel ? <small>default{keyOf(m) ? ` · your ${keyOf(m)} key` : ''}</small> : m && keyOf(m) ? <small>your {keyOf(m)} key</small> : null}
                 </button>
               );
             }) : (voices.length && shownVoices.length) || modelsNeeding(oob?.backend).length ? null
@@ -993,7 +992,7 @@ export function Playground({ r, onRan, slot, onBorn, onPreview, previewKey = nul
                 const on = b.id === brainNow?.id;
                 return (
                   <button key={b.id} type="button" className={`nw-opt dd-o${on ? ' sel' : ''}`} role="option" aria-selected={on} onClick={() => chooseBrain(b.id)}>
-                    <span className="chk">{on ? CHECK : null}</span><b className={b.label === b.id ? 'mono' : undefined}>{b.label}</b>{b.provider ? <small>your {providerName(b.provider)} key</small> : null}
+                    <span className="chk">{on ? CHECK : null}</span><b className={b.label === b.id ? 'mono' : undefined}>{b.label}</b>
                   </button>
                 );
               })}
