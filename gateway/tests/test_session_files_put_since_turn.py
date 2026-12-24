@@ -123,9 +123,10 @@ async def test_a_file_replaced_after_the_turn_is_the_new_one_everywhere(box):
 
 async def test_a_file_too_large_for_the_cached_pass_is_still_the_new_one(box, monkeypatch):
     monkeypatch.setattr(gw, "_WS_FILE_CAP", 4)
-    await box.turn_ended({"notes.md": b"old, and long"})
+    await box.turn_ended({"notes.md": b"old"})
     await box.put("notes.md", b"newer words")
     assert await box.linked("notes.md") == b"newer words"
+    assert "notes.md" not in await box.shared()          # left out for its size, never the old one in its place
 
 
 async def test_a_put_before_any_turn_saved_the_workspace_is_listed(box):
@@ -164,6 +165,30 @@ async def test_a_copy_kept_without_its_size_is_measured(box):
     assert meta.pop("bytes") == 5
     await gw.BACKING.blob.put(gw.RESP_BLOB_KB, key, json.dumps(meta).encode())
     assert (await box.listed())["old.md"]["bytes"] == 5
+
+
+@pytest.mark.parametrize("cached", [True, False])
+async def test_a_put_whose_copy_cannot_be_read_leaves_the_turns_file(box, monkeypatch, cached):
+    if not cached:
+        monkeypatch.setattr(gw, "_WS_FILE_CAP", 2)           # notes.md is past the cached pass: read on its own
+    await box.turn_ended({"notes.md": b"old", "a.txt": b"a"})
+    await box.put("notes.md", b"newer words")
+    await box.put("only.md", b"never in a turn")
+    for path in ("notes.md", "only.md"):          # kept before its size was, and its bytes are gone
+        key = f"containers/{box.sid}/{backing.app_capture_id(path)}"
+        meta = json.loads(await gw.BACKING.blob.get(gw.RESP_BLOB_KB, key + ".meta"))
+        del meta["bytes"]
+        await gw.BACKING.blob.put(gw.RESP_BLOB_KB, key + ".meta", json.dumps(meta).encode())
+        await gw.BACKING.blob.delete(gw.RESP_BLOB_KB, key)
+    gw._ws_changed(box.sid)
+    files = await box.listed()
+    assert {p: f["bytes"] for p, f in files.items()} == {"a.txt": 1, "notes.md": 3}
+    assert (await gw._container_file_bytes(box.sid, files["notes.md"]["file_id"]))[0] == b"old"
+    assert await box.zipped() == {"a.txt": b"a", "notes.md": b"old"}
+    if cached:
+        assert await box.shared() == {"a.txt": 1, "notes.md": 3}
+    gw._ws_changed(box.sid)
+    assert await box.linked("notes.md") == b"old"
 
 
 async def test_a_put_is_still_there_after_a_restart(box, monkeypatch):

@@ -17170,9 +17170,11 @@ async def _ws_files(sid: str) -> dict[str, bytes] | None:
         return None
     out: dict[str, bytes] = {}
     total = 0
-    for path, cid in since.items():
+    for path, cid in list(since.items()):
         got = await _container_file_bytes(sid, cid)
-        if got and len(got[0]) <= _WS_FILE_CAP and total + len(got[0]) <= _WS_TOTAL_CAP:
+        if got is None:
+            del since[path]                        # it can't be read: the archive's own copy stands
+        elif len(got[0]) <= _WS_FILE_CAP and total + len(got[0]) <= _WS_TOTAL_CAP:
             out[path] = got[0]
             total += len(got[0])
     with tf or contextlib.nullcontext():
@@ -17407,10 +17409,10 @@ async def _container_file_bytes(container_id: str, file_id: str) -> tuple[bytes,
             return data, media, path
         tf = await _workspace_tar(container_id)
         newer = (await _app_writes_since(container_id, tf)).get(path)
-        if newer:
+        if newer and (got := await _container_file_bytes(container_id, newer)) is not None:
             if tf is not None:
                 tf.close()
-            return await _container_file_bytes(container_id, newer)
+            return got                    # one that can't be read leaves the archive's own copy, below
         if tf is None:
             return None
         with tf:
@@ -17492,11 +17494,13 @@ async def session_workspace_files(sid: str, request: Request, changed: bool = Fa
     # hand out the id of a superseded capture and the two routes disagreed about the same file.
     cfile_by_name = await _cfile_by_name(sid, state)
     rows: dict[str, int] = {}
-    for path, cid in since.items():
+    for path, cid in list(since.items()):
         size = sizes.get(path)
         if size is None:                      # a copy from before its size was kept with it
             got = await _container_file_bytes(sid, cid)
-            if got is None:
+            if got is None:                   # it can't be read: the archive's own copy is listed, by its own id
+                del since[path]
+                cfile_by_name.pop(path, None)
                 continue
             size = len(got[0])
         rows[path] = size
