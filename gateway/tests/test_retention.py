@@ -198,6 +198,33 @@ def test_a_turn_s_end_after_its_task_was_deleted_leaves_the_marker(monkeypatch):
         assert run(gw._resp_stored(rid)) == marker and run(gw.BACKING.graph.get(rid, "HarnessResponse")) == entry
 
 
+def test_an_index_entry_the_delete_could_not_write_shows_nothing_and_goes_with_the_sweep(monkeypatch):
+    """The store took the record's marker and not the entry's: what memory said of the turn stays in the old entry, read by
+    no one, until the task's marker goes and takes it along. A delete sent again blanks it at once."""
+    for again in (False, True):
+        sid, rid = _a_session_with_everything()
+        run(gw._turn_memory_note(rid, {"remembered": 0, "records": [], "failed": True, "reason": "about the board numbers"}))
+        real = gw.BACKING.graph.upsert
+
+        async def upsert(label, vid, props, **kw):
+            if label == "HarnessResponse":
+                raise RuntimeError("down")
+            return await real(label, vid, props, **kw)
+        with monkeypatch.context() as m:
+            m.setattr(gw.BACKING.graph, "upsert", upsert)
+            assert run(gw.delete_trace(sid, _Req()))["deleted"] is True
+        assert set(run(gw._resp_stored(rid))) == {"id", "_deleted", "_task_deleted", "_deleted_at"}
+        assert "board" in str(run(gw.BACKING.graph.get(rid, "HarnessResponse")))         # the failure is real
+        assert run(gw._session_turns_data(sid, strict=True))["turns"] == [] and _status(gw._owned_session(_Req(), sid)) == 404
+        if again:
+            run(gw.delete_trace(sid, _Req()))
+            left = {k: x for k, x in run(gw.BACKING.graph.get(rid, "HarnessResponse")).items() if x}
+            assert set(left) == {"id", "org", "session_id", "status", "task_deleted", "deleted_at"}
+        else:
+            assert sid in _sweep(gw._now_ms() + DAY + 1000)["removed"]["sessions"]
+            assert _rows_naming(rid) == [] and _files_naming(rid) == []
+
+
 def test_a_response_s_marker_left_without_its_task_goes_after_30_days():
     sid, rid = _a_session_with_everything()
     run(gw.delete_trace(sid, _Req()))
