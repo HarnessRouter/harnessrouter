@@ -782,6 +782,96 @@ def test_a_delete_keeps_the_end_that_landed_since_it_read(monkeypatch, task):
     asyncio.run(go())
 
 
+async def _restore(rid: str) -> int:
+    """Its restore's answer: 200, or the refusal's status."""
+    from fastapi import HTTPException
+    try:
+        out = await gw.retention_restore(gw.RetentionRestoreBody(kind="responses", id=rid))
+    except HTTPException as e:
+        assert e.detail["message"]
+        return e.status_code
+    assert out == {"kind": "responses", "id": rid, "restored": True}
+    return 200
+
+
+@pytest.mark.parametrize("how", ["task", "erasure"])
+def test_a_removal_that_comes_while_a_response_is_restored_has_the_last_word(monkeypatch, task, replica, how):
+    async def go():
+        going = []
+        await _delete_response(gw, task)
+
+        async def write(real, kb, file_id, data):
+            going.append(asyncio.create_task(GOES[how](replica, task)))
+            await asyncio.sleep(0.3)                              # all the time the removal needs, were it let through
+            return await real(kb, file_id, data)
+        _at_the_store(monkeypatch, task, "put", write)
+        assert await _restore(task) == 200 and going
+        await asyncio.gather(*going)
+        await _gone(task, how, gw, replica)
+    asyncio.run(go())
+
+
+@pytest.mark.parametrize("how", ["task", "erasure"])
+def test_a_restore_after_a_removal_brings_nothing_back(task, how):
+    async def go():
+        await _delete_response(gw, task)
+        await GOES[how](gw, task)
+        assert await _restore(task) == 410
+        await _gone(task, how, gw)
+    asyncio.run(go())
+
+
+def test_a_restore_of_a_deleted_task_s_response_not_removed_yet_brings_nothing_back(task):
+    """The task's delete has marked it and not come to this response: its record still has its content."""
+    async def go():
+        await _delete_response(gw, task)
+        await gw.BACKING.graph.upsert("HarnessSession", "hsess" + task[5:], {"status": "deleted"})
+        before = await _stored(task)
+        assert await _restore(task) == 410
+        assert await _stored(task) == before and await _index(task) == "deleted"
+    asyncio.run(go())
+
+
+def test_a_restore_waits_for_the_turn_s_end_and_keeps_it(monkeypatch, task):
+    async def go():
+        going = []
+        await _delete_response(gw, task)
+
+        async def write(real, kb, file_id, data):
+            going.append(asyncio.create_task(_restore(task)))
+            await asyncio.sleep(0.3)
+            return await real(kb, file_id, data)
+        _at_the_store(monkeypatch, task, "put", write)
+        await _turn_ends(task, "completed")
+        assert [await x for x in going] == [200]
+        assert _whole(await gw._resp_get(task), "completed")
+    asyncio.run(go())
+
+
+def test_a_restore_that_cannot_have_the_record_says_so_and_changes_nothing(monkeypatch, task):
+    async def go():
+        await _delete_response(gw, task)
+        before = await _stored(task)
+        monkeypatch.setattr(gw, "_RESP_STOP_WAIT_S", 0.2)
+        assert await control_store.try_lock(gw._resp_lock_name(task), 15)
+        assert await _restore(task) == 503
+        assert await _stored(task) == before and await _index(task) == "deleted"
+        await control_store.unlock(gw._resp_lock_name(task))
+        assert await _restore(task) == 200
+    asyncio.run(go())
+
+
+def test_a_restore_that_cannot_read_the_record_changes_nothing(monkeypatch, task):
+    async def go():
+        await _delete_response(gw, task)
+        before = await _stored(task)
+        with monkeypatch.context() as m:
+            _record_unread(m, task)
+            assert await _restore(task) == 503
+        assert await _stored(task) == before and await _index(task) == "deleted"
+    asyncio.run(go())
+
+
 # ── what is said ───────────────────────────────────────────────────────────────────────────────────
 
 @pytest.mark.parametrize("why", ["busy", "store", "unread", "refused"])

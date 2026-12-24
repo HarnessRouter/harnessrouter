@@ -14815,17 +14815,26 @@ async def retention_restore(body: RetentionRestoreBody) -> dict:
         raise uhp_error(409, "not_restorable", f"A deleted {kind[:-1].replace('_', ' ')} is removed at once and cannot be restored.", "kind")
     gone = uhp_error(410, "gone", "Nothing deleted with that id is kept.", "id")
     if kind == "responses":
-        raw = await _blob_get(f"responses/{iid}.json", kb=RESP_BLOB_KB) if re.fullmatch(r"[A-Za-z0-9_-]+", iid) else None
-        try:
-            rec = json.loads(raw) if raw else None
-        except ValueError:
-            rec = None
-        if not isinstance(rec, dict) or not rec.get("_deleted"):
+        if not re.fullmatch(r"[A-Za-z0-9_-]+", iid):
             raise gone
-        rec.pop("_deleted", None)
-        rec.pop("_deleted_at", None)
-        await _resp_write(iid, rec)
-        await _vg_upsert("HarnessResponse", iid, {"status": str(rec.get("status") or "completed"), "deleted_at": ""})
+        # held, and read inside: what is written back is never older than a delete's or a turn's own end
+        async with _resp_held(iid, _RESP_STOP_WAIT_S) as hold:
+            try:
+                raw = await _blob_get_or_raise(f"responses/{iid}.json", kb=RESP_BLOB_KB)
+                rec = json.loads(raw) if raw else None
+            except ValueError:
+                rec = None
+            except Exception as e:  # noqa: BLE001
+                raise uhp_error(503, "server_error", "This response could not be read just now. Try again in a moment.") from e
+            if not isinstance(rec, dict) or not rec.get("_deleted") or await _resp_removal_told(str(rec.get("_session_id") or "")):
+                raise gone
+            if not hold.alone():
+                raise uhp_error(503, "server_error", "This response is being changed right now. Try again in a moment.")
+            rec.pop("_deleted", None)
+            rec.pop("_deleted_at", None)
+            if not await _resp_write(iid, rec):
+                raise uhp_error(502, "store_write_failed", "The change could not be saved. Try again in a moment.")
+            await _vg_upsert("HarnessResponse", iid, {"status": str(rec.get("status") or "completed"), "deleted_at": ""})
     elif kind in ("harnesses", "environments"):
         label = "Harness" if kind == "harnesses" else "Environment"
         v = await BACKING.graph.get(iid, label=label)
