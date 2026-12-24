@@ -53,7 +53,7 @@ def test_a_finishing_owner_is_not_settled_from_under(monkeypatch):
     """The session flips to done before its owner has written the checkpoint and the full
     response record; a poller's reconcile in that window used to settle the record 'incomplete'
     and a replica cached that for good. A fresh heartbeat means the owner is alive: leave it."""
-    import asyncio, time
+    import asyncio, json, time
     calls = []
     async def _vertex_get(vid):
         return {"id": vid, "status": "done", "heartbeat": str(time.time() - 5)}
@@ -69,8 +69,11 @@ def test_a_finishing_owner_is_not_settled_from_under(monkeypatch):
         return {"id": vid, "status": "done", "heartbeat": str(time.time() - 10_000)}
     async def _blob_get(*a, **k):
         return None
+    async def _stored(*a, **k):
+        return json.dumps(rec).encode()
     async def _vg_upsert(*a, **k):
         return None
+    monkeypatch.setattr(A, "_blob_get_or_raise", _stored)
     monkeypatch.setattr(A, "_vertex_get", _vertex_get_dead)
     monkeypatch.setattr(A, "_blob_get", _blob_get)
     monkeypatch.setattr(A, "_vg_upsert", _vg_upsert)
@@ -116,6 +119,9 @@ def _sweep(monkeypatch, v, probe_code=404, rec=None, tts=None):
         return dict(rec) if rec else None
     async def _blob_get(*a, **k):
         return None
+    async def _blob_get_or_raise(*a, **k):
+        import json
+        return json.dumps(rec).encode() if rec else None
     async def _blob_put(key, data, **k):
         import json
         stored.update(json.loads(data))
@@ -124,7 +130,7 @@ def _sweep(monkeypatch, v, probe_code=404, rec=None, tts=None):
         return None
     for name, fn in (("_vertex_upsert", _vup), ("_vertex_get", _vget), ("_trace_terminal_status", tts or _tts),
                      ("_sandbox", _sandbox), ("_resp_get", _resp_get), ("_blob_get", _blob_get),
-                     ("_blob_put", _blob_put), ("_vg_upsert", _vg_upsert)):
+                     ("_blob_get_or_raise", _blob_get_or_raise), ("_blob_put", _blob_put), ("_vg_upsert", _vg_upsert)):
         monkeypatch.setattr(A, name, fn)
     settled = asyncio.run(A._reconcile_session(v))
     return settled, writes, stored
@@ -271,18 +277,20 @@ def test_the_record_carries_its_start_to_the_millisecond(monkeypatch):
 def test_the_reason_is_written_only_onto_the_turn_it_was_proved_for(monkeypatch):
     """The session's end reason belongs to its running response. An older orphan of the same
     session settled later must not be told it was interrupted."""
-    import asyncio, time
+    import asyncio, json, time
     v = {"id": "hsess1", "status": "failed", "end_reason": "interrupted",
          "running_response_id": "resp_2", "heartbeat": str(time.time() - 600)}
     async def _vget(sid):
         return dict(v)
     async def _blob_get(*a, **k):
         return None
+    async def _stored(key, **k):
+        return json.dumps({"id": key[10:-5], "status": "running", "_session_id": "hsess1", "output": []}).encode()
     async def _blob_put(*a, **k):
         return True
     async def _vg_upsert(*a, **k):
         return None
-    for name, fn in (("_vertex_get", _vget), ("_blob_get", _blob_get), ("_blob_put", _blob_put),
+    for name, fn in (("_vertex_get", _vget), ("_blob_get", _blob_get), ("_blob_put", _blob_put), ("_blob_get_or_raise", _stored),
                      ("_vg_upsert", _vg_upsert)):
         monkeypatch.setattr(A, name, fn)
     old = asyncio.run(A._reconcile_response("resp_1", {"id": "resp_1", "status": "running",
@@ -350,7 +358,7 @@ def test_a_running_turn_with_no_readable_record_is_scoped_by_its_turn_at(monkeyp
 def test_the_reconcilers_own_hard_cap_is_never_a_bare_failed(monkeypatch):
     """A background poll's reconcile that settles a record past the hard cap gives it the timeout
     error, so a failed task always says why (lifecycle §3)."""
-    import asyncio, time
+    import asyncio, json, time
     long_ago = time.time() - A._sweep_cap_s() - 60
     v = {"id": "hsess1", "status": "running", "turn_status": "running", "heartbeat": str(long_ago),
          "created_at": str(long_ago), "running_response_id": "resp_1"}
@@ -360,12 +368,15 @@ def test_the_reconcilers_own_hard_cap_is_never_a_bare_failed(monkeypatch):
         return None
     async def _blob_get(*a, **k):
         return None
+    async def _stored(*a, **k):
+        return json.dumps({"id": "resp_1", "status": "running", "_session_id": "hsess1", "output": [],
+                           "created_at": int(long_ago)}).encode()
     async def _blob_put(*a, **k):
         return True
     async def _vg_upsert(*a, **k):
         return None
     for name, fn in (("_vertex_get", _vget), ("_trace_terminal_status", _tts), ("_blob_get", _blob_get),
-                     ("_blob_put", _blob_put), ("_vg_upsert", _vg_upsert)):
+                     ("_blob_put", _blob_put), ("_blob_get_or_raise", _stored), ("_vg_upsert", _vg_upsert)):
         monkeypatch.setattr(A, name, fn)
     out = asyncio.run(A._reconcile_response("resp_1", {"id": "resp_1", "status": "running", "_session_id": "hsess1",
                                                        "output": [], "created_at": int(long_ago)}))

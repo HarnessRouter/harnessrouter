@@ -297,6 +297,9 @@ def _record_sweep(monkeypatch, vertex: dict, rec: dict):
     async def _blob_get(*a, **k):
         return None
 
+    async def _stored(*a, **k):
+        return json.dumps(rec).encode()
+
     async def _blob_put(key, data, **k):
         stored.update(json.loads(data))
         return True
@@ -308,7 +311,7 @@ def _record_sweep(monkeypatch, vertex: dict, rec: dict):
         raise AssertionError("no runner turn on record: nothing to ask or cancel")
     for name, fn in (("_vertex_upsert", _vup), ("_vertex_get", _vget), ("_trace_terminal_status", _tts),
                      ("_resp_get", _resp_get), ("_blob_get", _blob_get), ("_blob_put", _blob_put),
-                     ("_vg_upsert", _nothing), ("_sandbox", sandbox)):
+                     ("_blob_get_or_raise", _stored), ("_vg_upsert", _nothing), ("_sandbox", sandbox)):
         monkeypatch.setattr(gw, name, fn)
     return asyncio.run(gw._reconcile_session(dict(vertex))), stored
 

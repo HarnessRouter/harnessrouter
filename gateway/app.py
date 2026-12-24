@@ -3997,34 +3997,22 @@ async def _reconcile_response(rid: str, rec: dict) -> dict:
                 capped = True
     if not settled or settled == str(rec.get("status") or ""):
         return rec
-    # RE-READ before persisting: the owning replica may have written the FULL final record
-    # (output + usage) between our earlier read and now — persisting our stale snapshot with a
-    # settled status would permanently clobber that content (the 'response lost until refresh'
-    # bug). Settle the freshest copy; if it's already terminal, the owner won and we write
-    # nothing.
-    try:
-        b = await _blob_get(f"responses/{rid}.json", kb=RESP_BLOB_KB)
-        if b:
-            fresh = json.loads(b)
-            if str(fresh.get("status") or "") in _IDEM_TERMINAL:
-                return fresh
-            rec = fresh
-    except Exception:  # noqa: BLE001
-        pass
-    rec["status"] = settled
-    if settled == "failed" and vs == "failed" and proven:
-        # the sweep proved why (a restart lost the turn, or the hard cap) and wrote it on the session
-        rec["error"] = (_interrupted_error(_interrupted_workspace(v)) if v["end_reason"] == "interrupted"
-                        else _cap_error())
-    elif settled == "failed" and capped and not rec.get("error"):
-        rec["error"] = _cap_error()                # the reconciler's own hard cap: never a bare failed
-    try:
-        _resp_cache_forget(rid)
-        await _blob_put(f"responses/{rid}.json", json.dumps(rec, default=str).encode(), kb=RESP_BLOB_KB)
-        await _vg_upsert("HarnessResponse", rid, {"status": settled})
-    except Exception:  # noqa: BLE001
-        pass
-    return rec
+    def _settle(r: dict) -> None:
+        r["status"] = settled
+        if settled == "failed" and vs == "failed" and proven:
+            # the sweep proved why (a restart lost the turn, or the hard cap) and wrote it on the session
+            r["error"] = (_interrupted_error(_interrupted_workspace(v)) if v["end_reason"] == "interrupted"
+                          else _cap_error())
+        elif settled == "failed" and capped and not r.get("error"):
+            r["error"] = _cap_error()              # the reconciler's own hard cap: never a bare failed
+    # Settled on the record as it is now, not as it was read above: the owning replica may have written the FULL final
+    # record (output + usage) since, and writing over it would clobber that content for good (the 'response lost until
+    # refresh' bug). Already final, the owner won and its record is the answer. Not written now (its end is being
+    # written, or the store is away), nothing is claimed: the next read settles it.
+    fresh = None
+    with contextlib.suppress(Exception):
+        fresh = await _resp_end_if_live(rid, _settle)
+    return fresh or rec
 
 
 async def _reconcile_sweep() -> int:
@@ -7327,13 +7315,7 @@ async def _stop_session(org: str, sid: str, v: dict, rid_hint: str = "") -> tupl
     # even though the session card already said Cancelled.
     if rid:
         try:
-            rec = await _resp_get(rid)
-            if rec and str(rec.get("status") or "") in ("running", "in_progress", "queued", "starting"):
-                rec["status"] = "cancelled"
-                rec.setdefault("_completed_at", time.time())     # the turns feed's completed_at
-                _resp_cache_forget(rid)
-                await _blob_put(f"responses/{rid}.json", json.dumps(rec, default=str).encode(), kb=RESP_BLOB_KB)
-                await _vg_upsert("HarnessResponse", rid, {"status": "cancelled"})
+            await _resp_end_if_live(rid, _resp_stopped)
         except Exception:  # noqa: BLE001
             pass
     _bus_publish(org, str(v.get("harness_id") or ""), str(v.get("member_id") or ""), sid, rid,
@@ -9693,9 +9675,8 @@ async def _input_request_settle(org: str, rid: str, rec: dict, state: str, *, cl
         if claim and not ok:
             return False
     rec["_pending_input"] = {**pend, "state": state}
-    _resp_cache_forget(rid)
     with contextlib.suppress(Exception):
-        await _blob_put(f"responses/{rid}.json", json.dumps(rec, default=str).encode(), kb=RESP_BLOB_KB)
+        await _resp_write(rid, rec)
     return True
 
 
@@ -12795,20 +12776,21 @@ async def _resp_put(rid: str, stored: dict, org: str, sid: str, prev: str | None
     # logged, and the conversation takes the session's current turn from the session itself
     # (_session_turns_data). A blob put answers False for a write the store refused, as well as
     # raising for one it never reached; both are a failed write.
-    body = json.dumps(stored, default=str).encode()
-    for attempt in (1, 2):
-        try:
-            _resp_cache_forget(rid)
-            if await _blob_put(f"responses/{rid}.json", body, kb=RESP_BLOB_KB):
-                break
-            err = "refused"
-        except Exception as e:  # noqa: BLE001
-            err = type(e).__name__
-        if attempt == 2:
-            _turns_reads.bump("record_write_failed")
-            print(f"[turns] the turn's record could not be written resp={rid}: {err}", flush=True)
-        else:
-            await asyncio.sleep(0.3)
+    # The turn's end takes the record first, so a stop never writes what it read before over it (_resp_end_if_live).
+    # It is written whether or not it got it: by then no one who did still writes (_resp_held).
+    async with _resp_held(rid, _RESP_LOCK_S) if status not in _TURN_LIVE else contextlib.nullcontext():
+        for attempt in (1, 2):
+            try:
+                if await _resp_write(rid, stored):
+                    break
+                err = "refused"
+            except Exception as e:  # noqa: BLE001
+                err = type(e).__name__
+            if attempt == 2:
+                _turns_reads.bump("record_write_failed")
+                print(f"[turns] the turn's record could not be written resp={rid}: {err}", flush=True)
+            else:
+                await asyncio.sleep(0.3)
     idx = {"org": org, "session_id": sid, "previous_response_id": prev or "", "status": status,
            "created_at": str(created_at), "store": "1" if store else "0"}
     for attempt in (1, 2):
@@ -12827,15 +12809,113 @@ async def _resp_put(rid: str, stored: dict, org: str, sid: str, prev: str | None
 # immutable until a delete tombstones it. Every open conversation re-reads every turn record of
 # its session on a 4 s poll, so a twenty-turn session cost twenty blob reads per tab per poll and
 # the graph gateway saturated at ~15 open tabs (2026-09-06). Terminal records are served from
-# memory; a running record is still read every time; every writer forgets the key it writes.
+# memory; a running record is still read every time; every write forgets the key once it has landed (_resp_write), and a
+# read under way at that moment keeps nothing: it may hold what was there before.
 _RESP_TERMINAL = {"completed", "failed", "cancelled", "incomplete", "done", "max_turns", "timeout"}
 _RESP_CACHE: "collections.OrderedDict[str, dict]" = collections.OrderedDict()
 _RESP_CACHE_MAX = 4000
+# the reads of a record under way, by its id: one still named here when it ends may be kept
+_RESP_READING: dict[str, set[object]] = {}
 
 
 def _resp_cache_forget(rid: str) -> None:
     _RESP_CACHE.pop(rid, None)
+    _RESP_READING.pop(rid, None)
     _branch_seen_forget(rid)
+
+
+async def _resp_write(rid: str, rec: dict | bytes) -> bool:
+    """Write a response's record: the one way to replace one. What memory holds of it goes before, since a caller may
+    have changed that very copy, and again once the write is done, since a read in between took the old one. A caller
+    cancelled meanwhile still waits for the write to be done: it can't be called back, and what the caller holds
+    (_resp_held) is let go only after it."""
+    body = rec if isinstance(rec, bytes) else json.dumps(rec, default=str).encode()
+    _resp_cache_forget(rid)
+    put = asyncio.ensure_future(_blob_put(f"responses/{rid}.json", body, kb=RESP_BLOB_KB))
+    try:
+        return await asyncio.shield(put)
+    finally:
+        if not put.done():
+            with contextlib.suppress(Exception):
+                await put
+        _resp_cache_forget(rid)
+
+
+# ── who may end a record ──
+# A turn's own end and a stop of it write the same record at the same moment, in one process or two, and the store has
+# no conditional write. So whoever ends a record holds it meanwhile: in this process by a lock, and across processes by
+# the control store's, which lets go by itself after _RESP_LOCK_S when its holder is gone.
+_RESP_LOCK_S = 15
+_RESP_STOP_WAIT_S = 5.0          # how long a stop waits for it: past that the turn's own end is being written
+_RESP_HELD: dict[str, list] = {}  # rid -> [its lock, how many hold or wait for it]
+
+
+def _resp_lock_name(rid: str) -> str:
+    return f"resp-record:{rid}"
+
+
+@contextlib.asynccontextmanager
+async def _resp_held(rid: str, wait_s: float):
+    """Hold a response's record while it is ended. Yields a call that says whether it is this caller's alone right now:
+    False when another process kept it for all of `wait_s` or the control store could not say, and from half its time
+    on, so that a write started then has the other half to land before another may take it."""
+    entry = _RESP_HELD.setdefault(rid, [asyncio.Lock(), 0])
+    entry[1] += 1
+    try:
+        async with entry[0]:
+            shared, at, pause = control_store.enabled(), None, 0.05
+            until = time.monotonic() + wait_s
+            while shared:
+                now = time.monotonic()
+                try:
+                    if await control_store.try_lock(_resp_lock_name(rid), _RESP_LOCK_S):
+                        at = now
+                        break
+                except Exception:  # noqa: BLE001
+                    break
+                if now >= until:
+                    break
+                await asyncio.sleep(pause)
+                pause = min(0.5, pause * 2)
+            try:
+                yield lambda: not shared or (at is not None and time.monotonic() - at < _RESP_LOCK_S / 2)
+            finally:
+                # past its time it may be another's by now, and is let go by that time alone
+                if at is not None and time.monotonic() - at < _RESP_LOCK_S - 1:
+                    with contextlib.suppress(Exception):
+                        await control_store.unlock(_resp_lock_name(rid))
+    finally:
+        entry[1] -= 1
+        if not entry[1]:
+            _RESP_HELD.pop(rid, None)
+
+
+async def _resp_end_if_live(rid: str, end) -> dict | None:
+    """End a response's record from outside its turn (a stop, the reconciler): `end` changes the record as it is stored
+    now, and only while the turn is still running in it. Its record as it stands after, final already or ended here; None
+    when there is none to end, or it could not be had alone, and then nothing was written. Raises when it can't be read."""
+    async with _resp_held(rid, _RESP_STOP_WAIT_S) as alone:
+        b = await _blob_get_or_raise(f"responses/{rid}.json", kb=RESP_BLOB_KB)
+        rec = json.loads(b) if b else None
+        if not rec or rec.get("_deleted"):
+            return None
+        if str(rec.get("status") or "") not in _TURN_LIVE:
+            return rec
+        if not alone():
+            return None
+        end(rec)
+        if not await _resp_write(rid, rec):
+            return None
+    await _vg_upsert("HarnessResponse", rid, {"status": rec["status"]})
+    return rec
+
+
+def _resp_stopped(rec: dict) -> None:
+    """A stopped turn's record until the turn's own end replaces it, whole. `_end_due` says so to every process: such a
+    record is never kept in memory, where the end would not be seen (_resp_get)."""
+    rec["status"] = "cancelled"
+    rec["_end_due"] = True
+    rec.setdefault("_completed_at", time.time())     # the turns feed's completed_at
 
 
 async def _resp_get(rid: str, *, strict: bool = False) -> dict | None:
@@ -12846,7 +12926,16 @@ async def _resp_get(rid: str, *, strict: bool = False) -> dict | None:
         _RESP_CACHE.move_to_end(rid)
         return hit
     key = f"responses/{rid}.json"
-    b = await (_blob_get_or_raise(key, kb=RESP_BLOB_KB) if strict else _blob_get(key, kb=RESP_BLOB_KB))
+    reading = object()
+    _RESP_READING.setdefault(rid, set()).add(reading)
+    try:
+        b = await (_blob_get_or_raise(key, kb=RESP_BLOB_KB) if strict else _blob_get(key, kb=RESP_BLOB_KB))
+    finally:
+        under_way = _RESP_READING.get(rid) or set()
+        unchanged = reading in under_way             # nothing wrote the record while it was read
+        under_way.discard(reading)
+        if not under_way:
+            _RESP_READING.pop(rid, None)
     if not b:
         return None
     try:
@@ -12855,7 +12944,7 @@ async def _resp_get(rid: str, *, strict: bool = False) -> dict | None:
         return None
     if rec.get("_deleted"):
         return None
-    if str(rec.get("status") or "") in _RESP_TERMINAL:
+    if unchanged and str(rec.get("status") or "") in _RESP_TERMINAL and not rec.get("_end_due"):
         _RESP_CACHE[rid] = rec
         while len(_RESP_CACHE) > _RESP_CACHE_MAX:
             _RESP_CACHE.popitem(last=False)
@@ -14566,8 +14655,7 @@ async def retention_restore(body: RetentionRestoreBody) -> dict:
             raise gone
         rec.pop("_deleted", None)
         rec.pop("_deleted_at", None)
-        _resp_cache_forget(iid)
-        await _blob_put(f"responses/{iid}.json", json.dumps(rec, default=str).encode(), kb=RESP_BLOB_KB)
+        await _resp_write(iid, rec)
         await _vg_upsert("HarnessResponse", iid, {"status": str(rec.get("status") or "completed"), "deleted_at": ""})
     elif kind in ("harnesses", "environments"):
         label = "Harness" if kind == "harnesses" else "Environment"
@@ -16074,8 +16162,7 @@ async def delete_response(response_id: str, request: Request):
     # can't be branched, as it couldn't be before records carried their point (_branch_point_of)
     rec["_branch_point"] = None
     try:
-        _resp_cache_forget(response_id)
-        await _blob_put(f"responses/{response_id}.json", json.dumps(rec, default=str).encode(), kb=RESP_BLOB_KB)
+        await _resp_write(response_id, rec)
         await _blob_delete(_branch_point_key(response_id), kb=RESP_BLOB_KB)
     except Exception:  # noqa: BLE001
         pass
@@ -16469,15 +16556,8 @@ async def cancel_response(response_id: str, request: Request):
         else:
             # Not confirmed as the live turn: latch this record cancelled in blob + graph (keep
             # them consistent) and let the turn's own resp_is_cancelled check settle it.
-            rec["status"] = "cancelled"
-            rec.setdefault("_completed_at", time.time())     # the turns feed's completed_at
-            try:
-                _resp_cache_forget(response_id)
-                await _blob_put(f"responses/{response_id}.json",
-                                json.dumps(rec, default=str).encode(), kb=RESP_BLOB_KB)
-                await _vg_upsert("HarnessResponse", response_id, {"status": "cancelled"})
-            except Exception:  # noqa: BLE001
-                pass
+            with contextlib.suppress(Exception):
+                await _resp_end_if_live(response_id, _resp_stopped)
     rec = await _resp_get(response_id) or rec
     return _public_response(rec)
 
@@ -33401,8 +33481,7 @@ async def _realtime_turns_kept(sid: str, rec: dict, responses: list[dict]) -> No
         # when it ended: the first time it was kept final, which a later write of the same turn keeps
         stored["_completed_at"] = (had.get("_completed_at") if isinstance(had, dict) and had.get("status") == status
                                    and had.get("_completed_at") else time.time())
-        _resp_cache_forget(rid)
-        if not await _blob_put(f"responses/{rid}.json", json.dumps(stored, default=str).encode(), kb=RESP_BLOB_KB):
+        if not await _resp_write(rid, stored):
             raise RuntimeError("a turn's record was refused")
         await _vg_upsert("HarnessResponse", rid, {"org": org, "session_id": session_id, "previous_response_id": prev or "",
                                                   "status": status, "created_at": str(at), "store": "1"}, raise_on_fail=True)
