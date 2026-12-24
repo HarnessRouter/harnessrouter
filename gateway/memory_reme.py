@@ -45,7 +45,8 @@ ROOT = "digest"
 HISTORY = ".history"
 # ReMe's list has no offset and no cap of its own (0.4.2.2, steps/file_io/list.py): it stops at the limit it is asked with. A
 # memory's files are asked for this many at first and twice as many again while the answer comes back full, up to
-# LISTED_MOST. A list that reaches that may stop short, and what reads it says so.
+# LISTED_MOST. A list that reaches that, or gives no more for a larger limit (a server with a cap of its own, or a memory of
+# exactly that many files), may stop short, and what reads it says so.
 FILES_MOST = 2000
 LISTED_MOST = 64000
 TOO_MANY = ("This memory holds more files than are listed at once, and that record isn't among them, so nothing was erased. "
@@ -225,32 +226,33 @@ class ReMe(mp.Provider):
     def _dir(mid: str) -> str:
         return f"{ROOT}/{mid}"
 
-    async def _listed(self, mid: str) -> list[str]:
-        """The memory's files, all of them unless there are LISTED_MOST or more (_cut): none for a folder that isn't there. A
-        list ReMe says failed is an error, never a memory with no files."""
-        most = min(FILES_MOST, LISTED_MOST)
+    async def _listed(self, mid: str) -> tuple[list[str], bool]:
+        """The memory's files, and whether the list may have stopped short of them (FILES_MOST above): none for a folder that
+        isn't there. A list ReMe says failed is an error, never a memory with no files."""
+        most, full = min(FILES_MOST, LISTED_MOST), 0
         while True:
             d = await self._call("list", {"path": self._dir(mid), "recursive": True, "extensions": ["md"], "limit": most})
             if not d.get("success") and re.fullmatch(r"Error: directory .* does not exist", str(d.get("answer") or ""), re.DOTALL):
-                return []
+                return [], False
             items = (_done("list", d, NOT_READ).get("metadata") or {}).get("items") or []
-            if len(items) < most or most >= LISTED_MOST:
-                return items
-            most = min(most * 2, LISTED_MOST)
-
-    @staticmethod
-    def _cut(listed: list[str]) -> bool:
-        """Whether this listing may have stopped short of the memory's files."""
-        return len(listed) >= LISTED_MOST
+            if full and len(items) <= full:
+                print(f"[memories] reme gave {len(items)} files again for a larger limit ({most}): exactly that many, or a cap "
+                      "of the server's own; read as a list that may be cut", flush=True)
+                return items, True
+            if len(items) < most:
+                return items, False
+            if most >= LISTED_MOST:
+                return items, True
+            most, full = min(most * 2, LISTED_MOST), len(items)
 
     async def _path_of(self, mid: str, rid: str) -> str | None:
         if not re.fullmatch(r"hrec_[0-9a-f]{32}", rid or ""):
             return None
-        listed = await self._listed(mid)
+        listed, cut = await self._listed(mid)
         for p in listed:
             if p.rsplit("/", 1)[-1] == f"{rid}.md" and f"/{HISTORY}/" not in p:
                 return p
-        if self._cut(listed):        # it may be past the list: never said not to be there
+        if cut:        # it may be past the list: never said not to be there
             raise mp.MemoryError(422, "memory_unsupported", NOT_FOUND)
         return None
 
@@ -328,7 +330,7 @@ class ReMe(mp.Provider):
         ids = [str(x["record_id"]) for x in refs or [] if str(x.get("memory_id") or mid) == mid and x.get("record_id")]
         if not ids:
             return {}
-        at = {p.rsplit("/", 1)[-1][:-3]: p for p in await self._listed(mid) if f"/{HISTORY}/" not in p}
+        at = {p.rsplit("/", 1)[-1][:-3]: p for p in (await self._listed(mid))[0] if f"/{HISTORY}/" not in p}
         return {rid: at[rid] for rid in ids if rid in at}
 
     def _touched(self, mid: str, path: str) -> None:
@@ -350,10 +352,10 @@ class ReMe(mp.Provider):
         self._recent.pop(mid, None)
 
     async def count(self, mid):
-        listed = await self._listed(mid)
+        listed, cut = await self._listed(mid)
         n = sum(1 for p in listed if f"/{HISTORY}/" not in p)
         # a list that may have stopped short: the memory holds this many or more
-        return mp.AtLeast(n) if self._cut(listed) else n
+        return mp.AtLeast(n) if cut else n
 
     # ── writes ────────────────────────────────────────────────────────────────────────────────
     async def remember(self, mid, record, writer):
@@ -485,9 +487,9 @@ class ReMe(mp.Provider):
         """Each record's history and conversation go first and the record last: a step that fails leaves the record, so asking
         again finds it and ends it. What an erase that stopped half way left is taken too, though its record is gone."""
         ids = [rid for rid in rids if re.fullmatch(r"hrec_[0-9a-f]{32}", rid or "")]
-        listed = await self._listed(mid) if ids else []
+        listed, cut = await self._listed(mid) if ids else ([], False)
         at = {p.rsplit("/", 1)[-1][:-3]: p for p in listed if f"/{HISTORY}/" not in p}
-        if self._cut(listed) and any(rid not in at for rid in ids):
+        if cut and any(rid not in at for rid in ids):
             # the list may have stopped short of it: never said erased, nor its history taken, while the record may stand
             raise mp.MemoryError(422, "memory_unsupported", TOO_MANY)
         erased = []
@@ -534,9 +536,9 @@ class ReMe(mp.Provider):
     async def _rows(self, mid: str, include_all: bool = False, degraded: list[str] | None = None) -> list[dict]:
         """Every record, newest first. A listing that may have stopped short is said in `degraded`."""
         rows = []
-        listed = await self._listed(mid)
-        if degraded is not None and self._cut(listed):
-            degraded.append(f"reme:capped_at_{LISTED_MOST}_files")
+        listed, cut = await self._listed(mid)
+        if degraded is not None and cut:
+            degraded.append(f"reme:capped_at_{len(listed)}_files")
         for p in listed:
             if f"/{HISTORY}/" in p:
                 continue

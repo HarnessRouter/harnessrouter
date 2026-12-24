@@ -65,11 +65,35 @@ def on(monkeypatch):
     return use
 
 
-@pytest.mark.parametrize("n, asked", [(1, [2]), (2, [2, 4]), (3, [2, 4]), (9, [2, 4, 8, 16]), (15, [2, 4, 8, 16])])
+@pytest.mark.parametrize("n, asked", [(1, [2]), (3, [2, 4]), (9, [2, 4, 8, 16]), (15, [2, 4, 8, 16])])
 def test_the_list_is_asked_again_until_it_is_shorter_than_asked(on, n, asked):
     s, p = on(n)
     count = run(p.count(MID))
     assert count == n and not isinstance(count, mp.AtLeast) and s.limits == asked
+
+
+@pytest.mark.parametrize("n, cap", [(4, 0), (9, 4)], ids=["exactly that many", "a cap of the server's own"])
+def test_a_list_that_gives_no_more_for_a_larger_limit_may_be_cut(on, monkeypatch, capsys, n, cap):
+    """The two can't be told apart from outside: every file the list names is read and changed as ever, and none past it is
+    said not to be there."""
+    s, p = on(n)
+    if cap:
+        real = s.__call__
+
+        def capped(req):
+            b = json.loads(req.content)
+            return real(httpx.Request("POST", req.url, json={**b, "limit": min(b["limit"], cap)} if "limit" in b else b))
+        monkeypatch.setattr(reme, "transport", httpx.MockTransport(capped))
+    count = run(p.count(MID))
+    assert count == 4 and isinstance(count, mp.AtLeast) and len(s.limits) == 3
+    assert "reme gave 4 files again for a larger limit (8)" in capsys.readouterr().out
+    page = run(p.list(MID, {}))
+    assert len(page["records"]) == 4 and page["degraded"] == ["reme:capped_at_4_files"]
+    assert run(p.erase(MID, [rid(3)]))["erased"] == [rid(3)]
+    s.files[f"digest/{MID}/{rid(3)}.md"] = {"hr_id": rid(3)}
+    with pytest.raises(mp.MemoryError) as e:
+        run(p.erase(MID, [rid(99)]))
+    assert e.value.status == 422
 
 
 def test_the_most_is_never_passed(on):
