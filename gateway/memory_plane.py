@@ -249,6 +249,11 @@ class Provider:
         account returns an instance holding that credential, or refuses when none is connected."""
         return self
 
+    async def server_notice(self) -> str:
+        """What a person is told of a connected engine that isn't all well: shown where its memory is opened and where an
+        engine is chosen (GET /v1/memories/providers). Asked of what `bind` returned."""
+        return str(getattr(self, "notice", "") or "")
+
     async def job(self, mid: str, job_id: str) -> dict | None:
         return None
 

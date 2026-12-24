@@ -95,6 +95,7 @@ hindsight = compose.partition("\n  hindsight:\n")[2].partition("\n  # Address: h
 for name, value in (("LLM_TRACE_ENABLED", "true"), ("LLM_TRACE_EXCLUDE_SCOPES", "*"), ("LLM_TRACE_RETENTION_DAYS", "1"),
                     ("LLM_TRACE_DELETE_WITH_DOCUMENT", "true"), ("OPERATION_RETENTION_DAYS", "1")):
     check(re.findall(rf"^      HINDSIGHT_API_{name}: (.*)$", hindsight, re.M) == [f'"{value}"'], f"hindsight runs with {name}={value}")
+check(bool(re.search(r"^compose \$PROFILES up -d --build ", src, re.M)), "up.sh rebuilds an engine built from an older copy of the folder")
 for eng, port in (("mem0", 8000), ("graphiti", 8000), ("hindsight", 8888), ("reme", 2333)):
     check(f"{eng}) echo http://{eng}:{port}" in src, f"up.sh's address for {eng} is :{port}")
 

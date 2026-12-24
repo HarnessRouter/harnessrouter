@@ -471,6 +471,10 @@ async def forget_episode(group: str, uid: str, b: EpisodeForget) -> dict:
     return {"uuid": uid, "forgotten_at": b.at}
 
 
+# Which server this is, for the gateway: it asks before a change that deletes, and refuses one on an older server than it
+# counts on (memory_graphiti.SERVER). Raise both when a delete here comes to do something the gateway relies on.
+#   2: removing an episode never takes a saved record with it (keep_stated), and a 404 says it is not there and nothing else (one)
+SERVER = 2
 NAMED = {EntityNode: "node", EntityEdge: "edge", EpisodicNode: "episode"}
 
 
@@ -603,11 +607,10 @@ async def del_group(group: str) -> dict:
 @app.get("/check", dependencies=[Depends(auth)])
 async def check() -> dict:
     """A connection is tried here before it is kept, so a wrong key is refused then and not at the first write."""
-    return {"ok": True}
+    return {"ok": True, "server": SERVER}
 
 
 @app.get("/healthz")
 async def healthz() -> dict:
-    # keeps_stated_records: removing an episode never deletes or rewrites a record HarnessRouter stated (keep_stated);
-    # the gateway deletes a record's old copies only on a server that says so, and forgets them otherwise
-    return {"ok": True, "keeps_stated_records": True}
+    # keeps_stated_records: what a gateway from before `server` was answered reads here instead
+    return {"ok": True, "server": SERVER, "keeps_stated_records": True}

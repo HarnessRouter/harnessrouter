@@ -185,7 +185,7 @@ class ToServer(httpx.AsyncBaseTransport):
 @pytest.fixture()
 def memory(web, monkeypatch):
     monkeypatch.setattr(mg, "transport", ToServer(web))
-    monkeypatch.setattr(mg, "_KEEPS", {})
+    monkeypatch.setattr(mg, "_SERVERS", {})
 
     async def no_schema(self, mid):
         return {}
@@ -337,3 +337,24 @@ def test_what_something_else_removed_during_an_erase_is_reported_erased(web, mem
     monkeypatch.setattr(memory, "_call", call)
     assert asyncio.run(memory.erase(G, [rid]))["erased"] == [rid] and answers == [404]
     assert standing(web, kind) == {}
+
+
+# ── which server it is ─────────────────────────────────────────────────────────────────────────────────────────────
+def test_the_server_says_which_one_it_is_and_the_gateway_counts_on_no_newer_one(web):
+    assert web.get("/check").json()["server"] == web.get("/healthz").json()["server"] == web.mod.SERVER == mg.SERVER
+
+
+def test_on_an_older_server_nothing_is_deleted_until_it_is_rebuilt(web, memory, monkeypatch):
+    saved = node(web, "saved", SAVED)
+    ep = episode(web, "one", [saved])
+    before = standing(web), standing(web, "episodes")
+    monkeypatch.setattr(web.mod, "SERVER", 1)
+    for change in (memory.erase(G, [mg.EPISODE + ep]), memory.erase(G, [mg.NODE + saved]), memory.forget(G, mg.NODE + saved, WRITER),
+                   memory.revise(G, mg.NODE + saved, said("others"), WRITER)):
+        with pytest.raises(mg.mp.MemoryError) as e:
+            asyncio.run(change)
+        assert e.value.message == mg.OLDER
+    assert (standing(web), standing(web, "episodes")) == before
+    monkeypatch.setattr(web.mod, "SERVER", mg.SERVER)
+    monkeypatch.setattr(mg, "OLDER_S", 0.0)
+    assert asyncio.run(memory.erase(G, [mg.EPISODE + ep]))["erased"] == [mg.EPISODE + ep] and set(standing(web)) == {saved}

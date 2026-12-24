@@ -8,7 +8,7 @@ Four open source memory engines to run beside your HarnessRouter, started and co
 
 That's all. It finds your HarnessRouter container (or set `HR_CONTAINER=<name>`), starts Mem0, Graphiti, Hindsight and ReMe, puts HarnessRouter on their network, waits until each one answers and connects each one. Name some to start only those, as in `./up.sh mem0 hindsight`. Run it again at any time: it keeps what works and repairs what doesn't. `./up.sh --down` stops them and keeps what they remember.
 
-No clone needed: the image carries this folder, so `docker cp harnessrouter:/app/deploy/memories .` copies it out.
+No clone needed: the image carries this folder, so `docker cp harnessrouter:/app/deploy/memories .` copies it out. After you upgrade HarnessRouter, copy it again and run `./up.sh`: it builds the engines again where they changed, and keeps your `.env` and what they remember.
 
 **No second key.** The engines read and search with HarnessRouter's own model keys. `up.sh` asks HarnessRouter for a credential for each engine, which reaches only HarnessRouter's model relay, only for that engine's two models, and which HarnessRouter can withdraw. It's kept in `.env` here, with every other secret the engines need, at mode 600. Connect a model provider that serves `gpt-4o-mini` and `text-embedding-3-small` first (OpenAI, Azure OpenAI, Vercel AI Gateway and OpenRouter do), or choose others in `.env`.
 

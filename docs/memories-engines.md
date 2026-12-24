@@ -38,9 +38,16 @@ Mem0 and Hindsight share one Postgres (pgvector), which `up.sh` gives a generate
 
 **Models.** The engines read and search with two models, `MEMORY_MODEL` and `EMBEDDING_MODEL` in `.env` (`gpt-4o-mini` and `text-embedding-3-small` unless changed; those are what the conformance suite ran with). They call them through HarnessRouter's model relay with a credential `up.sh` gets for each engine (`MEM0_MODEL_KEY` and the like), so the call goes out on the model keys your instance already has. A credential reaches only the relay, only for its engine's two models, and HarnessRouter can withdraw it; `up.sh` then makes a new one. To use a key of your own instead, put it in `OPENAI_API_KEY` with `MEMORY_BASE_URL` set to where it works. On an instance shared by several organizations, every organization's memory work (extraction and embeddings) runs on the operator's own model keys, through the memory relay; organizations' own connections are never used for it.
 
-**Rebuild Graphiti after upgrading.** A Graphiti server built before this release deletes a record when the record is revised or forgotten after Graphiti has read it. Run `./up.sh` again to rebuild the server; the data in its volume stays. Until you do, HarnessRouter forgets Graphiti's old copy of a revised or forgotten record instead of deleting it, so the record is kept, but Graphiti may still recall what that copy said.
+**Update the engines when you upgrade HarnessRouter.** Copy the folder out of the new container and run it again. Your `.env` and what the engines remember stay, and the images built here (Mem0 and Graphiti) are built again if they changed:
 
-**Graphiti changes wait for its reading.** Graphiti reads what a memory is given in the background. Revising, forgetting or erasing a record, deleting a memory, and writing a fact that closes an older value or contradicts another record all wait for that reading to finish, for up to 120 seconds (set `HR_GRAPHITI_SETTLE_S` for a server that reads more slowly). If it is still reading then, nothing is changed and the request answers `503`, so ask again. A Graphiti server built before 0.40.0 can't say whether it is still reading, so these are refused with a `503` until you rebuild it with `./up.sh`.
+```sh
+docker cp harnessrouter:/app/deploy/memories .
+./memories/up.sh
+```
+
+HarnessRouter counts on its Graphiti server being as new as it is. On an older one, erasing a conversation could take a record you saved with it. So until the server is rebuilt, erasing anything, forgetting a record and changing its words are refused with a `503` and nothing is changed: "This memory's server is older than this version. Rebuild its image, then try again." The console shows the same words on the memory's page and where you choose an engine. Reading, searching, saving new records and deleting the whole memory still work.
+
+**Graphiti changes wait for its reading.** Graphiti reads what a memory is given in the background. Revising, forgetting or erasing a record, deleting a memory, and writing a fact that closes an older value or contradicts another record all wait for that reading to finish, for up to 120 seconds (set `HR_GRAPHITI_SETTLE_S` for a server that reads more slowly). If it is still reading then, nothing is changed and the request answers `503`, so ask again. A Graphiti server built before 0.40.0 can't say whether it is still reading, so all of these are refused until it is rebuilt.
 
 When a fact is written but the older value it closes, or the record it contradicts, can't be changed yet, the write still answers `200`, and `owed` lists those records. They are changed at the memory's next change.
 
@@ -53,7 +60,7 @@ When a fact is written but the older value it closes, or the record it contradic
 ```sh
 docker network create harnessrouter-memories
 cp .env.example .env && chmod 600 .env    # then fill it in: secrets of your choice, and a model credential or key
-docker compose --profile mem0 --profile graphiti up -d
+docker compose --profile mem0 --profile graphiti up -d --build
 docker network connect harnessrouter-memories <your HarnessRouter container>
 ```
 

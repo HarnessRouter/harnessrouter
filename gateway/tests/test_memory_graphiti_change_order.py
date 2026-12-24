@@ -25,12 +25,11 @@ STEPS = [("LIST", 1), ("LIST", 2), ("DROP", "ep-1"), ("DROP", "ep-2"), ("PUT", N
 
 
 class Server:
-    """Our Graphiti server's routes, holding one stated record, two copies of it and one of another record's. `keeps`: it
-    says a record stands when its copy is deleted; one that doesn't is asked to forget the copy, and answers 404 for a
-    copy already forgotten. `fail` is a step that answers 500 once."""
+    """Our Graphiti server's routes, holding one stated record, two copies of it and one of another record's. `fail` is a
+    step that answers 500 once."""
 
-    def __init__(self, keeps: bool = True, before: int = 0):
-        self.keeps, self.fail, self.read, self.limits = keeps, None, [], []
+    def __init__(self, before: int = 0):
+        self.fail, self.read, self.limits = None, [], []
         self.node = {"uuid": U, "name": OLD, "summary": OLD, "labels": ["Entity"], "episodes": [], "created_at": "2026-11-15T08:00:00Z",
                      "attributes": {"hr_stated": "1", "hr_type": "fact", "hr_version": 1, "hr_text": OLD, "hr_attributes": "{}",
                                     "hr_refs": "[]", "hr_writer": json.dumps(WRITER)}}
@@ -46,8 +45,8 @@ class Server:
         if step == self.fail:
             self.fail = None
             return httpx.Response(500, json={})
-        if path == "/healthz":
-            return httpx.Response(200, json={"ok": True, **({"keeps_stated_records": True} if self.keeps else {})})
+        if path == "/check":
+            return httpx.Response(200, json={"ok": True, "server": mg.SERVER})
         if path.endswith("/pending"):
             return httpx.Response(200, json={"pending": 0})
         if path == f"/groups/{MID}/episodes":
@@ -55,12 +54,10 @@ class Server:
             return httpx.Response(200, json=list(self.eps.values())[: self.limits[-1]])
         if step[0] == "DROP":
             ep = self.eps.get(step[1])
-            if not ep or (m == "POST" and ep.get("forgotten_at")):
+            if not ep:
                 return httpx.Response(404, json={})
-            if m == "POST":
-                ep.update(content="", forgotten_at="now")
-            else:
-                del self.eps[step[1]]
+            assert m == "DELETE", "a copy is deleted, never only closed"
+            del self.eps[step[1]]
             return httpx.Response(200, json={})
         if path == "/episodes":
             self.read.append(json.loads(req.content)["content"])
@@ -71,8 +68,8 @@ class Server:
         return httpx.Response(200, json=self.node)
 
     def copies(self) -> list[str]:
-        """What is still read of the record: its copies that weren't dropped or forgotten."""
-        return [k for k, e in self.eps.items() if e["name"] == mg.READ + U and not e.get("forgotten_at")]
+        """What is still read of the record: its copies that weren't dropped."""
+        return [k for k, e in self.eps.items() if e["name"] == mg.READ + U]
 
 
 @pytest.fixture
@@ -80,7 +77,7 @@ def on(monkeypatch):
     def use(**k):
         s = Server(**k)
         monkeypatch.setattr(mg, "transport", httpx.MockTransport(s))
-        mg._KEEPS.clear()
+        mg._SERVERS.clear()
         return s, mg.Graphiti("http://graphiti.test", "k")
     return use
 
@@ -89,10 +86,9 @@ def _revise(g, text: str = NEW):
     return run(g.revise(MID, mg.NODE + U, {"content": [{"type": "text", "text": text}]}, WRITER))
 
 
-@pytest.mark.parametrize("keeps", [True, False])
 @pytest.mark.parametrize("fails", STEPS)
-def test_a_revise_that_fails_keeps_the_old_words_and_a_retry_ends_it(on, fails, keeps):
-    s, g = on(keeps=keeps)
+def test_a_revise_that_fails_keeps_the_old_words_and_a_retry_ends_it(on, fails):
+    s, g = on()
     s.fail = fails
     with pytest.raises(mp.MemoryError):
         _revise(g)
@@ -102,10 +98,9 @@ def test_a_revise_that_fails_keeps_the_old_words_and_a_retry_ends_it(on, fails, 
     assert s.copies() == [] and s.read == [NEW] and "ep-other" in s.eps
 
 
-@pytest.mark.parametrize("keeps", [True, False])
 @pytest.mark.parametrize("fails", STEPS)
-def test_a_forget_that_fails_leaves_the_record_and_a_retry_ends_it(on, fails, keeps):
-    s, g = on(keeps=keeps)
+def test_a_forget_that_fails_leaves_the_record_and_a_retry_ends_it(on, fails):
+    s, g = on()
     s.fail = fails
     with pytest.raises(mp.MemoryError):
         run(g.forget(MID, mg.NODE + U, WRITER))

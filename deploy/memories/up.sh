@@ -320,8 +320,9 @@ docker network inspect "$NAME" >/dev/null 2>&1 || docker network create "$NAME" 
 LOG="$(mktemp)"
 trap 'rm -f "$LOG"' EXIT
 set +e
+# --build: an image made from an older copy of this folder is made again; one that is current comes from the build's cache
 # shellcheck disable=SC2086
-compose $PROFILES up -d 2>&1 | tee "$LOG"
+compose $PROFILES up -d --build 2>&1 | tee "$LOG"
 rc=${PIPESTATUS[0]}
 set -e
 if [ "$rc" != 0 ]; then

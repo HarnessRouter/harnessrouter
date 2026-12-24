@@ -48,8 +48,8 @@ def _engine(monkeypatch, pending, still_there: int = 0) -> list[tuple[str, str]]
         if path == f"/groups/{MID}/pending":
             a = answers.pop(0) if len(answers) > 1 else answers[0]
             return a if isinstance(a, httpx.Response) else httpx.Response(200, json={"pending": a})
-        if path == "/healthz":
-            return httpx.Response(200, json={"ok": True, "keeps_stated_records": True})
+        if path == "/check":
+            return httpx.Response(200, json={"ok": True, "server": mg.SERVER})
         if path == f"/groups/{MID}/episodes" and m == "GET":
             return httpx.Response(200, json=[])
         if path == f"/groups/{MID}/nodes/{U}":
@@ -68,7 +68,7 @@ def _engine(monkeypatch, pending, still_there: int = 0) -> list[tuple[str, str]]
         return httpx.Response(200, json={"ok": True, "deleted": True, "uuid": "ep-new"})
 
     monkeypatch.setattr(mg, "transport", httpx.MockTransport(handle))
-    mg._KEEPS.clear()
+    mg._SERVERS.clear()
     return calls
 
 
@@ -116,7 +116,7 @@ def test_a_server_without_the_count_is_refused_never_taken_for_none(monkeypatch,
     calls = _engine(monkeypatch, [httpx.Response(404, json={"detail": "Not Found"})])
     with pytest.raises(mp.MemoryError) as e:
         run(OPS[op](_g()))
-    assert e.value.status == 503 and "Rebuild it with deploy/memories/up.sh" in e.value.message
+    assert e.value.status == 503 and e.value.message == mg.OLDER
     assert _changes(calls) == []
 
 
