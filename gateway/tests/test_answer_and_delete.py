@@ -854,3 +854,21 @@ def test_a_first_response_that_cannot_be_read_is_not_called_deleted(seen, monkey
         raise gw.backing.BlobUnavailable("down")
     monkeypatch.setattr(gw, "_blob_get_or_raise", down)
     assert asyncio.run(gw._resp_was_deleted("resp_x")) is False
+
+
+@pytest.mark.parametrize("stream", [False, True])
+def test_a_repeat_waits_for_a_first_request_that_has_no_record_yet(api, seen, held, stream):  # noqa: F811
+    """The first request holds the key before its response is on record: the repeat waits for it. A response with no record
+    is told as deleted only once it had one."""
+    rid = gw._rid("resp")
+    body = {"input": "and then?", "metadata": {"harness_id": seen.hid}, "stream": stream}
+    held[gw._idem_sha("one")] = {"resp_id": rid, "req_hash": ""}
+    with ThreadPoolExecutor(1) as pool:
+        repeat = pool.submit(api.post, "/v1/responses", headers={"Idempotency-Key": "one"}, json=body)
+        time.sleep(1)
+        early = repeat.result() if repeat.done() else None
+        asyncio.run(gw._resp_write(rid, {"id": rid, "object": "response", "status": "completed", "output": [], "_org": ORG}))
+        r = repeat.result(20)
+    assert early is None, (early.status_code, early.text)
+    assert r.status_code == 200 and rid in r.text and "response_not_found" not in r.text
+    assert len(seen.turns.calls) == 1
