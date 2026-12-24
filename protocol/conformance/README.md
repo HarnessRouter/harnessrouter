@@ -150,6 +150,17 @@ A few of them are worth calling out, because they catch things a schema check ne
   - T-17 makes a harness with `askUser: false`, reads it back, and tells a task on it to ask. The task
     must not end on a question. The harness is deleted afterwards.
   - The same test file runs both against the stub with each defect.
+- **T-18/T-19**: webhooks (Tasks §9), on a server that reports `webhooks`.
+  - T-18 sends an `ftp` address and one with a password, on a task and on a harness, and requires `400
+    invalid_input` naming `webhook_url`. It reads a harness's `webhookUrl` back, reads the signing secret
+    twice, and requires a blocking task to name `webhook_url` in `metadata.ignored_fields`.
+  - T-19 is a real delivery, and needs an address at which the server reaches the machine the suite runs
+    on: `--webhook-receiver-url http://127.0.0.1:9555`, or `UHP_WEBHOOK_RECEIVER_URL`. The suite listens on
+    that port, refuses the first call and accepts the next. It verifies the signature, the event, and that
+    the retry has the same `webhook-id` and body. Without the address it skips.
+  - That a server shared by several workspaces refuses an internal address (§9.5) is checked by the
+    reference server's own tests: the suite cannot tell which kind of deployment it measures.
+  - `tests/test_webhook_checks.py` runs both against a server with each defect.
 - **T-15**: resuming an interrupted turn (Tasks §3.3). A black-box suite cannot make a server
   restart, so these measure what it can. T-15, on a server that reports `resume`, chains a `resume`
   on a response that is not interrupted and requires `409 resume_not_pending`, then sends a resume

@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import app as gw  # noqa: E402  (environment: conftest.py)
+import backing  # noqa: E402
 
 ORG = "local"
 CLOUD = "https://cloud.test"
@@ -389,3 +390,20 @@ def test_a_cloud_that_does_not_keep_keys_is_sent_none(api, cloud):
     cloud.handle = spy
     assert api.post(f"/v1/harnesses/{hid}/upload").status_code == 200
     assert seen == [None]
+
+
+def test_a_webhook_stays_here_and_the_deploy_says_so(api, cloud, monkeypatch, tmp_path):
+    """Its address can hold the receiver's token, and Cloud signs with another secret: it never travels, and whoever
+    deploys is told instead of finding the copy silent."""
+    monkeypatch.setenv("HR_SECRET_KEY", "a passphrase")
+    monkeypatch.setattr(gw.BACKING, "secrets", backing.FileSecretStore(str(tmp_path)))
+    api.post("/v1/cloud-upload/targets", json={"api_key": "sk-hr-good", "base_url": CLOUD})
+    hid, plain = _harness(api, webhook_url="https://app.example.com/hook?token=rcv-t0ken"), _harness(api)
+    for action in ("create", "replace"):
+        r = api.post(f"/v1/harnesses/{hid}/upload")
+        assert r.status_code == 200 and r.json()["action"] == action
+        assert "webhook" in r.json()["note"] and "rcv-t0ken" not in r.text
+        sent = cloud.harnesses[r.json()["remote_id"]]
+        assert not {"webhook_url", "webhookUrl"} & set(sent) and "rcv-t0ken" not in json.dumps(sent)
+    rows = api.post("/v1/harnesses/upload", json={"ids": [hid, plain]}).json()["results"]
+    assert ["note" in row for row in rows] == [True, False]       # only a setup that has one hears of it

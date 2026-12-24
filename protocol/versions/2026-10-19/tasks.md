@@ -40,6 +40,7 @@ Content-Type: application/json
 | `tools` | array | no | **Reserved and ignored.** Accepted, never acted on. See §1.4. |
 | `include` | string[] | no | **Reserved and ignored.** Accepted, never acted on. See §1.4. |
 | `background` | boolean | no | Return as soon as the task is accepted; follow it with the events endpoint. |
+| `webhook_url` | string | no | An address the server calls once when this `background` task ends (§9). It wins over the harness's `webhookUrl`; an empty string calls none. Requires the `webhooks` capability. |
 
 A server MUST ignore request fields it does not understand rather than rejecting the request. A
 client MUST NOT rely on an unknown field having an effect.
@@ -625,3 +626,131 @@ The answer, `201`, says where the device connects and what the call is:
 Each spoken exchange is a turn of the session: in its `turns`, `realtime: true` and `voice`, the
 voice the call spoke in ([Sessions §3](sessions.md#3-inspecting-a-session)), and on its stored
 response, `metadata.voice`. A typed task on the same session answers in text and names no voice.
+
+## 9. Webhooks
+
+A client that runs a task with `background: true` can be told when it ends instead of asking. A server
+that reports the `webhooks` capability calls an address the client gives it. The capability is optional
+at every class.
+
+### 9.1 Setting the address
+
+- `webhookUrl` on a harness ([Harnesses §2](harnesses.md#2-the-harness-object)) is called for every
+  background task the harness runs.
+- `webhook_url` on the request (§1.1) wins over the harness's for that task. An empty string calls none.
+
+An answer to a question (§3.2) starts a new response, and its address is chosen as for any request: its own
+`webhook_url`, else the harness's. A server MUST NOT carry over the address the answered response was sent
+with.
+
+The address is used only when `background` is `true`. A streaming or blocking caller already receives
+the result, so a server MUST NOT call the harness's address for such a task, and MUST name a request's
+`webhook_url` in `metadata.ignored_fields` (§1.1).
+
+The address MUST be `http` or `https`, with no user name or password. A server MUST refuse an address it
+will not call when it receives it, with `400`, `code: "invalid_input"` and `param: "webhook_url"`, and a
+message that says why. A refused request starts no task, and a refused harness write changes nothing.
+
+### 9.2 The event
+
+The server calls the address when the response reaches a final state: `completed`, `failed`, `cancelled`
+or `incomplete`. A task that ends by asking the person (§3.2) is in a final state, and the event names the
+reason `input_required`.
+
+```http
+POST /hooks/harness
+Content-Type: application/json
+webhook-id: whd_9f2c51d07be84e6f8a3d1c20b7e4f951
+webhook-timestamp: 1797552000
+webhook-signature: v1,K5oZfzN95Z9UVu1EsfQmfVNQhnkZ2pj9o9NDN/H/pI4=
+```
+
+```json
+{
+  "type": "response.incomplete",
+  "id": "whd_9f2c51d07be84e6f8a3d1c20b7e4f951",
+  "created_at": 1797552000,
+  "data": {
+    "response_id": "resp_0b3e",
+    "status": "incomplete",
+    "incomplete_details": { "reason": "input_required" },
+    "url": "https://harness.example.com/v1/responses/resp_0b3e"
+  }
+}
+```
+
+| Field | Type | Required | Meaning |
+|---|---|---|---|
+| `type` | string | yes | `response.` and the response's status |
+| `id` | string | yes | The delivery's id, the same as the `webhook-id` header |
+| `created_at` | integer | yes | When the response ended, Unix seconds |
+| `data.response_id` | string | yes | The response that ended |
+| `data.status` | string | yes | Its final status |
+| `data.incomplete_details` | object \| null | yes | `reason`, when the status is `incomplete` and the reason is known; else `null` |
+| `data.url` | string | no | Where the result is read. Left out by a server that has no public address configured |
+
+The event says that a response ended. It MUST NOT carry the response's output, files or error: the client
+reads those with its own credentials (§4).
+
+`data.url` is made only from the public address the server's operator configured. A server MUST NOT build
+it from anything in a request, such as `Host`, `X-Forwarded-Host` or `Forwarded`, since a caller who sets
+those would point a receiver at an address of its choosing.
+
+### 9.3 Verifying a call
+
+The headers follow the [Standard Webhooks](https://www.standardwebhooks.com/) specification, so a receiver
+can use an existing library.
+
+- `webhook-signature` is one or more signatures separated by a space, one for each secret that signs at
+  the time of the attempt. Each is `v1,` and the base64 HMAC-SHA256 of
+  `{webhook-id}.{webhook-timestamp}.{body}`, over the body's exact bytes, keyed with the bytes that the
+  base64 text after `whsec_` decodes to. A receiver MUST accept the call when any one signature matches a
+  secret it holds.
+- `webhook-timestamp` is the time of the attempt, in Unix seconds. A receiver SHOULD refuse a call whose
+  timestamp is more than five minutes away from its own clock.
+
+```http
+GET /v1/webhooks/secret
+POST /v1/webhooks/secret/rotate
+```
+
+Both answer `{ "object": "webhook.secret", "secret": "whsec_…", "previous_expires_at": 1797638400 }`.
+`secret` is the workspace's current secret. Each workspace has one, made when it is first needed, and a server
+MUST store it encrypted. An address is signed for the workspace that set it: the harness's for a harness's
+address, the caller's for a request's.
+
+Rotating makes a new current secret, and the one it replaces keeps signing for 24 hours.
+`previous_expires_at` is when that ends, in Unix seconds, and `null` when no earlier secret signs. Every
+attempt in those 24 hours, retries of earlier events included, carries a signature under each secret. The
+window is longer than the reference server's whole retry schedule (§9.4), so a call already waiting when
+the secret is rotated verifies under both, and a receiver has a day to take the new one. A second rotation
+inside the window drops the oldest secret, so no more than two sign. Neither route ever returns the earlier
+secret.
+
+Reading or rotating the secret needs the rights that manage the workspace's API keys
+([Architecture §5](architecture.md#5-authentication)): a caller of the organization, and a key held to one workspace reaches that
+workspace's secret alone. A running agent's credential MUST NOT reach either route, since an agent that
+holds the secret could sign an event of its own.
+
+### 9.4 Delivery
+
+- A receiver acknowledges with any `2xx`. Any other answer is a failure, a redirect included, and a server
+  MUST NOT follow a redirect.
+- A server MUST retry a failed call with increasing delays, and MAY give up after a bounded number of
+  attempts. The reference server makes six over about 2.5 hours: at once, then 10 seconds, 1 minute,
+  5 minutes, 30 minutes and 2 hours after the attempt before.
+- Delivery is at least once. `webhook-id` and the body are the same on every attempt, so a receiver MUST
+  expect a repeat and SHOULD drop it by `webhook-id`.
+- A response has one event. A server MUST NOT send a second one with another `webhook-id` for the same
+  response.
+- A server MUST keep the deliveries it owes across a restart. A task that the server itself lost
+  ([Lifecycle §3](lifecycle.md#3-task-lifecycle)) is owed its call too.
+
+### 9.5 Addresses the server must not reach
+
+A webhook address is typed by a user and called by the server. On a deployment that several workspaces
+share, a server MUST refuse an address that resolves to a loopback, private, link-local, carrier-grade
+NAT or other internal address, when it is set and again when it is called. On the call it MUST connect to
+the address it checked, so that a name that changes its answer in between cannot reach the internal
+network. A server that one operator runs for itself MAY allow its own network, where a receiver on
+`localhost` is ordinary.

@@ -68,7 +68,8 @@ credentials. The document MUST NOT contain anything principal-specific.
     "harness_idempotency": true,
     "plugins": true,
     "environments": true,
-    "memories": true
+    "memories": true,
+    "webhooks": true
   },
   "plugin_schemas": ["https://agent-plugins.org/schemas/1.0.0/plugin.schema.json"],
   "implementation": { "name": "HarnessRouter Community Edition", "version": "0.3.0" }

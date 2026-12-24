@@ -65,6 +65,7 @@ Returns one harness object, or `404` with `code: "harness_not_found"`.
 | `timeoutSeconds` | integer \| null | no | Default wall-clock budget |
 | `voice` | string | no | The voice its [calls](tasks.md#8-voice-calls) speak in, for a harness whose model speaks: one of that model's `voices` ([§3](#3-models)). Empty: the model's default |
 | `askUser` | boolean | no | Whether its tasks may stop and ask the person ([Tasks §3.2](tasks.md#32-asking-the-person)). `false`: autonomous, its agent never waits for the person ([Tasks §3.2.2](tasks.md#322-a-harness-that-never-asks)). Absent: `true`. Written as `ask_user` or `askUser`; an update that leaves it out keeps it. Requires `input_request_forms` |
+| `webhookUrl` | string \| null | no | Called once when a background task of this harness ends ([Tasks §9](tasks.md#9-webhooks)). Written as `webhook_url` or `webhookUrl`; an update that leaves it out keeps it, and `null` or an empty string removes it. Requires the `webhooks` capability |
 | `createdAt` | integer | yes | Unix milliseconds |
 
 The memories a harness's agent reaches are not a field of this object. The agent is a member and

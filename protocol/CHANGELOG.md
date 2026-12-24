@@ -8,6 +8,37 @@ All notable changes to the Unified Harness Protocol.
 question is answered with `answers` only. A plain-string `answer` to the whole set is refused `422`, and the
 request stays pending: those words go into the conversation, and a secret inside a form is kept out of it.
 
+## 2026-10-19, addition: webhooks for background tasks (#907, #952)
+
+[Tasks §9](versions/2026-10-19/tasks.md#9-webhooks). Capability `webhooks`, optional at every class.
+
+- **The address.** `webhook_url` on a request, or `webhookUrl` on its harness, is called once when a
+  `background` task reaches a final state. The request's wins. Without `background` a request's is named
+  in `metadata.ignored_fields`.
+- **The event.** `response.completed`, `response.failed`, `response.cancelled` or `response.incomplete`,
+  with the response's id, its status and the reason it is incomplete. It never carries the result.
+- **Signing.** The Standard Webhooks headers, under one secret per workspace: `GET /v1/webhooks/secret`
+  and `POST /v1/webhooks/secret/rotate`.
+- **Review (#952).** A rotated secret keeps signing for 24 hours, longer than every retry, so
+  `webhook-signature` can carry two space-separated signatures and the secret's routes answer
+  `previous_expires_at`. Those routes need the rights that manage the workspace's API keys, never a running
+  agent's. `data.url` comes only from the configured public address. An answer to a question uses its own
+  `webhook_url`, else the harness's.
+- **Delivery.** At least once, retried under the same `webhook-id`, and kept across a restart. Only a
+  `2xx` acknowledges a call, and a redirect is never followed.
+- **Safety.** On a deployment that several workspaces share, an address that resolves inside the
+  server's network is refused when it is set and again when it is called.
+
+Additive. A client that sets no address sees no change, and a server without the capability ignores the
+field and says so.
+
+## Conformance suite 2026.10.19.post15 (2026-12-22)
+
+Two new checks on a server that reports `webhooks`. T-18 measures which addresses are taken and refused.
+T-19 measures a signed call and its retry, and needs `--webhook-receiver-url`.
+
+Verdicts: a server without `webhooks` is judged as before.
+
 ## Conformance suite 2026.10.19.post14 (2026-12-19)
 
 Two new checks, T-16 and T-17, on a server that reports `input_request_forms`:

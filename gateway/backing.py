@@ -250,6 +250,7 @@ class SqliteGraphStore:
 
         def _do():
             with self._conn() as c:
+                c.execute("BEGIN IMMEDIATE")     # the write lock before the read: no other write lands between them
                 row = c.execute("SELECT props FROM vertices WHERE vid=?", (vid,)).fetchone()
                 merged = json.dumps({**(json.loads(row[0]) if row else {}), **clean})
                 try:

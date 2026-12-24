@@ -70,7 +70,7 @@ export function DeployCloud({ id, name, primary = false }: { id: string; name: s
       if (!alive.current) return;
       if (!r.ok) { toast(plain(new Error(r.error || ''), `${name} could not be deployed. Try again.`)); return; }
       setStatus({ ...r.status, open_url: r.open_url || r.status?.open_url || '' });
-      toast(r.action === 'create' ? `${name} is deployed to HarnessRouter Cloud.` : `${name} is updated in HarnessRouter Cloud.`);
+      toast([r.action === 'create' ? `${name} is deployed to HarnessRouter Cloud.` : `${name} is updated in HarnessRouter Cloud.`, r.note].filter(Boolean).join(' '));
     } catch (e) {
       // a key Cloud refused is marked on its workspace by the server: read them again, so the button
       // says Reconnect to Cloud instead of failing the same way

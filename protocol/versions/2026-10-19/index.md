@@ -37,6 +37,8 @@ the [protocol README](../../README.md).
 | `GET` | `/v1/responses/{id}/input_items` | Core | [Tasks](tasks.md) |
 | `POST` | `/v1/responses/{id}/cancel` | Core | [Sessions](sessions.md) |
 | `DELETE` | `/v1/responses/{id}` | Core | [Tasks](tasks.md) |
+| `GET` | `/v1/webhooks/secret` | Optional, capability `webhooks` | [Tasks](tasks.md#9-webhooks) |
+| `POST` | `/v1/webhooks/secret/rotate` | Optional, capability `webhooks` | [Tasks](tasks.md#9-webhooks) |
 | `POST` | `/v1/sessions/{id}/cancel` | Core | [Sessions](sessions.md) |
 | `GET` | `/v1/sessions` | Extended | [Sessions](sessions.md) |
 | `GET` | `/v1/sessions/{id}` | Extended | [Sessions](sessions.md) |
@@ -161,6 +163,11 @@ Against `2026-10-04`, one rule changes and the rest is additive.
   after publication and additive: `languages` on the call request, BCP-47 codes from the caller's
   device, a hint for the server's transcript of what the caller says. A code that is not one is
   `422 invalid_input`, `param: "languages"`.
+- **A background task can call a webhook when it ends** ([Tasks §9](tasks.md#9-webhooks)), added after
+  publication and additive: with the `webhooks` capability, `webhook_url` on a request or `webhookUrl` on
+  its harness is called once when the response reaches a final state. The call is a small signed event in
+  the Standard Webhooks format, retried until it is acknowledged, and never carries the result. A rotated
+  secret keeps signing for 24 hours beside the new one.
 - **The harness models view's `fallback` is deprecated** ([Harnesses §3](harnesses.md#3-models)),
   after publication: it only ever repeats `default`. Nothing changes on the wire, and it is removed
   no earlier than the second version after this one.
