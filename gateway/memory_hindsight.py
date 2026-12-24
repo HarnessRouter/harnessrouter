@@ -363,8 +363,21 @@ class Hindsight(mp.Provider):
         return r.json() if r.status_code == 200 else None
 
     async def _units_of(self, mid: str, rid: str) -> list[dict]:
-        r = await self._call("GET", self._bank(mid) + "/memories/list", params={"document_id": rid, "limit": 200})
-        return ((r.json() or {}).get("items") or []) if r.status_code == 200 else []
+        """Every fact of one document, or an error: a forget closes each of them, so a part never passes for the whole."""
+        out: dict[str, dict] = {}
+        read = 0
+        while True:
+            r = await self._call("GET", self._bank(mid) + "/memories/list", params={"document_id": rid, "limit": UNIT_PAGE, "offset": read})
+            if r.status_code != 200:
+                raise HindsightUnavailable(f"HTTP {r.status_code}")
+            doc = r.json() or {}
+            items, total = doc.get("items") or [], int(doc.get("total") or 0)
+            read += len(items)
+            out.update((str(u["id"]), u) for u in items)
+            if len(out) >= total:
+                return list(out.values())
+            if not items or read >= total:              # a page is missing, or one came twice in place of another
+                raise HindsightUnavailable("a record's facts couldn't be read whole")
 
     # ── lifecycle ─────────────────────────────────────────────────────────────────────────────
     async def create(self, mid, memory):
