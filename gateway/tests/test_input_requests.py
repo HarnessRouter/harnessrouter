@@ -311,6 +311,46 @@ def test_a_question_and_its_answer_over_the_api(api, monkeypatch):
     assert r.status_code == 409 and r.json()["error"]["code"] == "input_not_pending"
 
 
+def _opts(*pairs):
+    return [{"id": i, "label": label} for i, label in pairs]
+
+
+@pytest.mark.parametrize("options, kind, ids", [
+    (_opts(("yes", "Cancel"), ("no", "Delete it")), "choice", ["option_1", "option_2"]),
+    (_opts(("yes", "No"), ("no", "Yes")), "choice", ["option_1", "option_2"]),           # swapped
+    (_opts(("yes", "是"), ("no", "否")), "choice", ["option_1", "option_2"]),
+    (_opts(("YES", "Ja"), ("no", "No, keep it")), "choice", ["option_1", "no"]),
+    (_opts(("option_2", "Keep"), ("yes", "Nothing")), "choice", ["option_2", "option_2_"]),   # the neutral id is taken
+    (_opts(("no", "Not now"), ("later", "Later")), "choice", ["option_1", "later"]),       # "no" as a word, not a start
+    (_opts(("yes", "Yes, delete it"), ("no", "no")), "confirm", ["yes", "no"]),
+    (_opts(("staging", "Staging"), ("production", "Production")), "confirm", ["staging", "production"]),
+])
+@pytest.mark.parametrize("in_a_form", [False, True])
+def test_an_id_says_yes_or_no_only_where_the_label_does(options, kind, ids, in_a_form):
+    given = json.dumps(options)
+    for asked in ("confirm", "choice"):
+        q = {"kind": asked, "prompt": "Delete the old files?", "options": options}
+        req = {"kind": "form", "questions": [{"id": "q1", **q}, {"id": "q2", "kind": "free_text", "prompt": "Why?"}]} \
+            if in_a_form else q
+        item = gw._ir_clean(req)
+        got = item["questions"][0] if in_a_form else item
+        assert got["kind"] == (kind if asked == "confirm" else "choice")
+        assert [o["id"] for o in got["options"]] == ids
+        assert [o["label"] for o in got["options"]] == [o["label"] for o in options] and "allow_other" not in got
+        assert json.dumps(options) == given                                          # what was reported isn't rewritten
+
+
+def test_a_yes_under_another_label_is_answered_and_told_by_its_label(blobs):
+    tr = _tr()
+    tr.set_input_request({"kind": "confirm", "prompt": "Delete it?", "options": _opts(("yes", "Cancel"), ("no", "Delete"))})
+    prev = _prev(tr.pending_input())
+    rid = tr.input_request["id"]
+    e = _refused(prev, {"input_request_id": rid, "answer": "yes"})
+    assert e.status_code == 422
+    acc = _accept(prev, {"input_request_id": rid, "answer": "option_1"})
+    assert gw._answer_prompt(acc, None) == 'Answer to your question "Delete it?": "option_1" ("Cancel")'
+
+
 def test_other_input_voids_the_question_and_the_response_says_so(api, monkeypatch):
     fake = _FakeRunner()
     monkeypatch.setattr(gw, "_resp_execute", fake)

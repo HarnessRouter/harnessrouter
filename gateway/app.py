@@ -9585,8 +9585,24 @@ def _ir_num(v) -> float | int | None:
     return int(v) if float(v).is_integer() else float(v)
 
 
+def _ir_neutral_ids(opts: list[dict]) -> bool:
+    """An option id that says yes or no under a label that doesn't start with that word ("Cancel", or yes in another
+    language) is replaced, in place, by one that says nothing: option_1 on, by position. The person presses the label,
+    so neither the harness nor the record may read a yes in it. → whether any was."""
+    found = False
+    for i, o in enumerate(opts, 1):
+        said = o["id"].strip().casefold()
+        if said in ("yes", "no") and not re.match(rf"{said}\b", o["label"].strip().casefold()):
+            neutral, taken = f"option_{i}", {x["id"] for x in opts}
+            while neutral in taken:
+                neutral += "_"
+            o["id"], found = neutral, True
+    return found
+
+
 def _ir_question(q: dict, kind: str) -> dict:
-    """One question's fields, as a client reads them and an answer is checked against them."""
+    """One question's fields, as a client reads them and an answer is checked against them. A confirm whose option ids
+    don't say what their labels do (_ir_neutral_ids) is a choice between those labels."""
     out: dict = {"kind": kind, "prompt": str(q.get("prompt") or "")}
     for f in _IR_TEXTS:
         if f != "title" and isinstance(q.get(f), str) and q[f].strip():
@@ -9599,6 +9615,8 @@ def _ir_question(q: dict, kind: str) -> dict:
                 if isinstance(o.get("description"), str) and o["description"].strip():
                     opt["description"] = o["description"].strip()
                 opts.append(opt)
+        if _ir_neutral_ids(opts):
+            out["kind"] = "choice"
         out["options"] = opts
     if kind == "choice":
         for f in ("multiple", "allow_other"):
