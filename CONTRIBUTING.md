@@ -90,6 +90,7 @@ npm run build
 For the gateway:
 
 ```bash
+pip install -r gateway/requirements.txt pytest pytest-asyncio jsonschema
 python -m pytest gateway/tests
 ```
 
