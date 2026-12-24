@@ -174,8 +174,9 @@ HERS = "only the first one said this"
 
 
 def shared(c):
-    """An entity two conversations mention, whose summary has the first one's words, and one only the first mentions."""
-    both, alone = node(c, "drawn", {}), node(c, HERS)
+    """An entity two conversations mention, whose summary and attributes have the first one's words, and one only the first
+    mentions."""
+    both, alone = node(c, "drawn", {"seats": HERS, "hr_note": "ours"}), node(c, HERS)
 
     async def go():
         g = await c.mod.ready(G)
@@ -201,6 +202,36 @@ def test_no_word_of_a_conversation_stays_in_a_summary_when_the_model_is_away(web
     assert erase(web, gone) == 200
     assert HERS not in everything(web)
     assert set(standing(web)) == {both} and standing(web)[both]["name"] == "drawn" and set(standing(web, "episodes")) == {left}
+
+
+def test_an_attribute_goes_from_the_entity_its_history_and_the_search_and_a_saved_records_stay(web, memory):
+    both, gone, _ = shared(web)
+    saved = node(web, "saved", {**SAVED, "hr_attributes": '{"seats": "forty"}', "region": "north"})
+    mention(web, gone, [saved])
+    before = standing(web)
+    ask = {"group_id": G, "query": "drawn", "limit": 10}
+    assert before[both]["attributes"]["seats"] == HERS and HERS in web.post("/search", json=ask).text
+
+    async def go():
+        assert (await memory.erase(G, [mg.EPISODE + gone]))["erased"] == [mg.EPISODE + gone]
+        return await memory.get(G, mg.NODE + both), await memory.history(G, mg.NODE + both)
+    assert HERS not in str(asyncio.run(go()))
+    found = web.post("/search", json=ask)
+    assert both in {n["uuid"] for n in found.json()["nodes"]} and HERS not in found.text
+    after = standing(web)
+    assert after[both]["attributes"] == {"hr_note": "ours"} and after[both]["labels"] == before[both]["labels"]
+    assert after[saved]["attributes"] == before[saved]["attributes"] and after[saved]["summary"] == before[saved]["summary"]
+
+
+def test_a_fact_another_conversation_supports_keeps_its_words(web):
+    """Graphiti never writes a fact's sentence again: a conversation that says the same is only added to it."""
+    a, b = node(web, "one"), node(web, "two")
+    e = web.post("/edges", json={"group_id": G, "source": a, "target": b, "name": "KNOWS", "fact": "one knows two"}).json()["uuid"]
+    first = episode(web, "first", [a, b], [e])
+    second = episode(web, "second", [a, b], [e])
+    assert erase(web, first) == 200
+    left = standing(web, "edges")[e]
+    assert left["fact"] == "one knows two" and left["episodes"] == [second]
 
 
 def test_a_removal_cut_at_any_step_leaves_no_word_once_it_is_asked_for_again(web, monkeypatch):

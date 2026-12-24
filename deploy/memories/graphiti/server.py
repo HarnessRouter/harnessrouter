@@ -12,6 +12,7 @@ Set GRAPHITI_API_KEY to require a bearer. It listens on all interfaces, so keep 
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import re
 import sys
@@ -473,7 +474,7 @@ async def forget_episode(group: str, uid: str, b: EpisodeForget) -> dict:
 
 # Which server this is, for the gateway: it asks before a change that deletes, and refuses one on an older server than it
 # counts on (memory_graphiti.SERVER). Raise both when a delete here comes to do something the gateway relies on.
-#   2: removing an episode never takes a saved record with it and never leaves its words in a summary (before_removal), and a
+#   2: removing an episode never takes a saved record with it and never leaves its words in an entity's summary or attributes (before_removal), and a
 #      404 says it is not there and nothing else (one)
 SERVER = 2
 NAMED = {EntityNode: "node", EntityEdge: "edge", EpisodicNode: "episode"}
@@ -578,15 +579,18 @@ async def before_removal(g: Graphiti, uid: str) -> None:
     this episode to stated nodes are cut first: the record keeps itself and its words, and what the episode taught
     goes as before.
 
-    Every other one loses its summary. remove_episode has a model write a new one, from the episodes that are left, only
-    after the episode is gone, and when that fails it keeps the old one, with the removed episode's words, and says
-    nothing. Emptied here, the worst a failure leaves is an entity with no summary."""
+    Every other one loses what was drawn into it from all its episodes together: its summary and its type's attributes.
+    remove_episode has a model write a new summary, from the episodes that are left, only after the episode is gone, and
+    when that fails it keeps the old one, with the removed episode's words, and says nothing. Attributes it never looks
+    at: each reading lays its values over the ones before, so nothing tells whose a value is, and only a later reading
+    fills them again. The fields HarnessRouter keeps (hr_) stay."""
     for n in await get_mentioned_nodes(g.driver, [await one(g, EpisodicNode, uid)]):
         if (n.attributes or {}).get("hr_stated") == "1":
             await g.driver.execute_query("MATCH (e:Episodic {uuid: $ep})-[r:MENTIONS]->(n:Entity {uuid: $n}) DELETE r",
                                          ep=uid, n=n.uuid)
         else:
-            await g.driver.execute_query("MATCH (n:Entity {uuid: $n}) SET n.summary = ''", n=n.uuid)
+            own = {k: v for k, v in (n.attributes or {}).items() if k.startswith("hr_")}
+            await g.driver.execute_query("MATCH (n:Entity {uuid: $n}) SET n.summary = '', n.attributes = $own", n=n.uuid, own=json.dumps(own))
 
 
 @app.delete("/groups/{group}/episodes/{uid}", dependencies=[Depends(auth)])
