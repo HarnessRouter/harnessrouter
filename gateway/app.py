@@ -26598,6 +26598,14 @@ def _stored_tools_current(backend: str, names) -> list:
     return out
 
 
+def _harness_shown(p: dict, out: dict) -> dict:
+    """_harness_out as this caller may read it. A calibration credential is a running agent's and gets no webhookUrl: a
+    receiver's token often sits in its query. Left out, not null: sent back in an update, null would clear it."""
+    if p.get("calibration"):
+        out.pop("webhookUrl", None)
+    return out
+
+
 def _harness_out(v: dict, grants: dict[tuple[str, str], int] | None = None) -> dict:
     """VG vertex (snake_case, JSON-string lists) -> the frontend CustomHarness shape (camelCase)."""
     def _parse(s):
@@ -30979,7 +30987,7 @@ async def launch_kit(kit_id: str, request: Request, body_in: KitLaunchBody | Non
             existing = await _vertex_get(hid0) or existing
         out0 = {"kit": kit_id, "harnessId": hid0,
                 "route": (kit.get("app") or {}).get("route") or "", "created": False,
-                "harness": _harness_out(existing)}
+                "harness": _harness_shown(p, _harness_out(existing))}
         env_note = await _kit_environment_note(org, kit, existing)
         if env_note:
             out0["environment"] = env_note
@@ -31660,7 +31668,8 @@ async def get_harness_public(hid: str, request: Request,
     org = _caller["org"]
     v = await _mcp_migrate(org, hid, await _harness_in_reach(_caller, hid))
     _harness_etag(response, v)   # its version, for an update's If-Match (Harnesses §5.2)
-    return {**_harness_out(v, await memory_plane.grant_counts(org)), **await _harness_memory_live(org, v)}
+    return {**_harness_shown(_caller, _harness_out(v, await memory_plane.grant_counts(org))),
+            **await _harness_memory_live(org, v)}
 
 
 # ── the API, described ────────────────────────────────────────────────────────────────────────
@@ -31939,7 +31948,8 @@ async def update_harness_public(hid: str, body: HarnessBody, request: Request,
         await _memories_ensure(org, hid, await _vertex_get(hid) or v)
     saved = await _vertex_get(hid) or {"id": hid}
     _harness_etag(response, saved)
-    return {**_harness_out(saved, await memory_plane.grant_counts(org)), **await _harness_memory_live(org, saved)}
+    return {**_harness_shown(_p, _harness_out(saved, await memory_plane.grant_counts(org))),
+            **await _harness_memory_live(org, saved)}
 
 
 @app.delete("/v1/harnesses/{hid}")

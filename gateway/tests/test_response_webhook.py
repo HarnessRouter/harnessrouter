@@ -450,6 +450,54 @@ def test_a_running_agents_credential_never_changes_its_harness_webhook(api, hook
     assert now()["webhookUrl"] == "https://app.example.com/hook"
 
 
+def _agents(hid) -> dict:
+    return {"authorization": "Bearer " + gw._mint_calibration_token("hsess1", ORG, hid, 60)}
+
+
+def test_a_running_agent_reads_its_harness_without_the_webhook(api):
+    url = "https://example.com/hook?token=t0k"
+    hid = _harness(api, webhook_url=url)["id"]
+    r = api.get(f"/v1/harnesses/{hid}", headers=_agents(hid))
+    assert r.status_code == 200 and r.json()["id"] == hid
+    assert "webhookUrl" not in r.json() and "t0k" not in r.text
+    assert api.get(f"/v1/harnesses/{hid}", headers=ME).json()["webhookUrl"] == url
+
+
+def test_a_running_agents_update_answers_without_the_webhook(api):
+    url = "https://example.com/hook?token=t0k"
+    hid = _harness(api, webhook_url=url)["id"]
+    write = {"name": "n", "base": "claude-code"}
+    r = api.put(f"/v1/harnesses/{hid}", headers=_agents(hid), json=write)
+    assert r.status_code == 200 and r.json()["name"] == "n"
+    assert "webhookUrl" not in r.json() and "t0k" not in r.text
+    assert api.put(f"/v1/harnesses/{hid}", headers=ME, json=write).json()["webhookUrl"] == url
+
+
+def test_a_running_agents_kit_launch_answers_without_the_webhook(api, monkeypatch):
+    url, kit = "https://example.com/hook?token=t0k", f"kit-{uuid.uuid4().hex[:6]}"
+    monkeypatch.setattr(gw, "_kits", lambda: {kit: {"id": kit, "title": "K", "app": {"route": f"/kits/{kit}"},
+                                                    "harness": {"name": "K", "recommended": [{"base": "claude-code"}]}}})
+    launch = f"/v1/kits/{kit}/launch"
+    first = api.post(launch, headers=ME, json={})
+    assert first.status_code == 200, first.text
+    hid = first.json()["harnessId"]
+    assert api.put(f"/v1/harnesses/{hid}", headers=ME,
+                   json={"name": "K", "base": "claude-code", "webhook_url": url}).status_code == 200
+    r = api.post(launch, headers=_agents(hid), json={})
+    assert r.status_code == 200 and r.json()["harness"]["id"] == hid
+    assert "webhookUrl" not in r.json()["harness"] and "t0k" not in r.text
+    assert api.post(launch, headers=ME, json={}).json()["harness"]["webhookUrl"] == url
+
+
+def test_a_running_agent_that_puts_back_what_it_read_keeps_the_webhook(api):
+    url = "https://example.com/hook?token=t0k"
+    hid = _harness(api, webhook_url=url)["id"]
+    read = api.get(f"/v1/harnesses/{hid}", headers=_agents(hid)).json()
+    r = api.put(f"/v1/harnesses/{hid}", headers=_agents(hid), json=read)
+    assert r.status_code == 200, r.text
+    assert api.get(f"/v1/harnesses/{hid}", headers=ME).json()["webhookUrl"] == url
+
+
 def test_a_key_held_to_a_workspace_reads_and_rotates_that_workspaces_secret_alone(api):
     a, b = ({**ME, "x-harness-workspace": w} for w in ("space.a", "space.b"))
     sa, sb = _secret(api, a), _secret(api, b)

@@ -1513,6 +1513,9 @@ curl -sS "$HR/api/harness/v1/responses" -H "authorization: Bearer $KEY" -H 'cont
 - `webhook_url` on a harness is called for every background task it runs. A request's own wins, and an
   empty one calls nothing. Anyone who can read the harness sees its `webhookUrl`, query included, so a token you
   put in the URL is visible to them.
+- On a self-hosted server, anyone who can edit a harness can have the server send this POST to an address on
+  its own network. That lets it reach your own systems, but know it before you give several people access. The
+  body is fixed, and the receiver's answer is never shown.
 - Each message a chat app (Telegram, Slack or WhatsApp) hands to the harness runs as a background task, so
   the harness's webhook is called for every one of them too. To keep them apart, leave the harness's empty
   and send `webhook_url` on your own requests.
