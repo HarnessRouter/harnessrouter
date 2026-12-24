@@ -122,16 +122,21 @@ async def _run(job: dict) -> int:
     final = ""
     result_sent = False
 
-    # The process cwd is the SESSION directory, and nanobot's workspace is a directory inside it
-    # (runner/server.py, _NANOBOT_WS, with the reason). Its file tools resolve a relative path
-    # against the configured workspace, but its shell does not have to, and a tool that writes
-    # `report.md` must not land one level above the workspace the model was told it has. Agent
-    # Zero's artifact failures were exactly this — the driver left the cwd at the framework's base,
-    # so a model that passed a relative path wrote outside what the user collects — so the two are
-    # made to agree here rather than left to the tool.
-    os.chdir(job["workspace"])
+    # The project is the session's root, where the person's files are; nanobot's own folder (skills, memory) is a directory
+    # in it (runner/server.py, _nanobot_home). Its shell, its file tools and AGENTS.md follow the project, and so does this
+    # process, so a tool that takes a relative path writes where the user collects.
+    project = str(job.get("project") or job["workspace"])
+    os.chdir(project)
     async with Nanobot.from_config(config_path=job["config_path"],
                                    workspace=job["workspace"]) as bot:
+        if project != job["workspace"]:
+            # nanobot takes a project apart from its folder for its web channel only, so the default every channel falls
+            # back to is set, on the one resolver its loop and its prompt share. Checked, as the tool policy below.
+            scopes = bot._loop.workspace_scopes                    # noqa: SLF001
+            object.__setattr__(scopes, "default_workspace", project)
+            if not os.path.samefile(scopes.for_turn(channel="cli", message_metadata=None,
+                                                    session_metadata=None).project_path, project):
+                raise RuntimeError("nanobot did not take the project folder; refusing to run the turn in another one")
         _emit({"type": "system", "subtype": "init", "session_id": session_key,
                "model": str(job.get("model") or "")})
         if disabled:

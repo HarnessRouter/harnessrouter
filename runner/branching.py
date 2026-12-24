@@ -99,7 +99,7 @@ def excluded_path(path: PurePosixPath, patterns) -> bool:
 
 
 def restore(source: Path, target: Path, selected: str, latest: str, spool: Path,
-            write_context=contextlib.nullcontext, excluded=()) -> str:
+            write_context=contextlib.nullcontext, excluded=(), notes: dict | None = None) -> str:
     """Read only Git objects/refs from the completed checkpoint. Never extract its worktree.
 
     The fresh bare repository supplies its own config. The source's config, hooks, CLI state,
@@ -109,6 +109,9 @@ def restore(source: Path, target: Path, selected: str, latest: str, spool: Path,
     `latest` empty means the checkpoint's own HEAD, which is what the gateway sends: `selected`
     names its files by hash, so any later checkpoint whose history still holds it restores the
     same bytes. A caller that does name `latest` still has it checked against that HEAD.
+
+    `notes` names small files of the source whose text the caller wants to know ({name: ""}); they are filled in and,
+    as everything else outside Git, not restored.
     """
     if not COMMIT.fullmatch(selected) or (latest and not COMMIT.fullmatch(latest)):
         raise BranchUnavailable("missing full checkpoint commit")
@@ -126,6 +129,8 @@ def restore(source: Path, target: Path, selected: str, latest: str, spool: Path,
                     parts = PurePosixPath(member.name).parts
                     if PurePosixPath(member.name).is_absolute() or ".." in parts:
                         raise BranchUnavailable("unsafe checkpoint path")
+                    if notes is not None and name in notes and member.isfile() and member.size <= 1024:
+                        notes[name] = archive.extractfile(member).read().decode(errors="replace").strip()
                     if not parts or parts[0] != ".git":
                         continue  # Do not materialize source user files or CLI state.
                     if name in {".git/objects/info/alternates", ".git/objects/info/http-alternates",

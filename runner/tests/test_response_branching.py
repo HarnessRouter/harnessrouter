@@ -507,6 +507,8 @@ def test_subdirectory_base_file_root_is_regenerated_without_cli_state(runner, hi
     path = source / "workspace/user.txt"
     path.parent.mkdir()
     path.write_text("selected user bytes")
+    (source / ".harness").mkdir(exist_ok=True)
+    (source / ".harness/agent-subdir").write_text("workspace")
     git(source, "add", "workspace/user.txt")
     git(source, "commit", "-qm", "subdirectory workspace")
     current = git(source, "rev-parse", "HEAD")
@@ -518,6 +520,24 @@ def test_subdirectory_base_file_root_is_regenerated_without_cli_state(runner, hi
     target = Path(server._ws("subdir"))
     assert (target / ".harness/agent-subdir").read_text() == "workspace"
     assert not (target / ".harness/home").exists()
+
+
+@pytest.mark.parametrize("marker", [None, ".", "/etc"])
+def test_a_source_that_did_not_nest_branches_at_the_root(runner, history, marker, tmp_path):
+    source, first, latest = history
+    if marker:
+        (source / ".harness").mkdir(exist_ok=True)
+        (source / ".harness/agent-subdir").write_text(marker)
+    (source / "workspace").mkdir()                     # a folder of the project's own, with that name
+    (source / "workspace/notes.txt").write_text("the project's")
+    git(source, "add", "workspace/notes.txt")
+    git(source, "commit", "-qm", "a folder of that name")
+    latest = git(source, "rev-parse", "HEAD")
+    body = checkpoint(source, tmp_path / "source.tgz").read_bytes()
+    r = runner.post(f"/hydrate?identifier=flat&branch_commit={latest}&branch_head={latest}&branch_backend=nanobot", content=body)
+    assert r.status_code == 200, r.text
+    ws = server._ws("flat")
+    assert server._visible_root(ws) == ws and not server._nanobot_nested(ws)
 
 
 # The gateway sends no `branch_head` (app.py _checkpoint): the point is checked against the HEAD of

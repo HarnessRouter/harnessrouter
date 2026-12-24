@@ -75,7 +75,7 @@ def test_the_file_route_reads_as_the_session(ws, monkeypatch):
     monkeypatch.setattr(server, "_session_uid", lambda w: 20123)
     c = TestClient(server.app, raise_server_exceptions=False)
     assert c.get("/file", params={"identifier": ws.name, "path": "report.txt"}).status_code == 200
-    assert seen == [20123]
+    assert seen == [20123, 20123]      # the file, and the marker read on the way
 
 
 def test_an_unreadable_file_is_not_found_rather_than_an_error(ws, monkeypatch):
@@ -121,3 +121,44 @@ def _caller_holds_scope(tree, src, call):
     while n in parents and not isinstance(n, ast.FunctionDef):
         n = parents[n]
     return getattr(n, "name", "") == "_build_codex"
+
+
+@pytest.mark.parametrize("kind", ["fifo", "folder", "long", "link"])
+def test_a_marker_that_is_not_the_runners_own_short_file_says_nothing(tmp_path, kind):
+    ws = tmp_path / "s"
+    (ws / "workspace").mkdir(parents=True)
+    (ws / ".harness").mkdir()
+    marker = ws / ".harness" / "agent-subdir"
+    marker.write_text("workspace")
+    assert server._visible_root(str(ws)) == str(ws / "workspace") and server._nanobot_nested(str(ws))
+    marker.unlink()
+    if kind == "fifo":
+        os.mkfifo(marker)
+    elif kind == "folder":
+        marker.mkdir()
+    elif kind == "long":
+        marker.write_text("workspace" + " " * 100)
+    else:
+        (ws / "elsewhere").write_text("workspace")
+        marker.symlink_to(ws / "elsewhere")
+    assert server._visible_root(str(ws)) == str(ws) and not server._nanobot_nested(str(ws))
+
+
+def test_the_marker_is_read_as_the_session(tmp_path, monkeypatch):
+    import contextlib
+    now, seen = [None], []
+
+    @contextlib.contextmanager
+    def fs_as(uid):
+        now[0] = uid
+        try:
+            yield
+        finally:
+            now[0] = None
+    real = server._read_under
+    monkeypatch.setattr(server, "_fs_as", fs_as)
+    monkeypatch.setattr(server, "_session_uid", lambda ws: 20001)
+    monkeypatch.setattr(server, "_read_under", lambda *a: (seen.append(now[0]), real(*a))[1])
+    server._visible_root(str(tmp_path))
+    server._agent_doc_path(str(tmp_path), "nanobot")
+    assert seen == [20001, 20001]
