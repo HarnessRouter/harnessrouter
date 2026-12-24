@@ -27,7 +27,9 @@ here was read off a server running on 2026-11-04.
 """
 from __future__ import annotations
 
+import builtins
 import datetime as _dt
+import errno
 import json
 import re
 import time
@@ -75,6 +77,43 @@ def _words_only(base: str) -> str:
 class ReMeUnavailable(mp.MemoryError):
     def __init__(self, why: str):
         super().__init__(502, "memory_unavailable", f"ReMe did not answer: {mp.error_words(why)}")
+
+
+# ReMe answers 200 with `success` false for work it did not do. What the person is told then, by what was asked:
+NOT_KEPT = "This couldn't be saved, nothing was kept. Try again in a moment."
+NOT_CHANGED = "The change couldn't be saved, nothing was changed. Try again in a moment."
+NOT_FORGOTTEN = "The record couldn't be forgotten, nothing was changed. Try again in a moment."
+HISTORY_UNREAD = "The record's history couldn't be read. Try again in a moment."
+# ReMe 0.4.2.2's own fixed words for it (its file steps). Its answers also carry paths, and a path or an error can hold a
+# record's words: the log gets only what is matched here, never a piece of the answer.
+_REASONS = ("no permission to write this file", "no permission to update this file", "no permission to read this file",
+            "file changed outside ReMe", "target is not a file", "file does not exist", "file is too large", "not markdown",
+            "no fields to update", "destination exists", "retarget raised", "not found", "save failed", "load failed",
+            "invalid path")
+
+
+def _why_not(d: dict) -> str:
+    """Why ReMe did not do it, for the log: the fixed words, error types and errno names found in its answer."""
+    said = f"{d.get('answer') or ''} {(d.get('metadata') or {}).get('error') or ''}"
+    out = [w for w in _REASONS if w in said][:2]
+    for name in dict.fromkeys(re.findall(r"\b[A-Z][A-Za-z]{2,40}\b", said)):
+        t = getattr(builtins, name, None)
+        if isinstance(t, type) and issubclass(t, BaseException):
+            out.append(name)
+    out += [errno.errorcode[int(n)] for n in dict.fromkeys(re.findall(r"\[Errno (\d{1,4})\]", said)) if int(n) in errno.errorcode]
+    return ", ".join(out)[:200] or "no known reason"
+
+
+def _not_done(route: str, d: dict) -> None:
+    print(f"[memories] reme did not do a {route}: {_why_not(d)}", flush=True)
+
+
+def _done(route: str, d: dict, told: str) -> dict:
+    """ReMe's answer when it did the work; otherwise its reason is logged and the person is told so."""
+    if not d.get("success"):
+        _not_done(route, d)
+        raise mp.MemoryError(503, "memory_unavailable", told)
+    return d
 
 
 async def check(api_key: str, base_url: str = "") -> str:
@@ -235,12 +274,18 @@ class ReMe(mp.Provider):
                 text = text[end + 4:]
         return text.split(LINKS, 1)[0].strip()
 
-    async def _read(self, path: str) -> dict | None:
+    async def _read(self, path: str, told: str = "") -> dict | None:
+        """One record. `told`: it is read to be changed, so a read that failed is an error in those words, never taken for a
+        record that isn't there or for the record's own words."""
         st = await self._call("stat", {"path": path})
         meta = st.get("metadata") or {}
+        if told and "exists" not in meta:
+            _done("stat", {**st, "success": False}, told)
         if not meta.get("exists"):
             return None
         raw = await self._call("load", {"path": path})
+        if told:
+            _done("load", raw, told)
         return self._out(path, meta.get("frontmatter") or {}, self._body(str(raw.get("answer") or "")), meta.get("mtime"))
 
     @staticmethod
@@ -274,18 +319,18 @@ class ReMe(mp.Provider):
         now = time.time()
         self._recent[mid] = [x for x in self._recent.get(mid, []) if now - x[0] < RECENT_S and x[1] != path] + [(now, path)]
 
-    async def _save(self, mid: str, path: str, front: dict, body: str, refs: list | None) -> None:
-        d = await self._call("save", {"path": path, "content": self._text(front, body, await self._refs_at(mid, refs or []))})
-        if not d.get("success"):
-            raise ReMeUnavailable("the file was not saved")
+    async def _save(self, mid: str, path: str, front: dict, body: str, refs: list | None, told: str = NOT_KEPT) -> None:
+        text = self._text(front, body, await self._refs_at(mid, refs or []))
+        _done("save", await self._call("save", {"path": path, "content": text}), told)
         self._touched(mid, path)
 
     # ── lifecycle ─────────────────────────────────────────────────────────────────────────────
     async def create(self, mid, memory):
-        await self._call("save", {"path": f"{self._dir(mid)}/{HISTORY}/created.txt", "content": str(memory.get("name") or mid)})
+        _done("save", await self._call("save", {"path": f"{self._dir(mid)}/{HISTORY}/created.txt",
+                                                "content": str(memory.get("name") or mid)}), NOT_KEPT)
 
     async def drop(self, mid):
-        await self._call("delete", {"path": self._dir(mid)})
+        await self._gone(self._dir(mid))
         self._recent.pop(mid, None)
 
     async def count(self, mid):
@@ -341,34 +386,57 @@ class ReMe(mp.Provider):
         note_id = "hrec_" + uuid.uuid4().hex
         dst = f"{self._dir(mid)}/notes/{note_id}.md"
         moved = await self._call("move", {"src_path": made, "dst_path": dst, "retarget": False})
-        if not moved.get("success"):
-            await self._call("delete", {"path": made})
-            return None
+        if not moved.get("success") or (moved.get("metadata") or {}).get("src_removed") is False:
+            _not_done("move", moved)
+            await self._note_left(made)                     # never left in the folder every memory shares
+            if not moved.get("success"):
+                return None
         metadata = {
             "hr_id": note_id, "hr_type": "note", "hr_version": 1, "hr_status": "active", "hr_written_at": _now(), "hr_writer": writer,
             "hr_refs": [{"rel": "derived_from", "memory_id": mid, "record_id": rid}]}
         if valid_from:
             metadata["hr_valid_from"] = valid_from
-        await self._call("frontmatter_update", {"path": dst, "metadata": metadata})
+        named = await self._call("frontmatter_update", {"path": dst, "metadata": metadata})
+        if not named.get("success"):
+            _not_done("frontmatter_update", named)
+            await self._note_left(dst)                      # a note that doesn't say whose it is isn't kept
+            return None
         self._touched(mid, dst)
         return await self._read(dst)
 
-    async def _keep_version(self, mid: str, rid: str, cur: dict) -> None:
-        kept = await self._kept(mid, rid)
-        kept.append(cur)
-        await self._call("save", {"path": f"{self._dir(mid)}/{HISTORY}/{rid}.json", "content": json.dumps(kept)})
+    async def _note_left(self, path: str) -> None:
+        """A note that could not be placed is deleted. One that stays is logged; it costs the note, not the episode."""
+        d = await self._call("delete", {"path": path})
+        if not d.get("success") and (d.get("metadata") or {}).get("error") != "not found":
+            _not_done("delete", d)
 
-    async def _kept(self, mid: str, rid: str) -> list[dict]:
+    async def _keep_version(self, mid: str, rid: str, cur: dict) -> None:
+        """The record as it stands, added to its history before it changes. A change that failed after this left the
+        version here already: asking again finds it and writes nothing, so each version is kept once."""
+        kept = await self._kept(mid, rid, NOT_CHANGED)
+        if any(v.get("version") == cur["version"] for v in kept):
+            return
+        _done("save", await self._call("save", {"path": f"{self._dir(mid)}/{HISTORY}/{rid}.json",
+                                                "content": json.dumps([*kept, cur])}), NOT_CHANGED)
+
+    async def _kept(self, mid: str, rid: str, told: str = HISTORY_UNREAD) -> list[dict]:
+        """The versions kept for a record: none when it has no history file. One that can't be read is an error, never
+        "none": the next change would write over every version in it."""
         d = await self._call("load", {"path": f"{self._dir(mid)}/{HISTORY}/{rid}.json"})
+        if not d.get("success") and str(d.get("answer") or "") == "Error: file does not exist":
+            return []
         try:
-            kept = json.loads(str(d.get("answer") or "[]")) if d.get("success") else []
+            kept = json.loads(str(_done("load", d, told).get("answer") or "[]"))
         except ValueError:
-            kept = []
-        return kept if isinstance(kept, list) else []
+            kept = None
+        if not isinstance(kept, list) or not all(isinstance(v, dict) for v in kept):
+            print("[memories] reme's history file for a record does not read as one", flush=True)
+            raise mp.MemoryError(503, "memory_unavailable", told)
+        return kept
 
     async def revise(self, mid, rid, patch, writer):
         path = await self._path_of(mid, rid)
-        cur = await self._read(path) if path else None
+        cur = await self._read(path, NOT_CHANGED) if path else None
         if not cur or cur["status"] != "active":
             raise mp.MemoryError(404, "memory_record_not_found", "No such record in this memory.", "record_id")
         await self._keep_version(mid, rid, cur)
@@ -381,17 +449,20 @@ class ReMe(mp.Provider):
         folder = _folder(merged["attributes"])
         new_path = "/".join(x for x in (self._dir(mid), folder, f"{rid}.md") if x)
         if new_path != path:
-            await self._call("move", {"src_path": path, "dst_path": new_path})
-        await self._save(mid, new_path, front, body, merged["references"])
+            # overwrite: an earlier try's copy may be there already, the same record under the same id
+            moved = _done("move", await self._call("move", {"src_path": path, "dst_path": new_path, "overwrite": True}), NOT_CHANGED)
+            if (moved.get("metadata") or {}).get("src_removed") is False:
+                await self._gone(path)                      # or the record would be there twice, once in its old words
+        await self._save(mid, new_path, front, body, merged["references"], NOT_CHANGED)
         return {**self._out(new_path, front, body), "supersedes": cur["version"]}
 
     async def forget(self, mid, rid, writer):
         path = await self._path_of(mid, rid)
-        cur = await self._read(path) if path else None
+        cur = await self._read(path, NOT_FORGOTTEN) if path else None
         if not cur or cur["status"] != "active":
             raise mp.MemoryError(404, "memory_record_not_found", "No such record in this memory.", "record_id")
-        await self._call("frontmatter_update", {"path": path, "metadata": {
-            "hr_status": "forgotten", "hr_forgotten_by": f"{writer.get('kind')}:{writer.get('id')}", "hr_written_at": _now()}})
+        _done("frontmatter_update", await self._call("frontmatter_update", {"path": path, "metadata": {
+            "hr_status": "forgotten", "hr_forgotten_by": f"{writer.get('kind')}:{writer.get('id')}", "hr_written_at": _now()}}), NOT_FORGOTTEN)
         return await self._read(path)
 
     async def erase(self, mid, rids):
@@ -419,6 +490,7 @@ class ReMe(mp.Provider):
             return True
         if (d.get("metadata") or {}).get("error") == "not found":
             return False
+        _not_done("delete", d)
         raise ReMeUnavailable("a file was not deleted")
 
     # ── reads ─────────────────────────────────────────────────────────────────────────────────
@@ -435,7 +507,8 @@ class ReMe(mp.Provider):
         head = await self.get(mid, rid)
         if not head:
             raise mp.MemoryError(404, "memory_record_not_found", "No such record in this memory.", "record_id")
-        kept = await self._kept(mid, rid)
+        # a change that failed after its history was written left the version that still stands there: it is the head
+        kept = [v for v in await self._kept(mid, rid) if int(v.get("version") or 0) < head["version"]]
         out = []
         for i, v in enumerate(kept):
             until = kept[i + 1]["time"]["written_at"] if i + 1 < len(kept) else head["time"]["written_at"]
