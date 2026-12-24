@@ -140,6 +140,8 @@ def _turn(monkeypatch, hid: str, asks: int = 0, user: str = "dana@guests.example
     monkeypatch.setattr(gw, "RESP_POLL_S", 0)
     monkeypatch.setattr(gw.control_store, "enabled", lambda: False)
     tr = gw._RespTranslator("resp_" + uuid.uuid4().hex[:16], "m", None, True, time.time())
+    # its index entry is written before a turn runs (the accept's running record)
+    asyncio.run(gw._vg_upsert("HarnessResponse", tr.resp_id, {"org": ORG, "session_id": sid, "status": "running"}))
 
     async def go():
         meet = Slow.meet = Meet(asks) if asks else None
