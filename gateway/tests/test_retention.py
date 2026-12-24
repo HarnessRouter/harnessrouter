@@ -103,9 +103,11 @@ def _a_session_with_everything() -> tuple[str, str]:
     _put(gw._manifest_key(base), json.dumps({"session_id": sid, "chunks": ["events/0001.jsonl"]}).encode(), gw.TRACE_KB)
     _put(f"{base}/events/0001.jsonl", b'{"text": "the board numbers"}', gw.TRACE_KB)
     _put(f"{base}/all.jsonl", b"transcript", gw.TRACE_KB)
-    # a response
+    # a response, what memory did in it, and where it can be branched
     run(gw._resp_put(rid, {"id": rid, "status": "completed", "output": [{"text": "the answer"}]},
                      ORG, sid, None, "completed", 1.0, True))
+    run(gw._turn_memory_note(rid, {"remembered": 1, "records": [{"id": "r1", "memory_id": "m1"}], "pending": False}))
+    _put(gw._branch_point_key(rid), b'{"response_id": "x"}', gw.RESP_BLOB_KB)
     # produced files, their previews, the change list, the checkpoint, media and its scene
     _put(f"containers/{sid}/report.pdf", b"%PDF report", gw.RESP_BLOB_KB)
     _put(f"containers/{sid}/report.pdf.meta", b"{}", gw.RESP_BLOB_KB)
@@ -134,8 +136,13 @@ def test_a_deleted_task_leaves_no_file_and_no_record_but_a_marker():
     assert out == {"id": sid, "object": "session", "deleted": True}
 
     assert _files_naming(sid) == []
-    assert _files_naming(rid) == []
-    assert _rows_naming(sid) == [(sid, "HarnessSession")]        # the marker, and nothing else
+    # the markers of the task and of its response, and nothing else: ids and the time of the delete, nothing they held
+    assert len(_files_naming(rid)) == 1 and sorted(_rows_naming(sid)) == sorted([(sid, "HarnessSession"), (rid, "HarnessResponse")])
+    left = json.loads(_blob(f"responses/{rid}.json", gw.RESP_BLOB_KB))
+    at = left.pop("_deleted_at")
+    assert left == {"id": rid, "_deleted": True, "_task_deleted": True} and at <= gw._now_ms()
+    entry = {k: x for k, x in run(gw.BACKING.graph.get(rid, "HarnessResponse")).items() if x}
+    assert entry == {"id": rid, "org": ORG, "session_id": sid, "status": "deleted", "task_deleted": "1", "deleted_at": str(at)}
     marker = run(gw.BACKING.graph.get(sid))
     assert marker["status"] == "deleted" and marker["shared"] == "0" and marker.get("deleted_at")
     assert set(marker) - {"id"} <= set(gw._SESSION_MARKER)
@@ -144,13 +151,88 @@ def test_a_deleted_task_leaves_no_file_and_no_record_but_a_marker():
 
 
 def test_the_marker_goes_a_day_later_and_cannot_be_restored():
-    sid, _ = _a_session_with_everything()
+    sid, rid = _a_session_with_everything()
     run(gw.delete_trace(sid, _Req()))
     now = gw._now_ms()
-    assert sid not in _sweep(now + DAY // 2)["removed"]["sessions"]
+    assert sid not in _sweep(now + DAY // 2)["removed"]["sessions"] and _files_naming(rid)
+    with pytest.raises(HTTPException) as e:                      # a response of a deleted task is not one deleted on its own
+        _restore("responses", rid)
+    assert e.value.status_code == 410
     assert _sweep(now + DAY + 1000)["removed"]["sessions"].count(sid) == 1
-    assert _rows_naming(sid) == []
+    assert _rows_naming(sid) == [] and _files_naming(rid) == [] and _rows_naming(rid) == []      # its responses' go with it
     assert _status(gw.retention_restore(gw.RetentionRestoreBody(kind="sessions", id=sid))) == 409
+
+
+def test_a_task_deleted_again_keeps_its_first_time_and_loses_what_was_written_since():
+    sid, rid = _a_session_with_everything()
+    alone = "resp_" + uuid.uuid4().hex                           # deleted on its own before: its content goes with the task
+    run(gw._resp_put(alone, {"id": alone, "status": "completed", "output": [{"text": "kept 30 days"}]},
+                     ORG, sid, None, "completed", 1.0, True))
+    run(gw._resp_write(alone, {**run(gw._resp_stored(alone)), "_deleted": True, "_deleted_at": 5}))
+    run(gw.BACKING.graph.upsert("HarnessResponse", alone, {"status": "deleted", "deleted_at": "5"}))
+    run(gw.delete_trace(sid, _Req()))
+    first = {r: run(gw._resp_stored(r)) for r in (rid, alone)}
+    assert set(first[alone]) == set(first[rid]) and first[alone]["_deleted_at"] > 5
+    late = "resp_" + uuid.uuid4().hex                            # and one written after the delete had gone through
+    run(gw._resp_write(late, {"id": late, "status": "running", "output": [{"text": "late"}]}))
+    run(gw.BACKING.graph.upsert("HarnessResponse", late, {"session_id": sid, "status": "running"}))
+    run(gw.delete_trace(sid, _Req()))
+    assert {r: run(gw._resp_stored(r)) for r in (rid, alone)} == first
+    assert set(run(gw._resp_stored(late))) == set(first[rid])
+
+
+def test_a_turn_s_end_after_its_task_was_deleted_leaves_the_marker(monkeypatch):
+    """Also when the task's own record can't be read at that moment."""
+    sid, rid = _a_session_with_everything()
+    run(gw.delete_trace(sid, _Req()))
+    marker, entry = run(gw._resp_stored(rid)), run(gw.BACKING.graph.get(rid, "HarnessResponse"))
+    real = gw._vertex_get
+    for unread in (False, True):
+        async def vertex(vid):
+            if unread:
+                raise RuntimeError("down")
+            return await real(vid)
+        monkeypatch.setattr(gw, "_vertex_get", vertex)
+        run(gw._resp_put(rid, {"id": rid, "status": "completed", "output": [{"text": "the answer"}]},
+                         ORG, sid, None, "completed", 1.0, True))
+        assert run(gw._resp_stored(rid)) == marker and run(gw.BACKING.graph.get(rid, "HarnessResponse")) == entry
+
+
+def test_an_index_entry_the_delete_could_not_write_shows_nothing_and_goes_with_the_sweep(monkeypatch):
+    """The store took the record's marker and not the entry's: what memory said of the turn stays in the old entry, read by
+    no one, until the task's marker goes and takes it along. A delete sent again blanks it at once."""
+    for again in (False, True):
+        sid, rid = _a_session_with_everything()
+        run(gw._turn_memory_note(rid, {"remembered": 0, "records": [], "failed": True, "reason": "about the board numbers"}))
+        real = gw.BACKING.graph.upsert
+
+        async def upsert(label, vid, props, **kw):
+            if label == "HarnessResponse":
+                raise RuntimeError("down")
+            return await real(label, vid, props, **kw)
+        with monkeypatch.context() as m:
+            m.setattr(gw.BACKING.graph, "upsert", upsert)
+            assert run(gw.delete_trace(sid, _Req()))["deleted"] is True
+        assert set(run(gw._resp_stored(rid))) == {"id", "_deleted", "_task_deleted", "_deleted_at"}
+        assert "board" in str(run(gw.BACKING.graph.get(rid, "HarnessResponse")))         # the failure is real
+        assert run(gw._session_turns_data(sid, strict=True))["turns"] == [] and _status(gw._owned_session(_Req(), sid)) == 404
+        if again:
+            run(gw.delete_trace(sid, _Req()))
+            left = {k: x for k, x in run(gw.BACKING.graph.get(rid, "HarnessResponse")).items() if x}
+            assert set(left) == {"id", "org", "session_id", "status", "task_deleted", "deleted_at"}
+        else:
+            assert sid in _sweep(gw._now_ms() + DAY + 1000)["removed"]["sessions"]
+            assert _rows_naming(rid) == [] and _files_naming(rid) == []
+
+
+def test_a_response_s_marker_left_without_its_task_goes_after_30_days():
+    sid, rid = _a_session_with_everything()
+    run(gw.delete_trace(sid, _Req()))
+    run(gw.BACKING.graph.delete(sid, "HarnessSession"))
+    now = gw._now_ms()
+    assert rid not in _sweep(now + 29 * DAY)["removed"]["responses"]
+    assert rid in _sweep(now + 30 * DAY + 1000)["removed"]["responses"]
+    assert _files_naming(rid) == [] and _rows_naming(rid) == []
 
 
 def test_a_task_deleted_before_this_version_loses_what_it_left_on_the_first_sweep():
