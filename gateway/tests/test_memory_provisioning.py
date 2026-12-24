@@ -292,6 +292,7 @@ def test_a_task_from_an_api_key_that_names_nobody_runs_without_memory_and_says_s
     sid = "sess_" + uuid.uuid4().hex[:12]
     run(gw._vg_upsert("HarnessSession", sid, {"tenant": ORG, "status": "idle", "turn_status": "idle", "harness_id": hid}))
     tr = gw._RespTranslator("resp_skip1", "m", None, True, time.time(), sid=sid)
+    run(gw._vg_upsert("HarnessResponse", "resp_skip1", {"org": ORG, "session_id": sid, "status": "running"}))   # at its accept
     rec: dict = {}
     run(gw._memories_person_begin(ORG, hid, hv, sid, person, tr, rec))
     assert tr._response_obj("completed")["metadata"]["memory"] == {"skipped": "no end user named"}
