@@ -45,7 +45,7 @@ DEFAULTS = {
     "omp": "gpt-6.1-sol", "goose": "gpt-6.1-sol", "kilo": "gpt-6.1-sol", "mimo": "gpt-6.1-sol",
     "jcode": "claude-sonnet-5.5", "opensquilla": "claude-sonnet-5.5", "nanobot": "claude-sonnet-5.5",
     "zeroclaw": "claude-sonnet-5.5", "vibe": "claude-sonnet-5.5", "docker-agent": "claude-sonnet-5.5",
-    "fast-agent": "claude-sonnet-5.5", "dcode": "gpt-6.1-sol", "roder": "gpt-6.1-sol", "systemone": "jev-latest",
+    "fast-agent": "claude-sonnet-5.5", "dcode": "gpt-6.1-sol", "systemone": "jev-latest",
     "qoder": "ultimate", "jiuwenswarm": "claude-sonnet-5.5", "realtime": "gpt-realtime-2.1", "zcode": "claude-sonnet-5.5",
     # fx (0.45.0) arrived after gpt-6.3-astra, on the chat bases' shared default.
     "fx": "claude-sonnet-5.5",
@@ -123,7 +123,6 @@ def test_it_is_offered_exactly_where_gpt_6_2_astra_is_just_before_it():
     assert _bases(NEW) == _bases(PRED) == BASES
     assert not (_bases(NEW) & set(gw.CHAT_ONLY_BACKENDS))
     assert NEW not in gw._MODEL_CATALOG["dcode"]["models"]   # as no Responses-only id is there
-    assert gw._MODEL_CATALOG["roder"]["models"] == ["gpt-6.1-sol"]
     # the same exclusions and channel refusals as the predecessor (none today)
     for base, gone in gw._NOT_OFFERED.items():
         assert (NEW in gone) == (PRED in gone), base

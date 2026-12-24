@@ -94,7 +94,7 @@ def test_the_opt_in_bases_are_there_too():
     missing from a dimension — and a base a dimension never runs is a column that silently reports
     nothing about it. BOTH lists are checked: the two dimensions keep separate ones, and the test
     above this file's plugin check was written because a batch landed in one and not the other."""
-    for b in ("roder", "zcode"):
+    for b in ("zcode",):
         assert b in _bases_in_dimension(), b
         assert f'"{b}"' in _plugin_dimension_bases(), b
 

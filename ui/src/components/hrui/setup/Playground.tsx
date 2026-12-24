@@ -248,7 +248,8 @@ function Test({ r, model, brainReady, callVoice = '', voiceShown = '', defaultMo
     return () => { alive = false; };
   }, [recording]);
   const recorded = replayed && !forked;
-  const target: ChatTarget = { name: r.h.name, backend: oob?.backend ?? null, model, baseId: oob?.id, runtime: oob?.name, defaultModel };
+  // (a base the console does not know goes by its own name: the server answers a message on it, and says why it can't run)
+  const target: ChatTarget = { name: r.h.name, backend: oob?.backend ?? r.h.base, model, baseId: oob?.id, runtime: oob?.name, defaultModel };
   const conv = useConversationTurn({
     harnessId: r.h.id, sessionId: resume, target, onRan,
     onSession: (s) => { setSid(s); onBorn(s); },

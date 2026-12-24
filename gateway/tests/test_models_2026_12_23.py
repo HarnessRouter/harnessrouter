@@ -48,7 +48,7 @@ def test_it_is_offered_where_its_sibling_is_and_just_before_it(m):
 @pytest.mark.parametrize("m", NEW)
 def test_a_route_that_refuses_its_sibling_refuses_it(m):
     of = lambda x: {k for k, v in gw._CHANNEL_REFUSES.items() if x in v}  # noqa: E731
-    assert of(OLD[m]) == {("tokenrouter", "dcode"), ("tokenrouter", "roder")}
+    assert of(OLD[m]) == {("tokenrouter", "dcode")}
     assert of(m) == of(OLD[m]) | {("anthropic", "jcode")} | ({("anthropic", "agentzero")} if m == SONNET else set())      # jcode's own list, below
 
 

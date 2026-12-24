@@ -29,7 +29,7 @@ def test_it_leads_the_gpt_6_family_wherever_that_family_is_offered():
     for base, cat in gw._MODEL_CATALOG.items():
         models = cat["models"]
         if base in gw._STILL_QUALIFYING:
-            # offers only what it has run so far (roder: gpt-6.1-sol alone), not the family yet
+            # offers only what it has run so far, not the family yet
             continue
         if base in REFUSED_EVERYWHERE or M in gw._NOT_OFFERED.get(base, frozenset()):
             # a measured exception (opensquilla, 2026-10-12: its deck never reaches the person)
