@@ -9707,8 +9707,24 @@ async def _input_request_settle(org: str, rid: str, rec: dict, state: str, *, cl
         if claim and not ok:
             return False
     rec["_pending_input"] = {**pend, "state": state}
-    with contextlib.suppress(Exception):
-        await _resp_write(rid, rec)
+    # The record is held and looked at inside, as every other write of an ended one: what a delete removed, before this
+    # or while it waited, is not brought back. A record that isn't there was removed. One that can't be read is written
+    # all the same, and looked at again, as is a write that outlasted its hold.
+    async with _resp_held(rid, _RESP_LOCK_S) as hold:
+        unread = False
+        try:
+            b = await _blob_get_or_raise(f"responses/{rid}.json", kb=RESP_BLOB_KB)
+            now = json.loads(b) if b else None
+        except Exception:  # noqa: BLE001
+            now, unread = rec, True
+        if not now or now.get("_deleted"):
+            return True
+        with contextlib.suppress(Exception):
+            await _resp_write(rid, {**now, "_pending_input": rec["_pending_input"]})
+        again = unread or not hold.alone(1)
+    if again and not await _resp_deleted_meanwhile(rid, rec, str(rec.get("status") or ""), str(rec.get("_session_id") or ""), org):
+        if await _resp_removed_meanwhile(rid, rec) is None:
+            await _resp_index_follow(rid, rec, anew=True)
     return True
 
 

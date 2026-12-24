@@ -113,7 +113,11 @@ def blobs(monkeypatch):
     async def put(key, body, **kw):
         store[key] = json.loads(body)
         return True
+
+    async def kept(key, **kw):
+        return json.dumps(store.get(key) or _prev(None)).encode()       # there before the settle, as its question was read from it
     monkeypatch.setattr(gw, "_blob_put", put)
+    monkeypatch.setattr(gw, "_blob_get_or_raise", kept)
     return store
 
 
