@@ -2,7 +2,8 @@
 (server/main.py at 753496cf: top_k is at most 1000), with no page past it. The stand-in here refuses as the real one does.
 
 What is pinned: the server is asked once and never past its most, a listing cut at the most says so wherever it is shown,
-and nothing is changed from a listing that couldn't be read whole."""
+and nothing is changed from a listing that couldn't be read whole. A change lists only what Mem0 drew from the memory's
+records (the scope its copies are read in), so how much the memory holds besides is no reason to refuse it."""
 from __future__ import annotations
 
 import asyncio
@@ -31,7 +32,9 @@ def said(text: str) -> dict:
 
 
 class Server:
-    """GET /memories as the real one: 422 over its bound, at most top_k facts, closed ones only when asked. `fail` holds
+    """GET /memories as the real one: 422 over its bound; the ids given pick the facts, then the most cuts them (a WHERE and
+    a LIMIT, mem0/vector_stores/pgvector.py); closed ones are taken out after that, from four times as many, unless asked
+    for (Memory.get_all). A fact keeps the scope it was made in, and a PUT adds to its metadata. `fail` holds
     (method, id) that answer 500 once each; `hold` keeps a reading (POST /memories, infer on) waiting until it is set;
     `lost` makes that reading's answer never arrive, though it was read."""
 
@@ -43,7 +46,7 @@ class Server:
     def draw(self, rid: str, new: str) -> None:
         meta = mem0.Mem0._meta({"type": "fact", "references": [{"rel": "derived_from", "memory_id": "m", "record_id": rid}]},
                                {"kind": "provider", "id": "mem0"})
-        self.facts[new] = {"id": new, "user_id": "m", "memory": "drawn", "metadata": meta}
+        self.facts[new] = {"id": new, "user_id": "m", "agent_id": mem0.READ_AGENT, "memory": "drawn", "metadata": meta}
 
     async def __call__(self, req: httpx.Request) -> httpx.Response:
         path, q = req.url.path, dict(req.url.params)
@@ -53,13 +56,16 @@ class Server:
         if path == "/memories" and req.method == "GET":
             if self.down or int(q["top_k"]) > MOST:
                 return httpx.Response(422, json={"detail": "less_than_equal"})
-            rows = [f for f in self.facts.values() if q["show_expired"] == "true" or not f.get("expiration_date")]
-            return httpx.Response(200, json={"results": rows[: int(q["top_k"])]})
+            most, closed = int(q["top_k"]), q["show_expired"] == "true"
+            rows = [f for f in self.facts.values() if all(f.get(k) == q[k] for k in ("user_id", "agent_id", "run_id") if q.get(k))]
+            rows = rows[: most if closed else max(most * 4, 60)]
+            return httpx.Response(200, json={"results": [f for f in rows if closed or not f.get("expiration_date")][:most]})
         if path == "/memories" and req.method == "POST":
             b, new = json.loads(req.content), uid(700_000 + len(self.calls))
             if self.hold:
                 await self.hold.wait()
-            self.facts[new] = {"id": new, "user_id": "m", "memory": "read: " + b["messages"][0]["content"], "metadata": b["metadata"]}
+            self.facts[new] = {"id": new, "memory": "read: " + b["messages"][0]["content"], "metadata": b["metadata"],
+                               **{k: b[k] for k in ("user_id", "agent_id") if b.get(k)}}
             if self.lost:
                 raise httpx.ReadTimeout("no answer")
             return httpx.Response(200, json={"results": [{"id": new, "event": "ADD"}]})
@@ -71,7 +77,7 @@ class Server:
             return httpx.Response(404, json={})
         if req.method == "PUT":
             b = json.loads(req.content)
-            self.facts[rid].update(memory=b["text"], metadata=b["metadata"],
+            self.facts[rid].update(memory=b["text"], metadata={**self.facts[rid]["metadata"], **b["metadata"]},
                                    **({"expiration_date": b["expiration_date"]} if "expiration_date" in b else {}))
         if req.method == "DELETE":
             del self.facts[rid]
@@ -160,7 +166,9 @@ def test_every_page_of_standing_records_is_read(on):
 # ── a change is made from a whole listing or not at all ───────────────────────────────────────
 @pytest.mark.parametrize("how", ["down", "too long"])
 def test_an_unread_listing_changes_nothing(on, how):
-    s, p = on(1 if how == "down" else MOST + 5, down=how == "down")
+    s, p = on(1, down=how == "down")
+    for i in range(MOST if how == "too long" else 0):          # as many as the server gives at once: there may be more
+        s.draw(uid(0), uid(10_000 + i))
     for go in (lambda: p.forget("m", uid(0), ME), lambda: p.erase("m", [uid(0)]), lambda: p.revise("m", uid(0), said("other"), ME)):
         with pytest.raises(mp.MemoryError) as e:
             run(go())
@@ -169,7 +177,7 @@ def test_an_unread_listing_changes_nothing(on, how):
 
 
 def test_a_change_that_leaves_the_words_needs_no_listing(on):
-    s, p = on(MOST + 5)
+    s, p = on(3)
     out = run(p.revise("m", uid(0), {"attributes": {"team": "a"}}, ME))
     assert out["attributes"] == {"team": "a"} and s.listings() == []
 
@@ -177,3 +185,45 @@ def test_a_change_that_leaves_the_words_needs_no_listing(on):
 def test_five_facts_erased_take_one_listing(on):
     s, p = on(5)
     assert len(run(p.erase("m", [uid(i) for i in range(5)]))["erased"]) == 5 and len(s.listings()) == 1
+
+
+# ── a memory that holds more than one listing gives ───────────────────────────────────────────
+@pytest.mark.parametrize("change", ["forget", "erase", "revise"])
+def test_a_change_in_a_memory_past_the_most_covers_all_that_was_drawn(on, change):
+    s, p = on(1200)
+    drawn = [uid(5000 + i) for i in range(3)]                  # past the most in a listing of the whole memory
+    for x in drawn:
+        s.draw(uid(7), x)
+    s.draw(uid(8), uid(6000))                                  # another record's
+
+    async def go():
+        if change == "forget":
+            await p.forget("m", uid(7), ME)
+        elif change == "erase":
+            assert (await p.erase("m", [uid(7)]))["erased"] == [uid(7)]
+        else:
+            await p.revise("m", uid(7), said("other"), ME)
+        await asyncio.gather(*list(mem0._TASKS))
+    run(go())
+    assert not any(s.on(x) for x in drawn) and s.on(uid(6000)) and s.on(uid(8))
+    assert s.on(uid(7)) is (change == "revise") and len([1 for i in range(1200) if s.on(uid(i))]) == (1200 if change == "revise" else 1199)
+    if change == "forget":
+        assert all(s.facts[x]["expiration_date"] for x in drawn), "closed, and kept as history"
+
+
+def test_a_drawn_fact_changed_since_is_still_found(on):
+    """The server keeps a fact's scope through a change of it, so one closed or rewritten is still among what was drawn."""
+    s, p = on(1200)
+    s.draw(uid(7), uid(5000))
+    run(p.forget("m", uid(5000), ME))
+    assert not s.on(uid(5000)) and s.facts[uid(5000)]["agent_id"] == mem0.READ_AGENT
+    run(p.erase("m", [uid(7)]))
+    assert uid(5000) not in s.facts
+
+
+def test_what_observe_draws_is_in_no_records_scope(on):
+    """An observed conversation names no record its facts came from, so none is missed by asking for the reading scope."""
+    s, p = on(1)
+    out = run(p.observe("m", [{"content": [{"type": "text", "role": "user", "text": "hello"}]}], ME))
+    made = [f for k, f in s.facts.items() if k != uid(0)]
+    assert len(made) == len(out["records"]) == 1 and "agent_id" not in made[0] and out["records"][0]["references"] == []

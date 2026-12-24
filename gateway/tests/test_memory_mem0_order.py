@@ -119,7 +119,9 @@ def test_a_reading_is_checked_at_once_and_again_later():
 
 
 def test_a_reading_of_a_record_gone_from_a_memory_too_long_to_list_still_goes(on, capsys):  # noqa: F811
-    s, p = on(MOST + 5)
+    s, p = on(1)
+    for i in range(MOST):
+        s.draw(uid(1), uid(10_000 + i))
 
     async def go():
         s.hold = asyncio.Event()
@@ -131,3 +133,17 @@ def test_a_reading_of_a_record_gone_from_a_memory_too_long_to_list_still_goes(on
     run(go())
     assert not any(f["memory"].startswith("read:") for f in s.facts.values())
     assert "couldn't be held against it (memory_unsupported)" in capsys.readouterr().out
+
+
+def test_a_reading_whose_answer_was_lost_is_found_in_a_memory_past_the_most(on):  # noqa: F811
+    s, p = on(1200)
+
+    async def go():
+        s.hold, s.lost = asyncio.Event(), True
+        p._read_copy("m", uid(0), "fact 0", {})
+        await asyncio.sleep(0.01)
+        await p.forget("m", uid(0), ME)
+        s.hold.set()
+        await _settled()
+    run(go())
+    assert len(s.facts) == 1200 and not any(f["memory"].startswith("read:") for f in s.facts.values())

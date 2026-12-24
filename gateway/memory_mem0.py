@@ -521,7 +521,7 @@ class Mem0(mp.Provider):
         return {"results": results[:limit], "degraded": degraded, "abstain": False}
 
 
-TOO_MANY = ("This memory holds more facts than its Mem0 server lists at once, so a single one can't be changed or removed "
+TOO_MANY = ("Mem0 drew more facts from this memory than its server lists at once, so a single one can't be changed or removed "
             "completely. Deleting the whole memory does work.")
 COPY_CHECKS_S = (0, 30)  # when a copy just read is held against its record: at once, and after a forget under way has ended
 READ_AGENT = "hr_read"   # the scope Mem0 reads a stated record's copy in: its updates and deletes never reach what was stated
@@ -600,18 +600,22 @@ class Mem0Server(Mem0):
         item = r.json() if r.status_code == 200 else None
         return item if isinstance(item, dict) and str(item.get("user_id") or "") == mid else None
 
-    async def _listing(self, mid: str, expired: bool = False) -> tuple[list[dict], bool]:
+    async def _listing(self, mid: str, expired: bool = False, agent: str = "") -> tuple[list[dict], bool]:
         """(the memory's facts, whether the server may keep more). It answers at most SERVER_ALL_MOST, its own most, with no
-        page past it: a listing at the most may have stopped short, and whoever reads it says so."""
+        page past it: a listing at the most may have stopped short, and whoever reads it says so. `agent`: only the facts of
+        that scope, which the server picks before it counts to the most."""
         r = await self._call("GET", "/memories", params={"user_id": mid, "top_k": SERVER_ALL_MOST,
-                                                         "show_expired": "true" if expired else "false"})
+                                                         "show_expired": "true" if expired else "false",
+                                                         **({"agent_id": agent} if agent else {})})
         rows = ((r.json() or {}).get("results") or []) if r.status_code == 200 else []
         return rows, len(rows) >= SERVER_ALL_MOST
 
-    async def _all(self, mid: str) -> list[dict]:
-        """Every fact of the memory, closed ones too, or a refusal: what changes, forgets or erases never takes a part for
-        the whole."""
-        rows, cut = await self._listing(mid, expired=True)
+    async def _all_read(self, mid: str) -> list[dict]:
+        """Every fact Mem0 drew from this memory's stated records, closed ones too, or a refusal: what changes, forgets or
+        erases never takes a part for the whole. Each was read in as READ_AGENT (_read_copy, in every version that reads
+        copies), and the server keeps that on a fact through every later change; what a person stated and what `observe`
+        drew are in no such scope, and are never drawn from a record."""
+        rows, cut = await self._listing(mid, expired=True, agent=READ_AGENT)
         if cut:
             raise mp.MemoryError(422, "memory_unsupported", TOO_MANY)
         return rows
@@ -695,7 +699,7 @@ class Mem0Server(Mem0):
             return
         await self._remove(mid, new)          # known by id, so it goes whether or not the memory can be listed
         if gone:
-            rows, cut = await self._listing(mid, expired=True)
+            rows, cut = await self._listing(mid, expired=True, agent=READ_AGENT)
             await self._remove(mid, self._drawn(rows, rid))
             if cut:
                 raise mp.MemoryError(422, "memory_unsupported", TOO_MANY)
@@ -791,7 +795,7 @@ class Mem0Server(Mem0):
         reread = cur["written_by"].get("kind") != "provider" and mp.said(merged) != mp.said(cur)
         # what was drawn from the old text goes first (_call raises on anything but done or already gone): a step that fails
         # leaves the old text in force, and asking again starts over
-        for x in self._drawn(await self._all(mid), rid) if reread else []:
+        for x in self._drawn(await self._all_read(mid), rid) if reread else []:
             await self._call("DELETE", f"/memories/{x}")
             self._changed(mid)
         r = await self._call("PUT", f"/memories/{rid}", body={"text": mp.said(merged), "metadata": self._meta(merged, writer, cur["version"] + 1)})
@@ -807,11 +811,11 @@ class Mem0Server(Mem0):
         item = await self._owned(mid, rid)
         if not item or self._out(item)["status"] != "active":
             raise mp.MemoryError(404, "memory_record_not_found", "No such record in this memory.", "record_id")
-        # the facts Mem0 drew from it are closed first, among the memory's facts read once before anything changes, and the
+        # the facts Mem0 drew from it are closed first, among all it drew here, read once before anything changes, and the
         # record itself last. A step that fails (_call raises on anything but done or already gone) leaves the record in
         # force, so asking again repeats it
         past = (_today() - _dt.timedelta(days=1)).isoformat()
-        for x in self._drawn(await self._all(mid), rid):
+        for x in self._drawn(await self._all_read(mid), rid):
             d = await self._owned(mid, x)
             if d:
                 await self._call("PUT", f"/memories/{x}", body={"text": d.get("memory") or "", "metadata": d.get("metadata") or {},
@@ -825,7 +829,7 @@ class Mem0Server(Mem0):
         return self._out(await self._owned(mid, rid) or item)
 
     async def erase(self, mid, rids):
-        rows = await self._all(mid) if rids else []          # once, before the first change
+        rows = await self._all_read(mid) if rids else []     # once, before the first change
         erased = []
         try:
             for rid in rids:
