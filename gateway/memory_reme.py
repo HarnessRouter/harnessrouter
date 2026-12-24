@@ -43,10 +43,14 @@ from memory_choice import START_COMMAND
 TIMEOUT_S = 120
 ROOT = "digest"
 HISTORY = ".history"
-# The most of a memory's files one listing asks for. A count that reaches it says it is a lower bound.
+# ReMe's list has no offset and no cap of its own (0.4.2.2, steps/file_io/list.py): it stops at the limit it is asked with. A
+# memory's files are asked for this many at first and twice as many again while the answer comes back full, up to
+# LISTED_MOST. A list that reaches that may stop short, and what reads it says so.
 FILES_MOST = 2000
+LISTED_MOST = 64000
 TOO_MANY = ("This memory holds more files than are listed at once, and that record isn't among them, so nothing was erased. "
             "Deleting the whole memory does work.")
+NOT_FOUND = "This memory holds more files than are listed at once, and that record isn't among them, so it couldn't be looked up."
 LINKS = "<!-- hr:links -->"
 RECENT_S = 20
 SEARCH_WIDTH = 100
@@ -221,21 +225,32 @@ class ReMe(mp.Provider):
         return f"{ROOT}/{mid}"
 
     async def _listed(self, mid: str, sure: bool = False) -> list[str]:
-        """The memory's files. `sure`: a list ReMe says failed is an error, not a memory with no files (its folder missing is)."""
-        d = await self._call("list", {"path": self._dir(mid), "recursive": True, "extensions": ["md"], "limit": FILES_MOST})
-        if sure and not d.get("success") and "does not exist" not in str(d.get("answer") or ""):
-            raise ReMeUnavailable("the memory's files were not listed")
-        return (d.get("metadata") or {}).get("items") or []
+        """The memory's files, all of them unless there are LISTED_MOST or more (_cut). `sure`: a list ReMe says failed is an
+        error, not a memory with no files (its folder missing is). One that fails after files were seen always is."""
+        most = min(FILES_MOST, LISTED_MOST)
+        while True:
+            d = await self._call("list", {"path": self._dir(mid), "recursive": True, "extensions": ["md"], "limit": most})
+            if (sure or most > FILES_MOST) and not d.get("success") and "does not exist" not in str(d.get("answer") or ""):
+                raise ReMeUnavailable("the memory's files were not listed")
+            items = (d.get("metadata") or {}).get("items") or []
+            if len(items) < most or most >= LISTED_MOST:
+                return items
+            most = min(most * 2, LISTED_MOST)
 
-    async def _files(self, mid: str) -> list[str]:
-        return [p for p in await self._listed(mid) if f"/{HISTORY}/" not in p]
+    @staticmethod
+    def _cut(listed: list[str]) -> bool:
+        """Whether this listing may have stopped short of the memory's files."""
+        return len(listed) >= LISTED_MOST
 
     async def _path_of(self, mid: str, rid: str) -> str | None:
         if not re.fullmatch(r"hrec_[0-9a-f]{32}", rid or ""):
             return None
-        for p in await self._files(mid):
-            if p.rsplit("/", 1)[-1] == f"{rid}.md":
+        listed = await self._listed(mid)
+        for p in listed:
+            if p.rsplit("/", 1)[-1] == f"{rid}.md" and f"/{HISTORY}/" not in p:
                 return p
+        if self._cut(listed):        # it may be past the list: never said not to be there
+            raise mp.MemoryError(422, "memory_unsupported", NOT_FOUND)
         return None
 
     # ── one shape in, one shape out ───────────────────────────────────────────────────────────
@@ -307,13 +322,13 @@ class ReMe(mp.Provider):
                 "written_by": writer}
 
     async def _refs_at(self, mid: str, refs: list) -> dict[str, str]:
-        out: dict[str, str] = {}
-        for x in refs or []:
-            if str(x.get("memory_id") or mid) == mid and x.get("record_id"):
-                p = await self._path_of(mid, str(x["record_id"]))
-                if p:
-                    out[str(x["record_id"])] = p
-        return out
+        """Where each record of this memory that `refs` name is, for ReMe's own links. One past a cut listing gets no link:
+        the reference is kept with the record either way."""
+        ids = [str(x["record_id"]) for x in refs or [] if str(x.get("memory_id") or mid) == mid and x.get("record_id")]
+        if not ids:
+            return {}
+        at = {p.rsplit("/", 1)[-1][:-3]: p for p in await self._listed(mid) if f"/{HISTORY}/" not in p}
+        return {rid: at[rid] for rid in ids if rid in at}
 
     def _touched(self, mid: str, path: str) -> None:
         now = time.time()
@@ -336,8 +351,8 @@ class ReMe(mp.Provider):
     async def count(self, mid):
         listed = await self._listed(mid)
         n = sum(1 for p in listed if f"/{HISTORY}/" not in p)
-        # a list that came back at the most it was asked for may stop short: the memory holds this many or more
-        return mp.AtLeast(n) if len(listed) >= FILES_MOST else n
+        # a list that may have stopped short: the memory holds this many or more
+        return mp.AtLeast(n) if self._cut(listed) else n
 
     # ── writes ────────────────────────────────────────────────────────────────────────────────
     async def remember(self, mid, record, writer):
@@ -471,7 +486,7 @@ class ReMe(mp.Provider):
         ids = [rid for rid in rids if re.fullmatch(r"hrec_[0-9a-f]{32}", rid or "")]
         listed = await self._listed(mid, sure=True) if ids else []
         at = {p.rsplit("/", 1)[-1][:-3]: p for p in listed if f"/{HISTORY}/" not in p}
-        if len(listed) >= FILES_MOST and any(rid not in at for rid in ids):
+        if self._cut(listed) and any(rid not in at for rid in ids):
             # the list may have stopped short of it: never said erased, nor its history taken, while the record may stand
             raise mp.MemoryError(422, "memory_unsupported", TOO_MANY)
         erased = []
@@ -515,9 +530,15 @@ class ReMe(mp.Provider):
             out.append({**v, "status": "superseded", "time": {**v["time"], "invalidated_at": until}})
         return [*out, head]
 
-    async def _rows(self, mid: str, include_all: bool = False) -> list[dict]:
+    async def _rows(self, mid: str, include_all: bool = False, degraded: list[str] | None = None) -> list[dict]:
+        """Every record, newest first. A listing that may have stopped short is said in `degraded`."""
         rows = []
-        for p in await self._files(mid):
+        listed = await self._listed(mid)
+        if degraded is not None and self._cut(listed):
+            degraded.append(f"reme:capped_at_{LISTED_MOST}_files")
+        for p in listed:
+            if f"/{HISTORY}/" in p:
+                continue
             x = await self._read(p)
             if x and (include_all or x["status"] == "active"):
                 rows.append(x)
@@ -525,17 +546,21 @@ class ReMe(mp.Provider):
         return rows
 
     async def prime(self, mid, budget):
-        rows = [x for x in await self._rows(mid) if x["attributes"].get("standing") is True]
-        return mp.within_budget(rows, budget)
+        cut: list[str] = []
+        rows = [x for x in await self._rows(mid, degraded=cut) if x["attributes"].get("standing") is True]
+        out = mp.within_budget(rows, budget)
+        return {**out, "truncated": out["truncated"] or bool(cut)}        # more may be kept past the listing
 
     async def list(self, mid, req):
         if req.get("as_of"):
             raise mp.MemoryError(422, "memory_unsupported", "This memory's provider does not list a memory as of a past time.")
         at = mp.cursor_at(req)
         types = [t for t in (req.get("types") or []) if t]
-        rows = [x for x in await self._rows(mid, req.get("include") == "all") if not types or x["type"] in types]
+        degraded: list[str] = []
+        rows = [x for x in await self._rows(mid, req.get("include") == "all", degraded) if not types or x["type"] in types]
         size = int(req.get("limit") or 50)
-        return {"records": rows[at:at + size], "next": str(at + size) if at + size < len(rows) else None}
+        return {"records": rows[at:at + size], "next": str(at + size) if at + size < len(rows) else None,
+                **({"degraded": degraded} if degraded else {})}
 
     async def recall(self, mid, req):
         degraded: list[str] = []
@@ -551,7 +576,7 @@ class ReMe(mp.Provider):
         def keep(x: dict) -> bool:
             return x["status"] == "active" and (not types or x["type"] in types) and all(mp.matches(x, f) for f in later)
         if not query and not text:
-            rows = [x for x in await self._rows(mid) if keep(x)]
+            rows = [x for x in await self._rows(mid, degraded=degraded) if keep(x)]
             return {"results": [{"record": x, "memory_id": mid, "score": 1.0, "why": ["filters"]} for x in rows[:limit]], "degraded": degraded, "abstain": False}
         asked = f"{query} {text}".strip()
         d = await self._call("search", {"query": asked, "limit": max(limit * 5, SEARCH_WIDTH)})

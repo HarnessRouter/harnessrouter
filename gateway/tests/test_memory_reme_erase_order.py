@@ -101,7 +101,7 @@ def test_a_name_that_is_no_record_id_deletes_nothing(on):
 
 
 def test_a_record_past_a_cut_list_is_refused_with_nothing_touched(on, monkeypatch):
-    monkeypatch.setattr(reme, "FILES_MOST", 1)
+    monkeypatch.setattr(reme, "LISTED_MOST", 1)
     first = f"digest/{MID}/a/hrec_{'0' * 32}.md"
     f, p = on(first, REC, HIST, TALK)
     with pytest.raises(mp.MemoryError) as e:
