@@ -473,6 +473,37 @@ def test_kimi_reads_its_log_as_the_session(monkeypatch):
     assert OTHERS not in seen and "others_server" not in seen
 
 
+def test_a_download_opens_its_file_as_the_session(monkeypatch):
+    """GET /file opens as the session and sends from the open file: the session's own private file arrives whole; one only
+    root can read, one another session owns, and a link to either are not found, also when the name is checked first and
+    leads elsewhere by the time it is opened."""
+    from fastapi.testclient import TestClient
+    q = {"identifier": "hsessdownload"}
+    ws = pathlib.Path(_workspaces(monkeypatch), q["identifier"])
+    ws.mkdir()
+    os.chown(ws, UID, UID)
+    os.chmod(ws, 0o700)
+    film = os.urandom(2 * 1024 * 1024 + 7)
+    for name, data, owner in (("own.mp4", film, UID), ("root.txt", b"root's own", 0), ("theirs.txt", OTHERS.encode(), UID2)):
+        (ws / name).write_bytes(data)
+        os.chown(ws / name, owner, owner)
+        os.chmod(ws / name, 0o600)
+    _, victim = _victim()
+    other = _second_sessions("a.txt", OTHERS.encode())
+    _add_samples(ws, "to-root.txt", victim)
+    _add_samples(ws, "to-theirs.txt", other)
+    client = TestClient(server.app, raise_server_exceptions=False)
+    got = client.get("/file", params={**q, "path": "own.mp4"})
+    assert got.status_code == 200 and got.content == film
+    for name in ("root.txt", "theirs.txt", "to-root.txt", "to-theirs.txt"):
+        r = client.get("/file", params={**q, "path": name})
+        assert (r.status_code, r.json()) == (404, {"detail": "file not found"}), name
+    for elsewhere in (victim, other):
+        monkeypatch.setattr(server, "_shown_file", lambda _root, _path, to=elsewhere: to)
+        r = client.get("/file", params={**q, "path": "own.mp4"})
+        assert (r.status_code, r.json()) == (404, {"detail": "file not found"})
+
+
 def test_whether_a_conversation_is_there_is_asked_as_the_session(monkeypatch):
     """A continued turn asks the CLI's own store whether the conversation is in it, and says so when it is not."""
     other = _second_sessions(".harness/opensquilla/sessions.sqlite", b"SQLite format 3\x00 hsessothertoken ")
