@@ -140,18 +140,22 @@ async def idem_reserve(org: str, sha: str, resp_id: str, req_hash: str,
             "resp_id": resp_id, "req_hash": req_hash, "state": "reserved",
             "ts": time.time(), "ttl": int(ttl_s)}
     cex = _exceptions()
-    try:
-        await _retryable(lambda: cont.create_item(item))
-        return None                      # we won
-    except cex.CosmosResourceExistsError:
+    for _ in range(5):
         try:
-            return await _retryable(lambda: cont.read_item(item["id"], partition_key=_pk(org)))
-        except cex.CosmosResourceNotFoundError:
-            # The item existed at create time but is gone now — a TTL expiry between the
-            # 409 and this read. Genuinely nobody holds it → treat as won. Any OTHER error
-            # (network/transient) must PROPAGATE so the caller fails closed; swallowing it
-            # here would let BOTH racers execute and map the key to the wrong resp_id.
-            return None
+            await _retryable(lambda: cont.create_item(item))
+            return None                      # we won
+        except cex.CosmosResourceExistsError:
+            try:
+                held = await _retryable(lambda: cont.read_item(item["id"], partition_key=_pk(org)))
+            except cex.CosmosResourceNotFoundError:
+                # There at create time and gone now: given back, or expired. Nobody holds it, this
+                # caller included, so it is created again: going on without it would let the next
+                # request with the key run too. Any OTHER error (network/transient) must PROPAGATE
+                # so the caller fails closed.
+                continue
+            # our own, when the create landed and only its answer was lost
+            return None if str(held.get("resp_id") or "") == resp_id else held
+    raise RuntimeError("the key was taken and given back at every try")
 
 
 async def idem_get(org: str, sha: str) -> dict | None:

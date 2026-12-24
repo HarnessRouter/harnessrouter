@@ -15246,6 +15246,47 @@ def _synth_response(resp_id: str, status: str, error: dict | None = None) -> dic
     return body
 
 
+# How long a repeat waits for the first request with its key to start, or to be refused, before it says so.
+_IDEM_START_S = 120.0
+
+
+async def _idem_ran(org: str, sha: str, resp_id: str, until: float) -> bool:
+    """Whether the first request with this key, reserved for `resp_id`, runs: True once its response is on record, False
+    once it never will be, because its request was refused and gave the key back. Read in that order, the key first: a
+    request that runs writes its record while it holds the key. A store that can't be read decides nothing."""
+    pause = 0.1
+    while True:
+        with contextlib.suppress(Exception):
+            held = await control_store.idem_get(org, sha)
+            if await _blob_get_or_raise(f"responses/{resp_id}.json", kb=RESP_BLOB_KB):
+                return True
+            if str((held or {}).get("resp_id") or "") != resp_id:
+                return False
+        if time.monotonic() >= until:
+            raise HTTPException(503, "the first request with this Idempotency-Key has not started yet; retry",
+                                headers={"Retry-After": "5"})
+        await asyncio.sleep(pause)
+        pause = min(pause * 2, 2.0)
+
+
+async def _idem_first(org: str, sha: str, req_hash: str, ask) -> str | None:
+    """The response of the first request with this key, or None when this one goes on as the first. `ask` reads the key, or
+    reserves it, and answers who holds it. A holder that was refused is no first request: the key is asked for again."""
+    until = time.monotonic() + _IDEM_START_S
+    while True:
+        try:
+            held = await ask()
+        except Exception as e:  # noqa: BLE001
+            raise HTTPException(503, "idempotency store unavailable; retry") from e
+        if held is None:
+            return None
+        if str(held.get("req_hash") or "") not in ("", req_hash):
+            raise HTTPException(409, "Idempotency-Key reused with a different request payload")
+        first = str(held.get("resp_id") or "")
+        if await _idem_ran(org, sha, first, until):
+            return first
+
+
 async def _idem_replay(resp_id: str, stream: bool):
     """A duplicate request (same Idempotency-Key) returns the FIRST request's result instead of
     starting a second run. Polls the stored response until it's terminal (the first run may still be
@@ -15371,14 +15412,9 @@ async def create_response(body: CreateResponseBody, request: Request):
             raise HTTPException(503, "idempotency store unavailable; retry")
         idem_sha_v = _idem_sha(idem_key)
         idem_rhash = _req_hash(body)
-        try:
-            existing = await control_store.idem_get(org, idem_sha_v)
-        except Exception as e:  # noqa: BLE001
-            raise HTTPException(503, "idempotency store unavailable; retry") from e
-        if existing is not None:
-            if str(existing.get("req_hash") or "") not in ("", idem_rhash):
-                raise HTTPException(409, "Idempotency-Key reused with a different request payload")
-            return await _idem_replay(str(existing.get("resp_id") or ""), bool(body.stream))
+        first = await _idem_first(org, idem_sha_v, idem_rhash, lambda: control_store.idem_get(org, idem_sha_v))
+        if first is not None:
+            return await _idem_replay(first, bool(body.stream))
     hv = await _harness_vertex(harness_id) if harness_id else None
     # A deleted harness cannot run new turns (same 404 as the read endpoints), and a harness runs
     # only for the organization and workspace that own it: see _turn_harness_owned.
@@ -15621,15 +15657,14 @@ async def create_response(body: CreateResponseBody, request: Request):
     # nothing and passes nothing over.
     if idem_key and idem_sha_v is not None:
         try:
-            existing = await control_store.idem_reserve(org, idem_sha_v, resp_id, idem_rhash or "", int(_IDEM_TTL))
-        except Exception as e:  # noqa: BLE001
+            first = await _idem_first(org, idem_sha_v, idem_rhash or "", lambda: control_store.idem_reserve(
+                org, idem_sha_v, resp_id, idem_rhash or "", int(_IDEM_TTL)))
+        except BaseException:
             with contextlib.suppress(Exception):         # it may have landed with its answer lost
                 await control_store.idem_release(org, idem_sha_v, resp_id)
-            raise HTTPException(503, "idempotency store unavailable; retry") from e
-        if existing is not None:
-            if str(existing.get("req_hash") or "") not in ("", idem_rhash or ""):
-                raise HTTPException(409, "Idempotency-Key reused with a different request payload")
-            return await _idem_replay(str(existing.get("resp_id") or ""), bool(body.stream))
+            raise
+        if first is not None:
+            return await _idem_replay(first, bool(body.stream))
     try:
         if _chained:
             _prev = await _resp_get(_chained)

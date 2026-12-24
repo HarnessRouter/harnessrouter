@@ -5,7 +5,9 @@ from __future__ import annotations
 
 import asyncio
 import json
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 
 import pytest
@@ -456,3 +458,197 @@ def test_a_typed_turn_beside_a_live_call_gives_its_key_back(api, seen, held, mon
         return False
     monkeypatch.setattr(gw.REALTIME, "live_call", ended)
     assert send().status_code == 200 and len(seen.turns.calls) == 2 and held
+
+
+# ── two requests with one key, both in flight ────────────────────────────────────────────────────
+
+def _both(api, s, held, monkeypatch, late: bool, first_ends, stream=False):  # noqa: F811
+    """The same answer sent twice with one key: the second waits on the first, whose claim of the question then ends as
+    `first_ends` does. late: both looked at the key before either had it. The two replies, and how long the second took
+    once the first had gone on."""
+    real_get, real_claim = control_store.idem_get, control_store.resp_claim_input
+    waits, goes, looks, claims = threading.Event(), threading.Event(), [], []
+
+    async def get(org, sha):
+        looks.append(bool(held))
+        if late and len(looks) <= 2:
+            return None
+        if len(looks) > 4:
+            waits.set()                                       # it has looked, and paused, and looked again
+        return await real_get(org, sha)
+
+    async def claim(*a):
+        claims.append(a[3])
+        if len(claims) == 1:
+            while not goes.is_set():
+                await asyncio.sleep(0.01)
+            if first_ends is not None:
+                return first_ends()
+        return await real_claim(*a)
+    monkeypatch.setattr(control_store, "idem_get", get)
+    monkeypatch.setattr(control_store, "resp_claim_input", claim)
+
+    def send(streamed=False):
+        return api.post("/v1/responses", headers={"Idempotency-Key": "one"}, json={
+            "input": [{"type": "input_response", "input_request_id": s.first["output"][-1]["id"], "answer": "zh"}],
+            "metadata": {"harness_id": s.hid}, "previous_response_id": s.first["id"], "stream": streamed})
+    with ThreadPoolExecutor(2) as pool:
+        try:
+            one = pool.submit(send)
+            until = time.time() + 20
+            while not claims and time.time() < until:
+                time.sleep(0.01)
+            assert claims and held
+            two = pool.submit(send, stream)
+            assert waits.wait(20) and not two.done()
+        finally:
+            goes.set()
+        at = time.time()
+        return one.result(30), two.result(30), time.time() - at
+
+
+def _down():
+    raise RuntimeError("down")
+
+
+@pytest.mark.parametrize("late", [False, True])
+@pytest.mark.parametrize("stream", [False, True])
+def test_a_second_request_goes_on_when_the_first_with_its_key_is_refused(api, seen, held, monkeypatch, late, stream):  # noqa: F811
+    one, two, took = _both(api, seen, held, monkeypatch, late, _down, stream)
+    assert one.status_code == 503 and two.status_code == 200, two.text
+    assert took < 8 and len(seen.turns.calls) == 2
+    ran = held[gw._idem_sha("one")]["resp_id"]
+    assert ran in two.text and api.get(f"/v1/responses/{ran}").json()["status"] == "completed"
+
+
+def test_a_second_request_refused_as_the_first_was_says_the_same(api, seen, held, monkeypatch):  # noqa: F811
+    async def no(*_a):
+        return False
+    monkeypatch.setattr(control_store, "resp_claim_input", no)
+    one, two, took = _both(api, seen, held, monkeypatch, False, lambda: False)
+    assert one.status_code == two.status_code == 409 and one.json()["error"]["code"] == two.json()["error"]["code"]
+    assert took < 8 and not held and len(seen.turns.calls) == 1
+
+
+@pytest.mark.parametrize("late", [False, True])
+@pytest.mark.parametrize("stream", [False, True])
+def test_a_second_request_is_told_the_first_s_result_when_it_runs(api, seen, held, monkeypatch, late, stream):  # noqa: F811
+    one, two, took = _both(api, seen, held, monkeypatch, late, None, stream)
+    assert one.status_code == two.status_code == 200 and one.json()["status"] == "completed"
+    assert one.json()["id"] in two.text and took < 8 and len(seen.turns.calls) == 2, "one turn for the two"
+
+
+def _ran(held, resp_id="resp_first", wait=5.0):  # noqa: F811
+    return asyncio.run(gw._idem_ran(ORG, "k", resp_id, time.monotonic() + wait))
+
+
+def test_the_wait_follows_the_key_to_the_response_that_has_it_now(seen, held):  # noqa: F811
+    held["k"] = {"resp_id": "resp_first", "req_hash": "h"}
+
+    async def go():
+        waiting = asyncio.create_task(gw._idem_first(ORG, "k", "h", lambda: control_store.idem_get(ORG, "k")))
+        await asyncio.sleep(0.2)
+        held["k"] = {"resp_id": "resp_next", "req_hash": "h"}
+        await asyncio.sleep(0.6)
+        assert not waiting.done()                             # the next one hasn't started
+        await gw._blob_put("responses/resp_next.json", b'{"id": "resp_next"}', kb=gw.RESP_BLOB_KB)
+        assert await asyncio.wait_for(waiting, 5) == "resp_next"
+        held["k"] = {"resp_id": "resp_other", "req_hash": "another"}
+        with pytest.raises(gw.HTTPException) as e:
+            await gw._idem_first(ORG, "k", "h", lambda: control_store.idem_get(ORG, "k"))
+        assert e.value.status_code == 409
+    asyncio.run(go())
+
+
+def test_a_first_request_on_record_ran_even_when_its_key_is_gone(seen, held):  # noqa: F811
+    asyncio.run(gw._blob_put("responses/resp_was.json", b'{"id": "resp_was"}', kb=gw.RESP_BLOB_KB))
+    assert _ran(held, "resp_was") is True and _ran(held, "resp_never") is False
+
+
+@pytest.mark.parametrize("which", ["the key", "the record"])
+def test_a_store_that_cannot_be_read_does_not_say_the_first_was_refused(seen, held, monkeypatch, which):  # noqa: F811
+    asyncio.run(gw._blob_put("responses/resp_was.json", b'{"id": "resp_was"}', kb=gw.RESP_BLOB_KB))
+    at, name = (control_store, "idem_get") if which == "the key" else (gw, "_blob_get_or_raise")
+    real, tries = getattr(at, name), []
+
+    async def down(*a, **k):
+        tries.append(a)
+        if len(tries) < 3:
+            raise RuntimeError("down")
+        return await real(*a, **k)
+    monkeypatch.setattr(at, name, down)
+    assert _ran(held, "resp_was") is True and len(tries) == 3
+
+
+def test_a_first_request_that_never_starts_is_waited_for_so_long_and_no_longer(api, seen, held, monkeypatch):  # noqa: F811
+    """Its gateway went down between the key and the turn: nothing says it was refused, so nothing runs in its place."""
+    monkeypatch.setattr(gw, "_IDEM_START_S", 1.0)
+    real, looks = control_store.idem_get, []
+
+    async def get(*a):
+        looks.append(a)
+        return await real(*a)
+    body = {"input": [{"type": "input_response", "input_request_id": seen.first["output"][-1]["id"], "answer": "zh"}],
+            "metadata": {"harness_id": seen.hid}, "previous_response_id": seen.first["id"]}
+    held[gw._idem_sha("one")] = {"resp_id": "resp_lost", "req_hash": ""}
+    monkeypatch.setattr(control_store, "idem_get", get)
+    r = api.post("/v1/responses", headers={"Idempotency-Key": "one"}, json=body)
+    assert r.status_code == 503 and "has not started" in r.text and r.headers["retry-after"]
+    assert 3 <= len(looks) <= 8                               # each pause is longer than the last
+    assert held[gw._idem_sha("one")]["resp_id"] == "resp_lost" and _asks(seen) and len(seen.turns.calls) == 1
+
+
+def test_a_gateway_that_starts_again_knows_whose_key_it_was(api, seen, monkeypatch, tmp_path):  # noqa: F811
+    """The keys and the responses are on disk: the same request to the next gateway is told the first one's result."""
+    import importlib
+    import control_sqlite
+    fresh = importlib.util.spec_from_file_location("control_store_as_started", control_store.__file__)
+    kept = importlib.util.module_from_spec(fresh)
+    fresh.loader.exec_module(kept)
+
+    def start():
+        kept._cont = control_sqlite.SqliteContainer(str(tmp_path / "control.db"))
+        gw._RESP_CACHE.clear()
+        for name in ("idem_reserve", "idem_get", "idem_release"):
+            monkeypatch.setattr(control_store, name, getattr(kept, name))
+
+    def send(key):
+        return api.post("/v1/responses", headers={"Idempotency-Key": key}, json={
+            "input": "and then?", "metadata": {"harness_id": seen.hid}})
+    start()
+    first = send("one")
+    start()
+    again = send("one")
+    assert first.status_code == again.status_code == 200 and first.json()["id"] == again.json()["id"]
+    assert len(seen.turns.calls) == 2
+    # reserved, and the gateway went down before the turn's record: not run twice, not waited for by the hour
+    monkeypatch.setattr(gw, "_IDEM_START_S", 0.5)
+    assert asyncio.run(kept.idem_reserve(ORG, gw._idem_sha("two"), "resp_lost", "", 3600)) is None
+    start()
+    assert send("two").status_code == 503 and len(seen.turns.calls) == 2
+
+
+@pytest.mark.parametrize("ours", [False, True])
+def test_a_key_given_back_under_a_reservation_is_reserved_again(monkeypatch, tmp_path, ours):
+    """Taken when it was asked for and gone when it was read: this request has it only once it is kept for it. ours: the
+    reservation landed and its answer was lost, so what is found is this request's own."""
+    import control_sqlite
+    cont = control_sqlite.SqliteContainer(str(tmp_path / "control.db"))
+    monkeypatch.setattr(control_store, "_cont", cont)
+    real = cont.read_item
+
+    async def go():
+        assert await control_store.idem_reserve(ORG, "k", "resp_first", "h", 60) is None
+
+        async def read(*a, **k):
+            cont.read_item = real
+            await control_store.idem_release(ORG, "k", "resp_first")
+            return await real(*a, **k)
+        if ours:
+            assert await control_store.idem_reserve(ORG, "k", "resp_first", "h", 60) is None
+            return
+        cont.read_item = read
+        assert await control_store.idem_reserve(ORG, "k", "resp_next", "h", 60) is None
+        assert (await control_store.idem_get(ORG, "k"))["resp_id"] == "resp_next"
+        assert (await control_store.idem_reserve(ORG, "k", "resp_third", "h", 60))["resp_id"] == "resp_next"
+    asyncio.run(go())

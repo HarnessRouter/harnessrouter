@@ -234,6 +234,10 @@ def test_a_run_on_its_harness_in_its_own_conversation_gets_past_the_gate(world, 
     async def replay(resp_id, stream):
         return {"replayed": resp_id}
     monkeypatch.setattr(gw, "_idem_replay", replay)
+
+    async def ran(*_a):
+        return True
+    monkeypatch.setattr(gw, "_idem_ran", ran)
     assert asyncio.run(coro) == {"replayed": "resp_other"} and len(world["idem"]) == 1
 
 
