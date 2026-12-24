@@ -1120,6 +1120,20 @@ async def _gather_ordered(coros) -> list:
         await _cancel_tasks(tasks)
 
 
+def version_of(x) -> int:
+    """A stored record's version; 1 when what is stored isn't a number, so one damaged field never ends a whole answer."""
+    try:
+        return max(1, int(x or 1))
+    except (TypeError, ValueError, OverflowError):
+        return 1
+
+
+def left_out(engine: str, what: str, whys: list[str], of: int) -> None:
+    """One log line for an answer that leaves records out: how many and why, never which words. `whys` are an engine's
+    fixed reasons, an error type or an HTTP status, never a piece of what it answered."""
+    print(f"[memories] {engine} could not read {len(whys)} of {of} records for {what}: {'; '.join(dict.fromkeys(whys))[:200]}", flush=True)
+
+
 def unread_of(ids: list[str]) -> dict:
     """What a list says of the records its engine couldn't read: how many, and the ids an erase takes. A name of any other
     shape is counted, never given out: a file someone else put there can carry words in its name."""

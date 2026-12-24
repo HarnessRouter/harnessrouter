@@ -176,7 +176,7 @@ class Graphiti(mp.Provider):
                 return json.loads(d)
         label = next((x for x in n.get("labels") or [] if x != "Entity"), "")
         status = str(a.get("hr_status") or "active")
-        version = int(a.get("hr_version") or 1)
+        version = mp.version_of(a.get("hr_version"))
         plain = {k: v for k, v in a.items() if not str(k).startswith("hr_")}
         attrs = js("hr_attributes", "{}") if stated else {**plain, **({"entity_type": label} if label else {})}
         rtype = str(a.get("hr_type") or "entity")

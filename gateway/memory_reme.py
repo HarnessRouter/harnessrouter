@@ -133,9 +133,7 @@ async def _each(read):
 
 
 def _left_out(what: str, broken: list, of: int) -> None:
-    """One line for an answer that leaves records out: how many and why, never which words."""
-    print(f"[memories] reme could not read {len(broken)} of {of} records for {what}: "
-          f"{'; '.join(dict.fromkeys(b.why for b in broken))[:200]}", flush=True)
+    mp.left_out("reme", what, [b.why for b in broken], of)
 
 
 def _done(route: str, d: dict, told: str | None) -> dict:
