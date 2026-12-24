@@ -11,7 +11,6 @@ import { createRoot, type Root } from 'react-dom/client';
 const mockRun: { models: Record<string, string[]> } = { models: { 'claude-code': ['claude-sonnet'], hermes: ['gpt-5.4'] } };
 jest.mock('next/navigation', () => ({ useRouter: () => ({ prefetch: jest.fn(), push: jest.fn(), replace: jest.fn() }) }));
 jest.mock('@/lib/harness', () => ({
-  modelStorageNote: () => '',
   isVoiceBase: (id: string) => id === 'realtime', basesDoc: async () => ({ voiceCalls: null }),
   createCustom: jest.fn(), listCustom: jest.fn(),
   offeredOob: () => [{ id: 'claude-code', name: 'Claude Code' }, { id: 'hermes', name: 'Hermes' }],

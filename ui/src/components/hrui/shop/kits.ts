@@ -41,7 +41,7 @@ export const envPending = (kit: Kit | null | undefined): boolean => {
   return !!st && st !== 'ready' && st !== 'failed';
 };
 export const KIT_ENV_POLL_MS = 5000;
-export interface Base { id: string; label: string; models: { id: string; available: boolean; storage_note?: string }[] }
+export interface Base { id: string; label: string; models: { id: string; available: boolean }[] }
 
 export async function fetchKits(): Promise<Kit[]> {
   const r = await harnessFetch('/api/harness/v1/kits', { headers: authHeaders(), cache: 'no-store' });
