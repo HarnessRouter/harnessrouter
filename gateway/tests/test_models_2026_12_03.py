@@ -130,7 +130,7 @@ def test_each_sits_in_its_family_newest_first_and_nowhere_is_it_withheld():
         for m, (sib, _) in NEW.items():
             assert (m in refused) == (sib in refused), (pair, m)
     # the vendor-locked bases are left alone
-    for base in ("codex", "claude", "gemini", "roder", "systemone", "qoder", "realtime"):
+    for base in ("codex", "claude", "gemini", "systemone", "qoder", "realtime"):
         assert not (set(NEW) & set(gw._MODEL_CATALOG[base]["models"])), base
 
 

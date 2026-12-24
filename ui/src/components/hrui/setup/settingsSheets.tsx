@@ -161,9 +161,11 @@ export function DuplicateSheet({ h, bases, plugs, onClose, onDone }: {
   const [model, setModel] = useState(h.defaultModel || '');
   const [busy, setBusy] = useState(false);
   const o = oobById(base);
+  // the setup's own base left the catalog: the copy goes on another, which the person chooses
+  const unchosen = base === h.base && !!bases && !bases[o?.id || base];
   const listed = oobModels(o);
   const models = listed.filter((m) => modelAvailability(o?.backend, m) === 'yes' || m === model);
-  const cantRun = !!model && !!catalog.value && (!listed.includes(model) || modelAvailability(o?.backend, model) === 'no');
+  const cantRun = !unchosen && !!model && !!catalog.value && (!listed.includes(model) || modelAvailability(o?.backend, model) === 'no');
   const harnessDefault = oobDefaultModel(o);
   const srv = bases?.[base] || null;
   const takesSkills = srv?.takesSkills !== false, takesEnv = srv?.takesEnvironments !== false;
@@ -216,7 +218,7 @@ export function DuplicateSheet({ h, bases, plugs, onClose, onDone }: {
       <div className="set-f"><label htmlFor="duBase">Agent harness</label>
         <select id="duBase" className="set-in" value={base} onChange={(e) => setBase(e.target.value)}>
           {offered.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
-          {offered.some((x) => x.id === h.base) ? null : <option value={h.base}>{h.baseLabel || h.base}</option>}
+          {offered.some((x) => x.id === h.base) ? null : <option value={h.base}>{unchosen ? 'Choose an agent harness' : h.baseLabel || h.base}</option>}
         </select>
         <p className="set-help">Fixed once saved.</p></div>
       <div className="set-f"><label htmlFor="duModel">Model</label>
@@ -229,7 +231,7 @@ export function DuplicateSheet({ h, bases, plugs, onClose, onDone }: {
         {notes.length ? <p className="set-help">{notes.join(' ')}</p> : null}</div>
       <div className="sheet-actions">
         <button type="button" className="btn" disabled={busy} onClick={onClose}>Cancel</button>
-        <button type="button" className="btn primary" disabled={busy || !name.trim() || cantRun} onClick={() => void save()}>Save harness</button>
+        <button type="button" className="btn primary" disabled={busy || !name.trim() || unchosen || cantRun} onClick={() => void save()}>Save harness</button>
       </div>
     </Sheet>
   );

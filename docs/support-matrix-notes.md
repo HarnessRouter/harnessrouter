@@ -6719,10 +6719,8 @@ Gemini model after another) and gpt-5.4 set every bullet to 20 pt. The deck was 
 
 ## Roder adapter qualification
 
-The native app-server adapter is documented in [roder.md](roder.md). Its deterministic
-process suite covers the released binary's Responses and JSON-RPC contracts. Live provider
-columns, custom-harness measurement, the family tour, browser/environment columns, and
-benchmarks have not been measured. No other harness's verified results apply to Roder.
+Roder was a base until 0.46.9 and is not one any more. Its live provider columns, custom-harness
+measurement, family tour, browser/environment columns and benchmarks were not measured.
 
 ### Claude Code 2.1.311 (0.41.12)
 

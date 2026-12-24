@@ -3,8 +3,7 @@
 Nothing breaks when a base is missing from that table, which is exactly why it drifted: an operator
 reads it to decide which key to buy, and a base absent from a row reads as "this provider cannot
 drive it". Found on 2026-11-19 while adding the nineteenth registration point in
-docs/harness-verification.md: JiuwenSwarm was in none of the nine rows its wiring allows, Roder in
-none of its seven, and the `google` row was missing Docker Agent and fast-agent.
+docs/harness-verification.md: JiuwenSwarm was in none of the nine rows its wiring allows, and the `google` row was missing Docker Agent and fast-agent.
 
 `_INTEGRATION_WIRING` is the source of truth (registration point 10) and the table is derived from
 it, so this test compares the two and names what is missing. A provider row the table does not carry

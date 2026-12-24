@@ -109,3 +109,15 @@ test('a Realtime setup’s copy keeps its voice where the copy’s model has it,
   await save();
   expect(hx.createCustom.mock.calls[1][0]).not.toHaveProperty('voice');
 });
+
+test('a harness whose base left the catalog is copied to another the person chooses', async () => {
+  await open({ ...ORIGINAL, base: 'gonebase', baseLabel: 'Gone Base', defaultModel: 'gpt-6.1-sol' } as CustomHarness);
+  const pick = el.querySelector('#duBase') as HTMLSelectElement;
+  expect(pick.selectedOptions[0].textContent).toBe('Choose an agent harness');
+  const btn = () => Array.from(el.querySelectorAll('button')).find((b) => b.textContent === 'Save harness')!;
+  expect(btn().disabled).toBe(true);
+  await act(async () => { pick.value = 'dsh'; pick.dispatchEvent(new Event('change', { bubbles: true })); });
+  expect(btn().disabled).toBe(false);
+  await save();
+  expect(hx.createCustom.mock.calls[0][0]).toEqual(expect.objectContaining({ base: 'dsh', systemPrompt: 'Answer from my notes.' }));
+});

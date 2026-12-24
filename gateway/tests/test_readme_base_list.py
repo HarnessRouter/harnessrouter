@@ -4,7 +4,7 @@ Nothing breaks when a base is missing from that sentence, which is how it drifte
 installs, the console offers it, and the first page anyone reads says the product does not have it.
 Found on 2026-11-19 while opening the batch's pull request — JiuwenSwarm was in `_BASE_CATALOG`,
 in the install order, in the console and in the self-hosting guide, and in none of the README's
-thirty-one names. The precedent is Roder (#588), an opt-in base that WAS added to this line in the
+thirty-one names. The precedent is #588, whose opt-in base WAS added to this line in the
 pull request that added it, so "opt-in" is not the reason a base may be left out.
 
 `_BASE_CATALOG` is the source of truth (registration point 9) and the sentence is derived from it.
