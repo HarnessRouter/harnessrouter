@@ -3004,7 +3004,8 @@ driven in process and every event is re-emitted as it is yielded, `__hr_init` fi
 - **Instructions and skills.** The CLI reads `CLAUDE.md` only (walking up from the cwd, plus
   `~/.claude/CLAUDE.md`); there is no AGENTS.md discovery in the package, so with both present only
   CLAUDE.md is loaded. It drops the whole file when a line matches its prompt-injection scan; the
-  driver says so in the record. Skills land in the project-level `.cheetahclaws/skills/`, which the
+  driver says so in the record. A line like that in the workspace's own text is found before the file is
+  written, and that text is kept in `CLAUDE.full.md` instead. Skills land in the project-level `.cheetahclaws/skills/`, which the
   loader reads first; `.cheetahclaws/` is CLI state (its `tasks.json` tracker too) and never a
   produced file, and the tracker is not checkpointed.
 - **Tool policy is hard, measured with a control.** The driver sets the CLI's `disabled_tools`: the
