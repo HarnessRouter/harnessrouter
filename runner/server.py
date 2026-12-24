@@ -2746,7 +2746,8 @@ def _ver(cmd: list[str]) -> str:
 # The runner's own environment reached every git the checkpoint and the produced list ran, so a post-commit hook
 # (or a process of the agent's still running, reading /proc/<git>/environ) had the internal key, and with it
 # every session and every key on the box (2026-11-02).
-_GIT_SAFE = ("-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false")
+# safe.bareRepository=explicit: the runner's git reads a repository only where it expects one, in the workspace's .git.
+_GIT_SAFE = ("-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "safe.bareRepository=explicit")
 
 
 def _git(ws: str, *args: str, check: bool = False, env: dict | None = None,
