@@ -253,8 +253,8 @@ def test_a_backend_that_reports_its_own_usage_keeps_it():
     a live process to exercise: both result sites go through the one helper."""
     src = pathlib.Path(__file__).resolve().parents[1].joinpath("server.py").read_text()
     # the run loop's _settle (its stream, its eof path, a budget's stop and a turn that died
-    # before it said anything), the hermes and codex app-server drivers
+    # before it said anything, a turn that ended without an answer), the hermes and codex app-server drivers
     assert src.count("_fill_relay_usage(ev, env)") == 3
     # a result already settled is settled again when the turn's question is found after it, which changes no count
-    assert src.count("_settle(ev)") == 2 and src.count("_settle(result_ev)") == 3
+    assert src.count("_settle(ev)") == 2 and src.count("_settle(result_ev)") == 4
     assert src.count('if ev.get("type") == "result" and not ev.get("usage"):') == 0

@@ -400,6 +400,8 @@ def test_a_turn_reads_its_prompt_on_stdin_and_the_file_goes_with_the_turn(tmp_pa
     real = subprocess.Popen
 
     def popen(cmd, **kw):
+        if "git" in cmd:        # the runner's own look at the workspace after the turn
+            return real(cmd, **kw)
         seen["stdin"] = os.read(kw["stdin"], 1 << 16).decode() if isinstance(kw.get("stdin"), int) else kw.get("stdin")
         return real(["true"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     monkeypatch.setattr(server.subprocess, "Popen", popen)
@@ -416,6 +418,8 @@ def test_a_turn_without_a_prompt_file_still_reads_nothing(tmp_path, monkeypatch)
     real = subprocess.Popen
 
     def popen(cmd, **kw):
+        if "git" in cmd:        # the runner's own look at the workspace after the turn
+            return real(cmd, **kw)
         seen["stdin"] = kw.get("stdin")
         return real(["true"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     monkeypatch.setattr(server.subprocess, "Popen", popen)
