@@ -68,7 +68,7 @@ import { recordedFile, replaySpeed, type RecordedRun } from '../start/replay';
 import { forkFiles, forkInput, forkOffered, importedFirst, inputHistory, noteFork } from '../start/fork';
 import { AgentConversation, AgentComposer } from 'reifyui/agent-chat';
 import { AgentTurns, harnessMark } from './AgentTurns';
-import { InputRequestCard, requestExpired } from './InputRequestCard';
+import { InputRequestCard, requestExpired, type Entered } from './InputRequestCard';
 import { FileCards, filesOf, linkedFile, type OpenFile } from './TurnFiles';
 import { workingNow } from './stackLive';
 import { doneLabel } from './fmt';
@@ -527,13 +527,18 @@ function Test({ r, model, brainReady, callVoice = '', voiceShown = '', defaultMo
   // the composer instead passes it over, which the server records.
   const last = conv.msgs[conv.msgs.length - 1];
   const asking = !recorded && !conv.busy && last?.role === 'assistant' && last.status === 'incomplete' ? last.inputRequest : undefined;
+  // what was entered on it, given back when the answer does not go through (conv.answerFailed)
+  const entered = useRef<{ id: string; was: Entered } | null>(null);
   const answerCard = asking ? (
     <InputRequestCard key={asking.id} request={asking} disabled={conv.busy || hold}
-      onAnswer={(reply, shown) => { void conv.send(shown, [], { input: [{ type: 'input_response', input_request_id: asking.id, ...reply }] }); }} />
+      entered={entered.current?.id === asking.id ? entered.current.was : undefined}
+      refused={conv.answerFailed?.id === asking.id ? conv.answerFailed : null}
+      onAnswer={(reply, shown, was) => { entered.current = { id: asking.id, was }; void conv.send(shown, [], { input: [{ type: 'input_response', input_request_id: asking.id, ...reply }] }); }} />
   ) : null;
   // while a question waits, the box under it says it takes a reply of the person's own (which passes the question over);
-  // an expired one is not waiting, and its note already says to write a message
-  const replyPh = asking && !requestExpired(asking) ? 'Or reply directly…' : '';
+  // one that has closed or expired is not waiting, and its note already says to write a message
+  const waiting = asking && !asking.closed && !requestExpired(asking) ? asking : undefined;
+  const replyPh = waiting ? 'Or reply directly…' : '';
   // a voice setup's task has the call in the composer's place, and no message box. A setup in another workspace than
   // the console's runs only there: its place says where, with a way to go (the page's link was opened from there)
   const needsKey = voice ? needsKeyLine(oob?.backend, callModel() || defaultModel || oobDefaultModel(oob)) : null;
@@ -582,7 +587,7 @@ function Test({ r, model, brainReady, callVoice = '', voiceShown = '', defaultMo
   // where a task came from (a task sent with an API key carries the member who made the key, as one sent
   // here does), so it ends the first test only, which is where the hosted console shows it before an
   // app has connected
-  const next = (!!first?.setup || !!setupFirst) && !conv.busy && !calling && conv.msgs.some((m) => m.role === 'assistant' && m.status !== 'running');
+  const next = (!!first?.setup || !!setupFirst) && !conv.busy && !calling && !waiting && conv.msgs.some((m) => m.role === 'assistant' && m.status !== 'running');
   // what this task made, for the links a reply makes to its own files (TaskThread Md)
   const produced = useMemo(() => conv.msgs.flatMap((m) => (m.role === 'assistant' ? m.files.map((f) => f.filename) : [])), [conv.msgs]);
   // (a branch not sent yet has no files of its own: its links read the task it goes on from)
@@ -698,7 +703,7 @@ function Test({ r, model, brainReady, callVoice = '', voiceShown = '', defaultMo
           composer={composer(conv.msgs.length ? 'Follow up…' : `Send ${r.h.name} a task to test…`)}>
           <div className="thread-inner" id="threadInner">
             {top}
-            <AgentTurns msgs={conv.msgs} base={r.h.base} md={md}
+            <AgentTurns msgs={conv.msgs} onCard={waiting?.id} base={r.h.base} md={md}
               userLabel={example ? (t: number) => (t === 0 ? <span className="from">Example task from your app</span> : null) : undefined}
               files={(m) => (m.status === 'running' ? null : <FileCards files={m.files || []} active={previewKey} onOpen={(k) => onPreview(filesOf(conv.msgs), k)} zipName={taskTitle || r.h.name} />)}
               actions={foot}
@@ -715,6 +720,7 @@ function Test({ r, model, brainReady, callVoice = '', voiceShown = '', defaultMo
 /** Codex runs a -codex model only in a task no other model family has used (the service refuses the
  *  switch in words, measured 2026-09-05: such a model runs without its tools there). */
 const codexFamily = (m: string) => (/-codex$/i.test(m.trim()) ? 'codex' : 'gpt');
+const codexOnly = (m: string) => `Codex runs ${m} only in a task no other model has used. Start a new task for it.`;
 function codexBlocked(backend: string | null | undefined, seen: string[], m: string): boolean {
   if (backend !== 'codex' || codexFamily(m) !== 'codex') return false;
   return seen.some((x) => x && codexFamily(x) !== 'codex');
@@ -865,8 +871,6 @@ export function Playground({ r, onRan, slot, onBorn, onPreview, previewKey = nul
     if (resumed && lastVoice) setCallVoice(lastVoice);
   }, []);
 
-  // the key a task on this harness runs through, not the instance's for the model (#696)
-  const keyOf = (m: string) => providerName(modelRunsOn(oob?.backend, m));
   // what the pill and the list call a model; '' is the setup's default, or a past task's own last model
   const nameOf = (m: string) => m || (slot.resume ? 'Same model' : `Harness default${harnessDefault ? ` (${harnessDefault})` : ''}`);
   const cantRun = !!model && modelAvailability(oob?.backend, model) === 'no';
@@ -913,7 +917,8 @@ export function Playground({ r, onRan, slot, onBorn, onPreview, previewKey = nul
   const chooseBrain = (id: string) => { setBrainPick(id); setPop(null); setQ(''); pkRef.current?.focus(); void saveBrain(id); };
   const shownBrains = brains.filter((b) => b.label.toLowerCase().includes(q.trim().toLowerCase()));
   const choose = (m: string) => {
-    if (codexBlocked(oob?.backend, seen, m)) return;
+    // the list only names models: why this one cannot go on here is said when it is chosen
+    if (codexBlocked(oob?.backend, seen, m)) { toast(codexOnly(m)); return; }
     setModel(m);
     // the voice cascades from the model: kept where the model has it, else back on that model's default
     if (callVoice && !modelVoices(oob?.backend, callOn(m)).some((v) => v.id.toLowerCase() === callVoice.toLowerCase())) setCallVoice('');
@@ -969,11 +974,10 @@ export function Playground({ r, onRan, slot, onBorn, onPreview, previewKey = nul
             {shown.length ? shown.map((m) => {
               const no = codexBlocked(oob?.backend, seen, m);
               return (
-                <button key={m} type="button" className={`nw-opt dd-o${m === model ? ' sel' : ''}${no ? ' pg-no' : m && keyOf(m) ? ' two' : ''}`} role="option" aria-selected={m === model} aria-disabled={no || undefined}
-                  title={no ? `Codex runs ${m} only in a task no other model has used. Start a new task for it.` : undefined} onClick={() => choose(m)}>
+                <button key={m} type="button" className={`nw-opt dd-o${m === model ? ' sel' : ''}${no ? ' pg-no' : ''}`} role="option" aria-selected={m === model} aria-disabled={no || undefined}
+                  title={no ? codexOnly(m) : undefined} onClick={() => choose(m)}>
                   <span className="chk">{m === model ? CHECK : null}</span>
                   <b className={m ? 'mono' : undefined}>{nameOf(m)}</b>
-                  {no ? <small>new task only</small> : m && m === defaultModel ? <small>default{keyOf(m) ? ` · your ${keyOf(m)} key` : ''}</small> : m && keyOf(m) ? <small>your {keyOf(m)} key</small> : null}
                 </button>
               );
             }) : (voices.length && shownVoices.length) || modelsNeeding(oob?.backend).length ? null
@@ -988,7 +992,7 @@ export function Playground({ r, onRan, slot, onBorn, onPreview, previewKey = nul
                 const on = b.id === brainNow?.id;
                 return (
                   <button key={b.id} type="button" className={`nw-opt dd-o${on ? ' sel' : ''}`} role="option" aria-selected={on} onClick={() => chooseBrain(b.id)}>
-                    <span className="chk">{on ? CHECK : null}</span><b className={b.label === b.id ? 'mono' : undefined}>{b.label}</b>{b.provider ? <small>your {providerName(b.provider)} key</small> : null}
+                    <span className="chk">{on ? CHECK : null}</span><b className={b.label === b.id ? 'mono' : undefined}>{b.label}</b>
                   </button>
                 );
               })}

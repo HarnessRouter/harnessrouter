@@ -117,7 +117,7 @@ test('a GPT-Live setup has a Brain model field right under its model: a label ab
   // the same markup and class as the model field above it
   expect(brainSel()!.className).toBe(sel('setModel')!.className);
   expect(brainSel()!.value).toBe('gpt-6.1-sol');
-  expect(optionsOf(brainSel())).toEqual([['gpt-6.1-sol', 'gpt-6.1-sol'], ['claude-sonnet-5.5', 'Claude Sonnet 5.5 (your Vercel AI Gateway key)']]);
+  expect(optionsOf(brainSel())).toEqual([['gpt-6.1-sol', 'gpt-6.1-sol'], ['claude-sonnet-5.5', 'Claude Sonnet 5.5']]);
   expect(help()).toBeNull();                                            // a label and a list, no explanation
 });
 

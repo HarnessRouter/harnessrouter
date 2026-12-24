@@ -123,6 +123,14 @@ export interface InputRequest extends InputQuestion {
   /** form only */
   questions?: (InputQuestion & { id: string })[];
   expires_at?: number;
+  /** set here, when an answer was refused: the question had been answered or passed over already, or had expired */
+  closed?: 'gone' | 'expired';
+}
+/** Why the server would not take an answer: the question is no longer open (409) or has expired (410); undefined for
+ *  anything else, a task that is busy included. */
+export function answerRefusal(input: unknown[] | undefined, status: unknown, code: string): InputRequest['closed'] {
+  if ((input?.[0] as { type?: string } | undefined)?.type !== 'input_response') return undefined;
+  return status === 410 ? 'expired' : status === 409 && code !== 'session_busy' ? 'gone' : undefined;
 }
 /** What a question is answered with: an option id or the person's own words (choice, confirm), the text (free_text,
  *  secret), a number, option ids plus at most one own text (a multiple choice), or null: skipped. */
@@ -171,6 +179,18 @@ export function questionProseRemoved(blocks: Block[], ir: InputRequest | undefin
   if (!prose) return blocks;
   const kept = text.slice(0, text.length - prose.length).replace(/\s+$/, '');
   return kept ? [...blocks.slice(0, i), { ...b, text: kept }, ...blocks.slice(i + 1)] : [...blocks.slice(0, i), ...blocks.slice(i + 1)];
+}
+
+/** The conversation as a person reads it: a question is shown once. The one on the card (`onCard`, its id) leaves the
+ *  thread; any other (answered since, expired, or in a task that is read only here) stays there in words, without the
+ *  choices' ids. */
+export function questionsShown(msgs: Msg[], onCard = ''): Msg[] {
+  return msgs.map((m) => {
+    if (m.role !== 'assistant' || !m.inputRequest) return m;
+    const rest = questionProseRemoved(m.blocks, m.inputRequest);
+    if (rest === m.blocks) return m;
+    return { ...m, blocks: m.inputRequest.id === onCard ? rest : addText(rest, `${rest[rest.length - 1]?.kind === 'text' ? '\n\n' : ''}${questionProse(m.inputRequest, false)}`) };
+  });
 }
 
 export interface AsstMsg { role: 'assistant'; blocks: Block[]; files: RespFile[]; status: 'running' | 'done' | 'failed' | 'cancelled' | 'incomplete';
@@ -251,8 +271,6 @@ export function msgsFromTurns(turns: SessionTurn[]): { msgs: Msg[]; running: boo
     const blocks: Block[] = [];
     if (steps.length) blocks.push({ kind: 'tools', reasoning: '', steps });
     if (t.assistant) blocks.push({ kind: 'text', text: t.assistant });
-    const asked = (t as { input_request?: InputRequest }).input_request || undefined;
-    if (asked) blocks.splice(0, blocks.length, ...questionProseRemoved(blocks, asked));
     // a failed turn's reason, the line the live stream appended as its error event
     const why = (t as { error?: string }).error;
     if (why && (t.status === 'failed' || t.status === 'error')) blocks.push(errorBlock(blocks, why));
@@ -418,6 +436,13 @@ function applyBusEvent(sid: string, responseId: string, ev: Record<string, unkno
   // live-FORWARD channel only; the trace snapshot + the read of the record (settleFromRecord) own
   // history + repair.
   if (replay) return;
+  // A question still waits, and this is another turn's: the one its answer started when the answer arrived and only the
+  // reply to it was lost. It is not the asking turn's to take: written there, it read as done and the chain moved on.
+  if (t !== 'harness.turn.started' && !t.startsWith('browser.')) {
+    const st = getConvState(sid);
+    const last = st.msgs[st.msgs.length - 1];
+    if (last?.role === 'assistant' && last.inputRequest && last.status !== 'running' && responseId && st.prevId && responseId !== st.prevId) return;
+  }
   // the clock first: every live-forward event, at the moment it arrived (a start opens a new one)
   if (t !== 'harness.turn.started' && !t.startsWith('browser.')) {
     busUpdateLast(sid, (a) => { if (a.status === 'running' || a.clock) a.clock = reduceTurn(a.clock || newTurn(), ev as { type: string }, Date.now()); });
@@ -464,7 +489,7 @@ function applyBusEvent(sid: string, responseId: string, ev: Record<string, unkno
       // sent one; the stored record has the same fields, so a reload agrees with what the live turn
       // showed
       const inc = (ev.response as { incomplete_details?: { reason?: string; detail?: string } } | undefined)?.incomplete_details;
-      busUpdateLast(sid, (a) => { a.status = 'incomplete'; if (inc?.reason) a.incompleteReason = inc.reason; if (inc?.detail) a.incompleteDetail = inc.detail; a.inputRequest = inputRequestOf(ev.response); a.blocks = questionProseRemoved(a.blocks, a.inputRequest); });
+      busUpdateLast(sid, (a) => { a.status = 'incomplete'; if (inc?.reason) a.incompleteReason = inc.reason; if (inc?.detail) a.incompleteDetail = inc.detail; a.inputRequest = inputRequestOf(ev.response); });
       setConvState(sid, { busy: false, prevId: responseId, firstTurn: false }); break;
     }
     case 'response.failed': {
@@ -804,6 +829,8 @@ export function useConversationTurn({ harnessId, sessionId, target, onRan, onSes
 }) {
   const genId = useId();
   const [boundSid, setBoundSid] = useState<string | null>(null);
+  // an answer to a question that did not go through, and why: its question is still asked, to be answered again
+  const [answerFailed, setAnswerFailed] = useState<{ id: string; message: string; param: string } | null>(null);
   const sidRef = useRef<string | null>(sessionId);
   // Synchronous send latch — see the comment in send(). React state cannot gate two calls that
   // land in the same tick, because neither has re-rendered yet.
@@ -1063,6 +1090,7 @@ export function useConversationTurn({ harnessId, sessionId, target, onRan, onSes
     const startedAt = performance.now();
     let reported = false;                       // task_started fires on the FIRST session id only
     setBusy(true);
+    setAnswerFailed(null);
     onSendStart?.();
     setMsgs((m) => [...m, { role: 'user', text, attachments: sent.map((f) => ({ name: f.name, dataUri: f.dataUri })) },
       { role: 'assistant', blocks: [], files: [], status: 'running', clock: newTurn({ startedAt: Date.now() }) }]);
@@ -1134,7 +1162,7 @@ export function useConversationTurn({ harnessId, sessionId, target, onRan, onSes
                 : (['failed', 'cancelled', 'incomplete'].includes(status) ? status as AsstMsg['status'] : 'failed');
               if (status === 'incomplete' && inc?.reason) a.incompleteReason = inc.reason;
               if (status === 'incomplete' && inc?.detail) a.incompleteDetail = inc.detail;
-              if (status === 'incomplete') { a.inputRequest = inputRequestOf(response); a.blocks = questionProseRemoved(a.blocks, a.inputRequest); }
+              if (status === 'incomplete') a.inputRequest = inputRequestOf(response);
             });
             const sk = sessionId ?? sidRef.current;
             const ms = getConvState(convKeyRef.current).msgs;
@@ -1159,6 +1187,13 @@ export function useConversationTurn({ harnessId, sessionId, target, onRan, onSes
       const code = String((e as { code?: unknown })?.code || '');
       const answered = typeof st === 'number';
       settle(false);
+      // the question had closed meanwhile: the answer was not taken, so it leaves the thread, and the card says why
+      const closed = answerRefusal(opts.input, st, code);
+      if (closed) {
+        setMsgs((m) => m.slice(0, -2).map((x, i, xs) => (i === xs.length - 1 && x.role === 'assistant' && x.inputRequest
+          ? { ...x, inputRequest: { ...x.inputRequest, closed } } : x)));
+        return;
+      }
       if (answered || !started) {
         track('task_blocked', {
           reason: code === 'one_at_a_time' || st === 429 ? 'rate_limited'
@@ -1167,6 +1202,16 @@ export function useConversationTurn({ harnessId, sessionId, target, onRan, onSes
         });
         if (pendId) dropPending(pendId);
         const detail = branchRefusal(opts.branchFrom, st, code) || (e instanceof Error ? e.message : String(e));
+        const answering = (opts.input?.[0] as { type?: string; input_request_id?: string } | undefined);
+        if (answering?.type === 'input_response') {
+          // the question stands: the answer leaves the thread and the card has it back, to send again under the same id. One
+          // that had arrived after all is refused as closed then (answerRefusal), never taken twice.
+          setMsgs((m) => m.slice(0, -2));
+          setAnswerFailed({ id: String(answering.input_request_id || ''), param: String((e as { param?: unknown })?.param || ''),
+            message: !answered ? 'Not sent. Check your connection and try again.'
+              : detail.startsWith('responses failed:') ? 'Your answer could not be sent. Try again.' : detail });
+          return;
+        }
         if (!(sessionId ?? sidRef.current)) onRefused?.(text, sent.map((f) => ({ name: f.name, dataUri: f.dataUri })));
         updateLast((a) => { a.blocks = withText(a.blocks, answered ? `\n\nError: ${detail}` : '\n\nNot sent. Check your connection and try again.'); a.status = 'failed'; });
       }
@@ -1280,5 +1325,7 @@ export function useConversationTurn({ harnessId, sessionId, target, onRan, onSes
            loadFailed, reload: () => setLoadTry((n) => n + 1),
 
            liveSessionId: sessionId ?? sidRef.current, convKey,
+           /** an answer to a question that did not go through: whose, and why */
+           answerFailed,
            send, stop, replay, setMsgs, updateLast, adopt };
 }

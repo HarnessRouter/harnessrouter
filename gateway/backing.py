@@ -1042,6 +1042,7 @@ async def put_app_capture(blob, kb: str, sid: str, member: str, data: bytes) -> 
     meta = json.dumps({"filename": member,
                        "media_type": mimetypes.guess_type(member)[0] or "application/octet-stream",
                        "written_at": time.time(),
+                       "bytes": len(data),
                        "source": "app"}).encode()
     try:
         if await blob.put(kb, f"containers/{sid}/{cfile}", data):

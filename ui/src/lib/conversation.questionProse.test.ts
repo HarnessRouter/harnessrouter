@@ -1,7 +1,7 @@
 // A turn that ends on a question carries the question twice: as text in its last message (for a client that shows only
 // text) and as the input_request the card draws. The thread shows the card, so it leaves the text copy out, and only
 // that copy: the agent's own words before it stay.
-import { msgsFromTurns, questionProse, questionProseRemoved, type Block, type InputRequest } from './conversation';
+import { msgsFromTurns, questionProse, questionProseRemoved, questionsShown, type AsstMsg, type Block, type InputRequest } from './conversation';
 
 const form: InputRequest = {
   id: 'ir_1', kind: 'form', prompt: 'A few details', title: 'A few details so I can plan your trip',
@@ -48,11 +48,39 @@ test('text that is not an exact copy, an error, or a turn with no question is le
   expect(questionProseRemoved(plain, undefined)).toBe(plain);
 });
 
-test('a reopened task, whose history writes the choices without their ids, asks once too', () => {
-  const read = gatewayText.replace(/ \((just-me|friends|yes|no)\)/g, '');
-  expect(read).not.toBe(gatewayText);
-  expect(questionProse(form, false)).toBe(read);
+test('a reopened task has the question as its record has it: whether the thread shows it is the view\'s to say', () => {
+  const read = questionProse(form, false);
   const turn = { id: 'r1', status: 'incomplete', user: 'Plan it', assistant: 'First, a few things.\n\n' + read, tools: [], files: [], input_request: form };
   const { msgs } = msgsFromTurns([turn] as unknown as Parameters<typeof msgsFromTurns>[0]);
-  expect(msgs[1]).toMatchObject({ role: 'assistant', blocks: [{ kind: 'text', text: 'First, a few things.' }] });
+  expect(msgs[1]).toMatchObject({ role: 'assistant', blocks: [{ kind: 'text', text: 'First, a few things.\n\n' + read }] });
+  expect(questionsShown(msgs, 'ir_1')[1]).toMatchObject({ blocks: [{ kind: 'text', text: 'First, a few things.' }] });
+});
+
+test('after a reload, a question written without ids shows as it came', () => {
+  const m: AsstMsg = { role: 'assistant', status: 'incomplete', incompleteReason: 'input_required', files: [],
+    blocks: [{ kind: 'text', text: 'First.\n\n' + questionProse(form, false) }] };
+  expect(questionsShown([m])[0]).toBe(m);
+  // and one still open, on a task that is read only here: once, in the same words
+  expect((questionsShown([{ ...m, inputRequest: form }])[0] as AsstMsg).blocks).toEqual(m.blocks);
+});
+
+describe('the question in the thread', () => {
+  const asked = (text: string): AsstMsg => ({ role: 'assistant', status: 'incomplete', incompleteReason: 'input_required', files: [],
+    blocks: [{ kind: 'text', text }], inputRequest: form });
+  const words = gatewayText.replace(/ \((just-me|friends|yes|no)\)/g, '');
+
+  test('on the card, it leaves the thread', () => {
+    expect((questionsShown([asked('First, a few things.\n\n' + gatewayText)], 'ir_1')[0] as AsstMsg).blocks)
+      .toEqual([{ kind: 'text', text: 'First, a few things.' }]);
+  });
+  test('answered since, expired or read only, it stays in words, without the choices\' ids', () => {
+    expect(words).not.toContain('(');
+    expect((questionsShown([asked('First, a few things.\n\n' + gatewayText)])[0] as AsstMsg).blocks)
+      .toEqual([{ kind: 'text', text: 'First, a few things.\n\n' + words }]);
+    expect((questionsShown([asked(gatewayText)], 'ir_other')[0] as AsstMsg).blocks).toEqual([{ kind: 'text', text: words }]);
+  });
+  test('a message with no question is the same one', () => {
+    const m: AsstMsg = { role: 'assistant', status: 'done', files: [], blocks: [{ kind: 'text', text: 'Done.' }] };
+    expect(questionsShown([m])[0]).toBe(m);
+  });
 });

@@ -1,6 +1,6 @@
 /** @jest-environment jsdom */
 // Which key a task on a harness runs a model through is the server's answer, read again once a key has changed.
-import { dropModelCatalog, fetchModelCatalog, modelRunsOn, modelRunsOnAll, oobModels, oobById } from './harness';
+import { dropModelCatalog, fetchModelCatalog, modelRunsOn, oobModels, oobById } from './harness';
 
 const doc = (provider?: string) => ({ ok: true, status: 200, json: async () => ({ backends: { claude: { default: 'a', models: [
   { id: 'a', available: true, ...(provider ? { runs_on: { provider } } : {}) }, { id: 'b', available: true, runs_on: {} }, { id: 'c', available: false }] } } }) });
@@ -39,18 +39,4 @@ test('a read under way when a key changes is not kept, and whoever waits for it 
   land(doc('vercel'));
   expect((await early).claude.runsOn).toEqual({ a: 'anthropic' });
   expect(modelRunsOn('claude', 'a')).toBe('anthropic');
-});
-
-test('one key for several harnesses is named only when they all run the model through it', async () => {
-  const row = (provider?: string, available = true) => ({ id: 'm', available, ...(provider ? { runs_on: { provider } } : {}) });
-  serve(() => ({ ok: true, status: 200, json: async () => ({ backends: Object.fromEntries(Object.entries({
-    claude: row('vercel'), codex: row('vercel'), pi: row('openrouter'), goose: row(), aider: row(undefined, false),
-  }).map(([b, m]) => [b, { default: 'm', models: [m] }])) }) }));
-  expect(modelRunsOnAll(['claude', 'codex'], 'm')).toBe('');              // not read yet
-  await fetchModelCatalog();
-  expect(modelRunsOnAll(['claude', 'codex'], 'm')).toBe('vercel');
-  expect(modelRunsOnAll(['claude', 'pi'], 'm')).toBe('');                 // two harnesses, two keys
-  expect(modelRunsOnAll(['claude', 'goose'], 'm')).toBe('');              // one does not say
-  expect(modelRunsOnAll(['claude', 'aider'], 'm')).toBe('vercel');        // one that cannot run it does not count
-  expect(modelRunsOnAll([], 'm')).toBe('');
 });

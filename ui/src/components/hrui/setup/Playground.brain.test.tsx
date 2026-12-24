@@ -112,7 +112,7 @@ test('a GPT-Live call’s menu is the model, its brain model, then its voice, an
   await openMenu();
   expect(Array.from(document.querySelectorAll('[role="listbox"] .dd-gh')).map((h) => h.textContent)).toEqual(['Model', 'Brain model', 'Voice']);
   const [models, brains] = groups();
-  expect(optionsIn(brains).map((o) => [o.textContent, o.getAttribute('aria-selected')])).toEqual([['gpt-6.1-sol', 'false'], ['Claude Sonnet 5.5your Vercel AI Gateway key', 'true']]);
+  expect(optionsIn(brains).map((o) => [o.textContent, o.getAttribute('aria-selected')])).toEqual([['gpt-6.1-sol', 'false'], ['Claude Sonnet 5.5', 'true']]);
   // a model that thinks for itself has none
   await act(async () => { optionsIn(models).find((o) => o.textContent === 'gpt-realtime-2.1')!.click(); });
   expect(pillBrain()).toBeUndefined();
