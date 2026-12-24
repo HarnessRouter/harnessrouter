@@ -17367,10 +17367,11 @@ async def _newest_captures(sid: str) -> dict[str, tuple[str, bool]]:
     return (await _capture_state(sid))[0]
 
 
-async def _capture_state(sid: str, stamps: dict[str, float] | None = None, sizes: dict[str, int] | None = None
-                         ) -> tuple[dict[str, tuple[str, bool]], dict[str, float]]:
+async def _capture_state(sid: str, stamps: dict[str, float] | None = None, sizes: dict[str, int] | None = None,
+                         gone: set[str] | None = None) -> tuple[dict[str, tuple[str, bool]], dict[str, float]]:
     """(_newest_captures, the tombstones: path -> when it was removed). `stamps`, when given, is
-    filled with when each returned capture was written, and `sizes` with its bytes where its record says them.
+    filled with when each returned capture was written, `sizes` with its bytes where its record says them, and
+    `gone` with the names whose record is listed without its content.
 
     Every capture is read, by following the listing to its end (_blob_list_all): a first page of the
     listing left any file past it out of the restore and the by-path read without a word. The
@@ -17383,8 +17384,8 @@ async def _capture_state(sid: str, stamps: dict[str, float] | None = None, sizes
     async def _get(fid: str) -> bytes | None:
         async with gate:
             return await _blob_get(fid, kb=RESP_BLOB_KB)
-    metas = [i for i in await _blob_list_all(f"containers/{sid}/", kb=RESP_BLOB_KB)
-             if str(i.get("file_id", "")).endswith(".meta")]
+    listed = await _blob_list_all(f"containers/{sid}/", kb=RESP_BLOB_KB)
+    metas = [i for i in listed if str(i.get("file_id", "")).endswith(".meta")]
     tomb_ids = [i["file_id"] for i in await _blob_list_all(_tomb_prefix(sid), kb=RESP_BLOB_KB)]
     bodies = await asyncio.gather(*(_get(it["file_id"]) for it in metas), *(_get(t) for t in tomb_ids))
     tombs: dict[str, float] = {}
@@ -17418,6 +17419,9 @@ async def _capture_state(sid: str, stamps: dict[str, float] | None = None, sizes
         out = {n: v for n, v in out.items() if not _tombstoned(n, newest[n], tombs)}
     if stamps is not None:
         stamps.update({n: newest[n] for n in out})
+    if gone is not None:
+        there = {str(i.get("file_id", "")).rsplit("/", 1)[-1] for i in listed}
+        gone.update(n for n, (cid, _app) in out.items() if cid not in there)
     return out, tombs
 
 
@@ -17636,7 +17640,8 @@ async def session_workspace_files(sid: str, request: Request, changed: bool = Fa
         raise HTTPException(404, "no workspace for this session yet — run a task first")
     stamps: dict[str, float] = {}
     sizes: dict[str, int] = {}
-    state = await _capture_state(sid, stamps, sizes)
+    gone: set[str] = set()
+    state = await _capture_state(sid, stamps, sizes, gone)
     since = await _app_writes_since(sid, tf, state, stamps)      # put there after the checkpoint
     if tf is None and not since:
         raise HTTPException(404, "no workspace for this session yet — run a task first")
@@ -17645,10 +17650,12 @@ async def session_workspace_files(sid: str, request: Request, changed: bool = Fa
     # keep the FIRST id per filename while the by-path read kept the NEWEST, so the listing could
     # hand out the id of a superseded capture and the two routes disagreed about the same file.
     cfile_by_name = await _cfile_by_name(sid, state)
+    for path in gone - since.keys():          # its kept copy is no longer there: named by the archive's own id
+        cfile_by_name.pop(path, None)
     rows: dict[str, int] = {}
     for path, cid in list(since.items()):
-        size = sizes.get(path)
-        if size is None:                      # a copy from before its size was kept with it
+        size = None if path in gone else sizes.get(path)
+        if size is None:                      # from before its size was kept with it, or its content isn't listed
             got = await _container_file_bytes(sid, cid)
             if got is None:                   # it can't be read: the archive's own copy is listed, by its own id
                 del since[path]
