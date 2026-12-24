@@ -25,6 +25,17 @@ own words (`allow_other`). Before, it was a word outside the options, which such
 Verdicts: a server without `input_request_forms` is judged as before. A server with it is judged on
 T-16 and T-17 too.
 
+## 2026-10-19, addition: records a provider could not read
+
+[Memories §5](versions/2026-10-19/memories.md#5-operations) and
+[§9.1](versions/2026-10-19/memories.md#91-what-a-session-does). One record that cannot be read no longer
+ends the answer that holds the others.
+
+- `GET /v1/memories/{id}/records` answers the rest, with `unread` (`count`, `record_ids`, `message`) and
+  `degraded`.
+- `GET /v1/memories/{id}/prime` answers the rest, with `partial` (`read`, `of`, `unread`).
+- Both fields are there only when something could not be read.
+
 ## 2026-10-19, addition: question sets, richer questions, and a harness that never asks (#944)
 
 [Tasks §3.2.1](versions/2026-10-19/tasks.md#321-question-sets-and-richer-questions) and

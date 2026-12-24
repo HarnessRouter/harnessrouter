@@ -479,6 +479,34 @@ def test_the_list_route_names_the_ones_it_could_not_read(on, monkeypatch, bad, w
     assert sorted(got["unread"]["record_ids"]) == sorted(ids[:bad]) and got["unread"]["message"].startswith(words)
 
 
+@pytest.mark.parametrize("bad, partial", [(1, {"read": 2, "of": 3, "unread": 1}), (0, None)])
+def test_the_prime_route_says_how_many_it_could_not_read(on, monkeypatch, bad, partial):
+    import memory_routes as routes
+    s, p = on
+    three(p, s, bad=bad)
+    memory = {"id": MID, "provider": "reme"}
+
+    async def who(request):
+        return "org.a", "m1", "ws", ["member.m1"]
+
+    async def need(org, mid, pr, priv):
+        return memory, ["read"]
+
+    async def reach(org, m, pr, depth):
+        return [memory], False
+
+    async def provider_of(m):
+        return p
+
+    async def present(org, mid, r, pr, seen):
+        return r
+    monkeypatch.setattr(routes, "_who", who)
+    for n, f in (("need", need), ("reach_below", reach), ("provider_of", provider_of), ("present", present)):
+        monkeypatch.setattr(routes.mp, n, f)
+    got = run(routes.prime(MID, None, budget=4000, depth=0))
+    assert len(got["records"]) == 3 - bad and got.get("partial") == partial and ("partial" in got) is bool(bad)
+
+
 def test_a_file_someone_else_put_there_is_counted_never_named(on):
     import memory_routes as routes
     s, p = on

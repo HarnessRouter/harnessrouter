@@ -3411,6 +3411,15 @@ components:
         job: { $ref: '#/components/schemas/MemoryJob' }
         parent: { $ref: '#/components/schemas/MemoryNeighbour' }
         children: { type: array, items: { $ref: '#/components/schemas/MemoryNeighbour' } }
+        degraded: { type: array, items: { type: string }, description: 'What the list leaves out: records that could not be read, or a listing that was cut short.' }
+        unread:
+          type: object
+          description: 'Only when the provider could not read some of the records.'
+          required: [count, record_ids, message]
+          properties:
+            count: { type: integer, minimum: 1 }
+            record_ids: { type: array, items: { type: string }, description: 'The ids that can be named, which `erase` takes. There may be fewer than `count`.' }
+            message: { type: string, description: 'The same in a sentence for a person.' }
     MemoryObserve:
       type: object
       required: [episodes]
@@ -3467,6 +3476,14 @@ components:
         records: { type: array, items: { $ref: '#/components/schemas/MemoryRecord' } }
         tokens: { type: integer, description: The provider's own estimate of what the records cost. }
         truncated: { type: boolean, description: True when a standing record was left out. }
+        partial:
+          type: object
+          description: 'Only when some records could not be read; a standing one may be among them.'
+          required: [read, of, unread]
+          properties:
+            read: { type: integer }
+            of: { type: integer }
+            unread: { type: integer, minimum: 1 }
     MemoryRecallRequest:
       type: object
       properties:

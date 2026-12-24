@@ -677,7 +677,8 @@ async def prime(mid: str, request: Request, budget: int = 4000, depth: int = 0) 
     got = await mp.prime(org, reach, budget)
     seen: dict = {}
     recs = [await mp.present(org, str(r["memory_id"]), r, pr, seen) for r in got["records"]]
-    return {"object": "memory.prime", "records": recs, "tokens": got["tokens"], "truncated": got["truncated"]}
+    return {"object": "memory.prime", "records": recs, "tokens": got["tokens"], "truncated": got["truncated"],
+            **({"partial": got["partial"]} if got.get("partial") else {})}
 
 
 @router.post("/v1/memories/{mid}/graph")
