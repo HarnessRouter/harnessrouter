@@ -27,6 +27,8 @@ runner's environment is not the agent's, and the protocol needed here is three m
 """
 from __future__ import annotations
 
+import contextlib
+import errno
 import json
 import math
 import os
@@ -313,19 +315,54 @@ def answer(req: dict, turn: str) -> dict:
     return {"status": "input_required", "turn": turn, "request": req}
 
 
+_RECORD_DIR_MODE, _RECORD_MODE = 0o700, 0o600      # the record's folder and file: their owner's alone
+_FOLDER_MODE = 0o700
+
+
+def _enter(fd: int, folder: str, flags: int) -> int:
+    """`folder` of the open folder `fd`, opened, made where there is none."""
+    with contextlib.suppress(FileExistsError):
+        os.mkdir(folder, _FOLDER_MODE, dir_fd=fd)
+    return os.open(folder, flags, dir_fd=fd)
+
+
 def _record(path: str, body: str) -> None:
     """The accepted question, beside the tool's result, where the runner reads it when the base's
-    stream does not carry the result whole. Written whole or not at all (a rename), never through a
-    link at the name. A failure here is not the tool's: the stream still carries the answer."""
+    stream does not carry the result whole. `path` is <workspace>/<state folder>/<record folder>/<name>, the
+    last two this server's own. A failure here is not the tool's: the runner says so where the stream
+    carries no answer."""
+    root, state, folder, name = path.rsplit(os.sep, 3)
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    fds: list[int] = []
+    new = f".{os.urandom(16).hex()}"
     try:
-        os.makedirs(os.path.dirname(path) or ".", mode=0o700, exist_ok=True)
-        tmp = f"{path}.{os.getpid()}.tmp"
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0), 0o600)
-        with os.fdopen(fd, "w") as fh:
+        fds.append(os.open(root or os.sep, flags))
+        fds.append(_enter(fds[-1], state, flags))
+        try:
+            fds.append(_enter(fds[-1], folder, flags))
+        except OSError as e:
+            if e.errno not in (errno.ENOTDIR, errno.ELOOP):
+                raise
+            os.unlink(folder, dir_fd=fds[-1])
+            fds.append(_enter(fds[-1], folder, flags))
+        at = fds[-1]
+        os.fchmod(at, _RECORD_DIR_MODE)
+        with os.fdopen(os.open(new, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=at),
+                       "w", encoding="utf-8") as fh:
+            os.fchmod(fh.fileno(), _RECORD_MODE)
             fh.write(body)
-        os.replace(tmp, path)
+        try:
+            os.rename(new, name, src_dir_fd=at, dst_dir_fd=at)
+        except IsADirectoryError:
+            os.rename(name, new + ".d", src_dir_fd=at, dst_dir_fd=at)
+            os.rename(new, name, src_dir_fd=at, dst_dir_fd=at)
     except OSError:
-        pass
+        if len(fds) == 3:
+            with contextlib.suppress(OSError):
+                os.unlink(new, dir_fd=fds[-1])
+    finally:
+        for fd in fds:
+            os.close(fd)
 
 
 def _send(obj: dict) -> None:

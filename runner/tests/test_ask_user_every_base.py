@@ -84,8 +84,16 @@ def test_a_turn_that_asks_hands_the_base_the_question_server_with_its_nonce(star
     nonce = rec["ask_nonce"]
     assert len(nonce) == 32 and nonce in text, f"{backend}: the question server never reached its configuration"
     assert "ask_user_mcp.py" in text
-    assert rec["ask_record"] == server._ask_record_path(str(pathlib.Path(rec["ask_record"]).parents[2]), nonce)
+    assert f"/.harness/ask/{nonce}.json" in text
     assert AUTONOMOUS not in text
+
+
+def test_a_turn_starts_with_no_earlier_record(start, tmp_path):
+    old = tmp_path / "ws-claude-1" / ".harness" / "ask" / "old.json"
+    old.parent.mkdir(parents=True)
+    old.write_text("{}")
+    start("claude", input_requests=True)
+    assert not old.exists() and (tmp_path / "ws-claude-1" / ".harness").is_dir()
 
 
 @pytest.mark.parametrize("backend", SERVED)
