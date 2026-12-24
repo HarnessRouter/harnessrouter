@@ -7613,10 +7613,7 @@ async def _session_purge(sid: str, v: dict | None, index: dict | None = None) ->
     # of a deleted session goes with the session.
     with contextlib.suppress(Exception):
         for rid in await _session_records("HarnessResponse", "session_id", sid, index):
-            _resp_cache_forget(rid)
-            await _blob_delete(f"responses/{rid}.json", kb=RESP_BLOB_KB)
-            await _blob_delete(_branch_point_key(rid), kb=RESP_BLOB_KB)
-            await BACKING.graph.delete(rid, "HarnessResponse")
+            await _resp_remove(rid)
     # 3) everything stored under its id: the checkpoint and the media scene (sessions/<sid>/ in
     # the session store), the change list (sessions/<sid>/ in the response store), the files its
     # tasks produced (containers/<sid>/), their rendered previews (previews/<sid>/), and the record of
@@ -12779,6 +12776,18 @@ async def _resp_put(rid: str, stored: dict, org: str, sid: str, prev: str | None
     # The turn's end takes the record first, so a stop never writes what it read before over it (_resp_end_if_live).
     # It is written whether or not it got it: by then no one who did still writes (_resp_held).
     async with _resp_held(rid, _RESP_LOCK_S) if status not in _TURN_LIVE else contextlib.nullcontext():
+        gone = {}
+        if status not in _TURN_LIVE:
+            v = None
+            with contextlib.suppress(Exception):         # unread: written
+                v = await _vertex_get(sid) if sid else None
+            if str((v or {}).get("status") or "") == "deleted":
+                return                       # its task was deleted: nothing of it is written after that
+            was = await _resp_stored(rid)
+            # deleted on its own while it ran: its end is kept as what was deleted, for a restore, and never read
+            gone = {k: was[k] for k in ("_deleted", "_deleted_at") if was.get(k)}
+        if gone:
+            stored = {**stored, **gone, "_branch_point": None}
         for attempt in (1, 2):
             try:
                 if await _resp_write(rid, stored):
@@ -12791,6 +12800,8 @@ async def _resp_put(rid: str, stored: dict, org: str, sid: str, prev: str | None
                 print(f"[turns] the turn's record could not be written resp={rid}: {err}", flush=True)
             else:
                 await asyncio.sleep(0.3)
+    if gone:
+        return                               # and its index entry stays the delete's
     idx = {"org": org, "session_id": sid, "previous_response_id": prev or "", "status": status,
            "created_at": str(created_at), "store": "1" if store else "0"}
     for attempt in (1, 2):
@@ -12843,10 +12854,11 @@ async def _resp_write(rid: str, rec: dict | bytes) -> bool:
 
 # ── who may end a record ──
 # A turn's own end and a stop of it write the same record at the same moment, in one process or two, and the store has
-# no conditional write. So whoever ends a record holds it meanwhile: in this process by a lock, and across processes by
+# no conditional write. So whoever ends or removes a record holds it meanwhile: in this process by a lock, and across processes by
 # the control store's, which lets go by itself after _RESP_LOCK_S when its holder is gone.
 _RESP_LOCK_S = 15
 _RESP_STOP_WAIT_S = 5.0          # how long a stop waits for it: past that the turn's own end is being written
+_RESP_SLOW_WRITE_S = 7.0         # a stop's write that took longer is said: it came near the end of its hold
 _RESP_HELD: dict[str, list] = {}  # rid -> [its lock, how many hold or wait for it]
 
 
@@ -12854,60 +12866,182 @@ def _resp_lock_name(rid: str) -> str:
     return f"resp-record:{rid}"
 
 
+class _RespHold:
+    """A response's record while it is held (_resp_held). `why`, when it could not be had alone: busy (another kept it)
+    or store (the control store could not say)."""
+
+    def __init__(self, own: bool, shared: bool):
+        self.own, self.shared, self.at, self.why = own, shared, None, "busy"
+
+    def alone(self, part: float = 0.5) -> bool:
+        """Whether it is this caller's alone, for `part` of its time: a write started in the first half has the other
+        half to land before another may take it."""
+        return self.own and (not self.shared or self.at is not None and time.monotonic() - self.at < _RESP_LOCK_S * part)
+
+
 @contextlib.asynccontextmanager
 async def _resp_held(rid: str, wait_s: float):
-    """Hold a response's record while it is ended. Yields a call that says whether it is this caller's alone right now:
-    False when another process kept it for all of `wait_s` or the control store could not say, and from half its time
-    on, so that a write started then has the other half to land before another may take it."""
+    """Hold a response's record while it is ended or removed. After `wait_s`, for this process's lock and the shared one
+    together, the caller goes on without it (_RespHold): a turn's own end and a delete act anyway, by then no one who had
+    it still writes; a stop does not."""
     entry = _RESP_HELD.setdefault(rid, [asyncio.Lock(), 0])
     entry[1] += 1
+    until, own = time.monotonic() + wait_s, False
     try:
-        async with entry[0]:
-            shared, at, pause = control_store.enabled(), None, 0.05
-            until = time.monotonic() + wait_s
-            while shared:
-                now = time.monotonic()
-                try:
-                    if await control_store.try_lock(_resp_lock_name(rid), _RESP_LOCK_S):
-                        at = now
-                        break
-                except Exception:  # noqa: BLE001
-                    break
-                if now >= until:
-                    break
-                await asyncio.sleep(pause)
-                pause = min(0.5, pause * 2)
+        with contextlib.suppress(TimeoutError):
+            own = await asyncio.wait_for(entry[0].acquire(), wait_s)
+        hold, pause = _RespHold(own, control_store.enabled()), 0.05
+        while hold.shared:
+            now = time.monotonic()
             try:
-                yield lambda: not shared or (at is not None and time.monotonic() - at < _RESP_LOCK_S / 2)
-            finally:
-                # past its time it may be another's by now, and is let go by that time alone
-                if at is not None and time.monotonic() - at < _RESP_LOCK_S - 1:
-                    with contextlib.suppress(Exception):
-                        await control_store.unlock(_resp_lock_name(rid))
+                if await control_store.try_lock(_resp_lock_name(rid), _RESP_LOCK_S):
+                    hold.at = now
+                    break
+            except Exception:  # noqa: BLE001
+                hold.why = "store"
+                break
+            if now >= until:
+                break
+            await asyncio.sleep(pause)
+            pause = min(0.5, pause * 2)
+        try:
+            yield hold
+        finally:
+            # past its time it may be another's by now, and is let go by that time alone
+            if hold.at is not None and time.monotonic() - hold.at < _RESP_LOCK_S - 1:
+                with contextlib.suppress(Exception):
+                    await control_store.unlock(_resp_lock_name(rid))
     finally:
+        if own:
+            entry[0].release()
         entry[1] -= 1
         if not entry[1]:
             _RESP_HELD.pop(rid, None)
 
 
+async def _resp_stored(rid: str) -> dict:
+    """What is stored for a response, deleted or not; {} when nothing is, or it can't be read."""
+    try:
+        rec = json.loads(await _blob_get(f"responses/{rid}.json", kb=RESP_BLOB_KB) or b"{}")
+    except Exception:  # noqa: BLE001
+        return {}
+    return rec if isinstance(rec, dict) else {}
+
+
 async def _resp_end_if_live(rid: str, end) -> dict | None:
     """End a response's record from outside its turn (a stop, the reconciler): `end` changes the record as it is stored
     now, and only while the turn is still running in it. Its record as it stands after, final already or ended here; None
-    when there is none to end, or it could not be had alone, and then nothing was written. Raises when it can't be read."""
-    async with _resp_held(rid, _RESP_STOP_WAIT_S) as alone:
-        b = await _blob_get_or_raise(f"responses/{rid}.json", kb=RESP_BLOB_KB)
-        rec = json.loads(b) if b else None
-        if not rec or rec.get("_deleted"):
-            return None
-        if str(rec.get("status") or "") not in _TURN_LIVE:
+    when there is none to end, or nothing was written, which is counted and said. Raises when it can't be read. A delete
+    takes the same hold; one that came while this wrote all the same has the last word."""
+    why, late, over = "unread", False, False
+    try:
+        async with _resp_held(rid, _RESP_STOP_WAIT_S) as hold:
+            b = await _blob_get_or_raise(f"responses/{rid}.json", kb=RESP_BLOB_KB)
+            rec = json.loads(b) if b else None
+            why = ""
+            if not rec or rec.get("_deleted"):
+                return None
+            if str(rec.get("status") or "") not in _TURN_LIVE:
+                return rec
+            if not hold.alone():
+                why = hold.why
+                return None
+            end(rec)
+            why, at = "failed", time.monotonic()
+            try:
+                if not await _resp_write(rid, rec):
+                    why = "refused"
+                    return None
+            finally:
+                took = time.monotonic() - at
+                if took > _RESP_SLOW_WRITE_S:
+                    print(f"[turns] a stop's write took {took:.1f} s resp={rid}", flush=True)
+            why = ""
+            over = not hold.alone(1)
+            if not over:           # held too, so the turn's own end and a delete write theirs after it
+                await _resp_index_write(rid, rec["status"])
+            late = not hold.alone(1)
+    finally:
+        if why:
+            _turns_reads.bump("stop_not_written")
+            print(f"[turns] a stop's record not written resp={rid}: {why}", flush=True)
+    if await _resp_deleted_meanwhile(rid, rec, str(rec["status"]), str(rec.get("_session_id") or ""),
+                                     str(rec.get("_org") or "")):
+        return None
+    if over and await _resp_removed_meanwhile(rid, rec):       # the record's write outlasted the hold
+        return None
+    return await _resp_index_follow(rid, rec) if late else rec
+
+
+async def _resp_index_write(rid: str, status: str) -> None:
+    """Write a response's index entry while it is held. As with its record (_resp_write), a caller cancelled meanwhile
+    still waits for it: what the caller holds is let go only after it."""
+    put = asyncio.ensure_future(_vg_upsert("HarnessResponse", rid, {"status": status}))
+    try:
+        await asyncio.shield(put)
+    finally:
+        if not put.done():
+            with contextlib.suppress(Exception):
+                await put
+
+
+async def _resp_index_follow(rid: str, rec: dict) -> dict | None:
+    """After a stop that outlasted its hold: another may have ended or removed the record since, and the stop's index
+    entry landed over theirs. The entry is made to say what the record says now, whose it is. The record as it stands,
+    None when it is deleted; a read that fails changes nothing."""
+    async with _resp_held(rid, _RESP_LOCK_S):
+        try:
+            b = await _blob_get_or_raise(f"responses/{rid}.json", kb=RESP_BLOB_KB)
+            now = json.loads(b) if b else None
+        except Exception:  # noqa: BLE001
             return rec
-        if not alone():
+        if not now:
+            with contextlib.suppress(Exception):
+                await BACKING.graph.delete(rid, "HarnessResponse")
             return None
-        end(rec)
-        if not await _resp_write(rid, rec):
-            return None
-    await _vg_upsert("HarnessResponse", rid, {"status": rec["status"]})
-    return rec
+        gone = bool(now.get("_deleted"))
+        await _resp_index_write(rid, "deleted" if gone else str(now.get("status") or ""))
+    return None if gone else now
+
+
+async def _resp_removed_meanwhile(rid: str, rec: dict) -> bool:
+    """A response deleted on its own, or erased, under a write that outlasted its hold: its index entry says deleted, or
+    is gone, and its record follows it. A read that fails changes nothing."""
+    try:
+        row = await BACKING.graph.get(rid, "HarnessResponse")
+    except Exception:  # noqa: BLE001
+        return False
+    if row and str(row.get("status") or "") != "deleted":
+        return False
+    async with _resp_held(rid, _RESP_LOCK_S):
+        if row:
+            await _resp_write(rid, {**rec, "_deleted": True, "_branch_point": None})
+        else:
+            await _blob_delete(f"responses/{rid}.json", kb=RESP_BLOB_KB)
+            _resp_cache_forget(rid)
+    return True
+
+
+async def _resp_remove(rid: str) -> None:
+    """Remove a response for good: its record, its branch point and its index entry, held as every write that ends it."""
+    async with _resp_held(rid, _RESP_LOCK_S):
+        await _blob_delete(f"responses/{rid}.json", kb=RESP_BLOB_KB)
+        _resp_cache_forget(rid)
+        await _blob_delete(_branch_point_key(rid), kb=RESP_BLOB_KB)
+        await BACKING.graph.delete(rid, "HarnessResponse")
+
+
+async def _resp_deleted_meanwhile(rid: str, rec: dict, status: str, sid: str, org: str) -> bool:
+    """Whether the task was deleted while its response was being ended: the response goes with it, as the delete removed
+    it. A read that fails changes nothing."""
+    try:
+        v = await BACKING.graph.get(sid, "HarnessSession") if sid else None
+    except Exception:  # noqa: BLE001
+        return False
+    if str((v or {}).get("status") or "") != "deleted":
+        return False
+    await _resp_remove(rid)
+    return True
 
 
 def _resp_stopped(rec: dict) -> None:
@@ -14534,10 +14668,7 @@ async def _retention_remove(kind: str, item: dict, ctx: dict) -> str | None:
         else:
             await BACKING.graph.delete(iid, _CONNECTION_LABEL)
     elif kind == "responses":
-        _resp_cache_forget(iid)
-        await _blob_delete(f"responses/{iid}.json", kb=RESP_BLOB_KB)
-        await _blob_delete(_branch_point_key(iid), kb=RESP_BLOB_KB)
-        await BACKING.graph.delete(iid, "HarnessResponse")
+        await _resp_remove(iid)
     elif kind == "harnesses":
         org = str(row.get("org") or "")
         # Its memory goes first, as whoever deleted it: kept with it until now (_harness_delete). One that
@@ -15935,7 +16066,7 @@ def _unix_s(ts) -> int | None:
 # goes on. And the session's own current turn (running_response_id) always shows, taken from the
 # session when the index does not hold it yet (its write may lag or have failed).
 _turns_reads = _OpsDrops("turns", 60, ("index_failed", "record_failed", "from_session",
-                                       "record_write_failed", "index_write_failed"))
+                                       "record_write_failed", "index_write_failed", "stop_not_written"))
 _TURNS_UNREADABLE = "This conversation could not be loaded just now. Try again in a moment."
 
 
@@ -16156,17 +16287,17 @@ async def delete_response(response_id: str, request: Request):
     # Kept 30 days, restorable, then removed by the retention sweep (Richard's rule, 2026-10-08).
     # Unreadable from now: `_resp_get` answers None for a record marked deleted.
     now = _now_ms()
-    rec["_deleted"] = True
-    rec["_deleted_at"] = now
-    # its branch point goes now (below), and from the record too: one restored within its 30 days
-    # can't be branched, as it couldn't be before records carried their point (_branch_point_of)
-    rec["_branch_point"] = None
-    try:
-        await _resp_write(response_id, rec)
-        await _blob_delete(_branch_point_key(response_id), kb=RESP_BLOB_KB)
-    except Exception:  # noqa: BLE001
-        pass
-    await _vg_upsert("HarnessResponse", response_id, {"status": "deleted", "deleted_at": str(now)})
+    async with _resp_held(response_id, _RESP_LOCK_S):
+        # its branch point goes now (below), and from the record too: one restored within its 30 days
+        # can't be branched, as it couldn't be before records carried their point (_branch_point_of).
+        # As it is stored now: its turn may have ended since it was read above.
+        rec = {**(await _resp_stored(response_id) or rec), "_deleted": True, "_deleted_at": now, "_branch_point": None}
+        try:
+            await _resp_write(response_id, rec)
+            await _blob_delete(_branch_point_key(response_id), kb=RESP_BLOB_KB)
+        except Exception:  # noqa: BLE001
+            pass
+        await _vg_upsert("HarnessResponse", response_id, {"status": "deleted", "deleted_at": str(now)})
 
 
 # ── Session sharing + artifact serving by path (HRP-011) ─────────────────────────────────
