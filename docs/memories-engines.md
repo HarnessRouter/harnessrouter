@@ -85,7 +85,7 @@ Deleting a memory removes it from HarnessRouter and from its engine's store, so 
 | Mem0 | A history log of every fact it added, changed or deleted, with the words; the last ten messages of each memory's conversations; the names and topics it linked to the facts | `history.db` on the `mem0-history` volume; the `memories_entities` table in Postgres |
 | ReMe | The conversation each record was drawn from; a request that failed is written to its log, conversation included | `session/dialog/` on the `reme` volume; the container's log |
 | Graphiti | Nothing: the memory's file goes, with its log | |
-| Hindsight | Nothing: the memory's documents, facts, entities and model requests go | |
+| Hindsight | Nothing: the memory's documents, facts, entities, background requests and model calls go | |
 
 Mem0's history of deleted facts, the messages it keeps for its next extraction, and the names of memories that hold no facts any more:
 
@@ -103,6 +103,18 @@ docker exec harnessrouter-memories-reme-1 sh -c 'cd /data && for f in session/di
 ```
 
 ReMe's log goes when its container is recreated: `./up.sh --down`, then `./up.sh`.
+
+**Erasing one record on Hindsight** deletes its document and the facts drawn from it at once. The background request that read it keeps its words for up to a day, then goes too; until then only Hindsight's own database and API hold them. Hindsight can also keep every model call, prompt and answer: the compose file here has it record none. Forgetting a record isn't erasing it: it's out of search, and its words stay.
+
+If you started Hindsight before these settings were in the compose file, run `./up.sh` from the new folder once. The model calls it had kept go within about a day, and older finished requests go too, up to 1,000 every 15 minutes. If you run a Hindsight of your own, set the same on it:
+
+```sh
+HINDSIGHT_API_LLM_TRACE_EXCLUDE_SCOPES='*'
+HINDSIGHT_API_LLM_TRACE_DELETE_WITH_DOCUMENT=true
+HINDSIGHT_API_OPERATION_RETENTION_DAYS=1
+```
+
+Leave `HINDSIGHT_API_LLM_TRACE_ENABLED` on: turned off, it records nothing either, but it also stops deleting the model calls already kept.
 
 Erasing one record, rather than deleting the memory, can leave its words in what it was drawn from (a Graphiti conversation, a Hindsight document); the console says so when it does. Postgres takes deleted rows out of its files at its next vacuum. Copies in your backups, and what was sent to your model provider, are outside all of this. The Mem0 Platform keeps a deleted memory's history on its side, under Mem0's terms.
 
