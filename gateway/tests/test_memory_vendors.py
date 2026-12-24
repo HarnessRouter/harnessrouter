@@ -482,9 +482,9 @@ def test_a_search_of_one_memory_never_returns_anothers_file_or_a_kept_version(wi
             return {"success": True, "metadata": {"results": [{"path": theirs, "scores": {"keyword": 9}}, {"path": kept, "scores": {"keyword": 9}}, {"path": mine, "scores": {"keyword": 1}}]}}
         if path == "/stat":
             reads.append(body["path"])
-            return {"metadata": {"exists": True, "frontmatter": {"hr_type": "note"}}}
+            return {"success": True, "metadata": {"exists": True, "frontmatter": {"hr_type": "note"}}}
         if path == "/load":
-            return {"answer": "---\n---\nwords"}
+            return {"success": True, "answer": "---\n---\nwords"}
         return {"success": True}
     wired(memory_reme, answer)
     out = run(memory_reme.ReMe("http://vendor.test").recall("hmem_a", {"query": "", "text": "words"}))

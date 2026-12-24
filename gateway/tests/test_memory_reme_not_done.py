@@ -63,6 +63,9 @@ class Server:
             self.files.pop(k)
         return {"success": True, "metadata": {}} if gone else {"success": False, "answer": "Error: not found", "metadata": {"error": "not found"}}
 
+    def do_search(self, b):
+        return {"success": True, "metadata": {"results": [{"path": p, "scores": {"score": 1.0, "vector": 1.0}} for p in sorted(self.files) if p.endswith(".md")]}}
+
     def do_move(self, b):
         if b["dst_path"] in self.files and not b.get("overwrite"):
             return {"success": False, "answer": "Error: destination exists", "metadata": {"error": "destination exists; pass overwrite=True"}}
@@ -264,3 +267,47 @@ def test_the_reason_is_short():
     every = " ".join([*reme._REASONS, "ValueError OSError KeyError TypeError RuntimeError PermissionError " * 9,
                       *(f"[Errno {n}]" for n in range(1, 90))])
     assert len(reme._why_not({"answer": every, "metadata": None})) == 200
+
+
+# ── a read that failed ────────────────────────────────────────────────────────────────────────
+BROKEN = f"Error: load failed: [Errno 5] Input/output error: '{SECRET}'"
+READS = {"get": lambda p, rid: p.get(MID, rid), "list": lambda p, rid: p.list(MID, {}), "prime": lambda p, rid: p.prime(MID, 5000),
+         "recall": lambda p, rid: p.recall(MID, {"query": "old words"}), "count": lambda p, rid: p.count(MID)}
+
+
+@pytest.mark.parametrize("read, route", [*((r, x) for r in ("get", "list", "prime") for x in ("list", "stat", "load")), ("count", "list"),
+                                         ("recall", "search"), ("recall", "stat"), ("recall", "load")])
+def test_a_read_that_failed_is_an_error_never_a_record_or_nothing(on, read, route, capsys):
+    s, p = on
+    rid = made(p, standing=True)
+    s.refuse[(route, "")] = [no(BROKEN)]
+    refused(READS[read](p, rid), reme.NOT_READ)
+    out = capsys.readouterr().out
+    assert f"reme did not do a {route}: load failed, EIO" in out and SECRET not in out
+    assert run(READS[read](p, rid))
+
+
+def test_a_failed_listing_erases_nothing(on):
+    s, p = on
+    rid = made(p)
+    run(p.revise(MID, rid, {"content": text("two")}, ME))
+    before = dict(s.files)
+    s.refuse[("list", "")] = [no("OSError: [Errno 5] x")]
+    refused(p.erase(MID, [rid]), reme.NOT_READ)
+    assert s.files == before
+    assert run(p.erase(MID, [rid]))["erased"] == [rid] and not s.files
+
+
+def test_a_memory_whose_folder_is_not_there_is_empty(on):
+    s, p = on
+    s.refuse[("list", "")] = [no("Error: directory /data/digest/x\ny does not exist") for _ in range(2)]
+    assert run(p.count(MID)) == 0 and run(p.list(MID, {}))["records"] == []
+
+
+@pytest.mark.parametrize("route, gone", [("stat", {"success": False, "answer": "stat: x not found", "metadata": {"exists": False}}),
+                                         ("load", no("Error: file does not exist"))])
+def test_a_record_erased_while_it_was_read_is_left_out(on, route, gone):
+    s, p = on
+    rid, other = made(p, standing=True), made(p, "stays", standing=True)
+    s.refuse[(route, rid)] = [gone]
+    assert [r["id"] for r in run(p.prime(MID, 5000))["records"]] == [other]

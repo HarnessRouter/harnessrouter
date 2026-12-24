@@ -85,6 +85,7 @@ class ReMeUnavailable(mp.MemoryError):
 
 # ReMe answers 200 with `success` false for work it did not do. What the person is told then, by what was asked:
 NOT_KEPT = "This couldn't be saved, nothing was kept. Try again in a moment."
+NOT_READ = "This memory couldn't be read just now. Try again in a moment."
 NOT_CHANGED = "The change couldn't be saved, nothing was changed. Try again in a moment."
 NOT_FORGOTTEN = "The record couldn't be forgotten, nothing was changed. Try again in a moment."
 HISTORY_UNREAD = "The record's history couldn't be read. Try again in a moment."
@@ -92,8 +93,8 @@ HISTORY_UNREAD = "The record's history couldn't be read. Try again in a moment."
 # record's words: the log gets only what is matched here, never a piece of the answer.
 _REASONS = ("no permission to write this file", "no permission to update this file", "no permission to read this file",
             "file changed outside ReMe", "target is not a file", "file does not exist", "file is too large", "not markdown",
-            "no fields to update", "destination exists", "retarget raised", "not found", "save failed", "load failed",
-            "invalid path")
+            "no fields to update", "destination exists", "is not a directory", "query cannot be empty", "search call limit",
+            "retarget raised", "not found", "save failed", "load failed", "invalid path")
 
 
 def _why_not(d: dict) -> str:
@@ -224,15 +225,15 @@ class ReMe(mp.Provider):
     def _dir(mid: str) -> str:
         return f"{ROOT}/{mid}"
 
-    async def _listed(self, mid: str, sure: bool = False) -> list[str]:
-        """The memory's files, all of them unless there are LISTED_MOST or more (_cut). `sure`: a list ReMe says failed is an
-        error, not a memory with no files (its folder missing is). One that fails after files were seen always is."""
+    async def _listed(self, mid: str) -> list[str]:
+        """The memory's files, all of them unless there are LISTED_MOST or more (_cut): none for a folder that isn't there. A
+        list ReMe says failed is an error, never a memory with no files."""
         most = min(FILES_MOST, LISTED_MOST)
         while True:
             d = await self._call("list", {"path": self._dir(mid), "recursive": True, "extensions": ["md"], "limit": most})
-            if (sure or most > FILES_MOST) and not d.get("success") and "does not exist" not in str(d.get("answer") or ""):
-                raise ReMeUnavailable("the memory's files were not listed")
-            items = (d.get("metadata") or {}).get("items") or []
+            if not d.get("success") and re.fullmatch(r"Error: directory .* does not exist", str(d.get("answer") or ""), re.DOTALL):
+                return []
+            items = (_done("list", d, NOT_READ).get("metadata") or {}).get("items") or []
             if len(items) < most or most >= LISTED_MOST:
                 return items
             most = min(most * 2, LISTED_MOST)
@@ -289,18 +290,18 @@ class ReMe(mp.Provider):
                 text = text[end + 4:]
         return text.split(LINKS, 1)[0].strip()
 
-    async def _read(self, path: str, told: str = "") -> dict | None:
-        """One record. `told`: it is read to be changed, so a read that failed is an error in those words, never taken for a
-        record that isn't there or for the record's own words."""
+    async def _read(self, path: str, told: str = NOT_READ) -> dict | None:
+        """One record, None when it isn't there (or was erased while it was read). A read that failed is an error in the words
+        of `told`, never taken for a record that isn't there or for the record's own words."""
         st = await self._call("stat", {"path": path})
         meta = st.get("metadata") or {}
-        if told and "exists" not in meta:
-            _done("stat", {**st, "success": False}, told)
-        if not meta.get("exists"):
+        if meta.get("exists") is False:
             return None
+        _done("stat", st, told)
         raw = await self._call("load", {"path": path})
-        if told:
-            _done("load", raw, told)
+        if not raw.get("success") and str(raw.get("answer") or "") == "Error: file does not exist":
+            return None
+        _done("load", raw, told)
         return self._out(path, meta.get("frontmatter") or {}, self._body(str(raw.get("answer") or "")), meta.get("mtime"))
 
     @staticmethod
@@ -484,7 +485,7 @@ class ReMe(mp.Provider):
         """Each record's history and conversation go first and the record last: a step that fails leaves the record, so asking
         again finds it and ends it. What an erase that stopped half way left is taken too, though its record is gone."""
         ids = [rid for rid in rids if re.fullmatch(r"hrec_[0-9a-f]{32}", rid or "")]
-        listed = await self._listed(mid, sure=True) if ids else []
+        listed = await self._listed(mid) if ids else []
         at = {p.rsplit("/", 1)[-1][:-3]: p for p in listed if f"/{HISTORY}/" not in p}
         if self._cut(listed) and any(rid not in at for rid in ids):
             # the list may have stopped short of it: never said erased, nor its history taken, while the record may stand
@@ -579,7 +580,7 @@ class ReMe(mp.Provider):
             rows = [x for x in await self._rows(mid, degraded=degraded) if keep(x)]
             return {"results": [{"record": x, "memory_id": mid, "score": 1.0, "why": ["filters"]} for x in rows[:limit]], "degraded": degraded, "abstain": False}
         asked = f"{query} {text}".strip()
-        d = await self._call("search", {"query": asked, "limit": max(limit * 5, SEARCH_WIDTH)})
+        d = _done("search", await self._call("search", {"query": asked, "limit": max(limit * 5, SEARCH_WIDTH)}), NOT_READ)
         meta = d.get("metadata") or {}
         # its `hybrid` count is false when only vectors matched, so that isn't what says words. A server with
         # embeddings that found words and no vectors had them fail for this search.
