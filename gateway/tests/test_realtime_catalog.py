@@ -100,8 +100,8 @@ def test_a_skill_the_base_could_not_offer_is_said_on_the_reply_with_its_reason(m
     def note(skills):
         out = gw._blocks_from_canonical({"type": "system", "subtype": "skills_unavailable", "skills": skills})
         return out[0][1] if out else ""
-    one = note([{"name": "pdf", "reason": "it runs scripts, and this base has no shell"}])
-    assert 'the skill was not offered on this reply: "pdf" (it runs scripts, and this base has no shell)' in one
+    one = note([{"name": "pdf", "reason": "it runs scripts, and no commands can be run on this reply"}])
+    assert 'the skill was not offered on this reply: "pdf" (it runs scripts, and no commands can be run on this reply)' in one
     two = note([{"name": "a", "reason": "r"}, {"name": "b"}])
     assert 'the skills were not offered on this reply: "a" (r); "b"' in two
     many = note([{"name": f"s{i}", "reason": "r" * 400} for i in range(15)])           # every skill, each reason whole
@@ -118,7 +118,7 @@ def test_the_images_own_default_skills_left_out_are_not_said_on_every_reply(monk
     def note(skills):
         out = gw._blocks_from_canonical({"type": "system", "subtype": "skills_unavailable", "skills": skills})
         return out[0][1] if out else ""
-    why = "it runs scripts, and this base has no shell"
+    why = "it runs scripts, and no commands can be run on this reply"
     assert note([{"name": "pdf", "reason": why}, {"name": "imagegen", "reason": why}]) == ""
     mine = note([{"name": "pdf", "reason": why}, {"name": "refunds", "reason": why}, {"name": "extra", "reason": why}])
     assert '"refunds"' in mine and '"extra"' in mine and '"pdf"' not in mine
@@ -243,8 +243,8 @@ def test_a_reply_without_run_command_for_a_reason_says_why():
     text = f"the run_command tool was not offered on this reply: {realtime_shell.NO_CONFINEMENT}."
     out = gw._blocks_from_canonical({"type": "system", "subtype": "notice", "text": text,
                                      "tools_unavailable": [{"name": "run_command", "reason": realtime_shell.NO_CONFINEMENT}]})
-    assert out == [("text", "\n\n_Note: the run_command tool was not offered on this reply: this instance cannot keep "
-                            "a command off the network, so it runs no commands._\n")]
+    assert out == [("text", "\n\n_Note: the run_command tool was not offered on this reply: commands are not run "
+                            "here, because they could not be kept off the network._\n")]
 
 
 def test_a_built_in_skill_goes_to_a_turn_with_the_name_a_person_sees(monkeypatch):

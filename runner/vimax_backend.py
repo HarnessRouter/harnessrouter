@@ -47,6 +47,10 @@ PYTHON = os.environ.get("HR_VIMAX_PYTHON", "/data/agent-tools/vimax-venv/bin/pyt
 # names it here.
 SRC = os.environ.get("HR_VIMAX_SRC", "")
 DRIVER = str(pathlib.Path(__file__).with_name("vimax_driver.py"))
+# What a turn says when the system ended it, or a step of it, for want of memory.
+OUT_OF_MEMORY = ("This turn was stopped before it finished, most likely because the work needed more memory than this task "
+                 "has. Everything already made is kept in this task's files, finished clips included. Ask to continue, "
+                 "and it goes on from them.")
 _SID_RE = re.compile(r"[A-Za-z0-9_-]{1,80}")          # fullmatch: `$` would let a trailing newline through
 # ViMax's own switches a harness's environment must not carry into the turn: its shell tool is off on
 # this base, and a second key would be sent to whatever address a workspace file names.
@@ -66,6 +70,9 @@ OWN_FILES = [".working_dir/", ".vimax/"]
 # image_media_types: ViMax names its frames .png and the driver hands it a JPEG of a large picture, so the relay
 # declares each inline picture as what its bytes are (Anthropic refuses a mismatch; 0.46.0-rc.1, 2026-12-15).
 RELAY_FLAGS = {"stream_usage": True, "chat_cache": True, "image_media_types": True}
+# One thread each for the libraries under ViMax that start as many as the machine has processors: a session has one
+# whatever the machine says, and every thread holds memory (vimax_join.THREADS is ffmpeg's).
+_ONE_THREAD = ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "OPENCV_FOR_THREADS_NUM", "OPENCV_FFMPEG_THREADS")
 _ENV_OFF = ("VIMAX_ENABLE_RUN_SHELL", "VIMAX_API_KEY", "VIMAX_IMAGE_API_KEY", "VIMAX_VIDEO_API_KEY",
             "VIMAX_EMBEDDING_API_KEY", "VIMAX_RERANKER_API_KEY")
 
@@ -93,6 +100,8 @@ def build(provider, auth, model, prompt, cwd, env, *, relay, driver_cmd, resume_
     relay_base, token = relay(auth.base_url, auth.api_key)
     for name in _ENV_OFF:
         env.pop(name, None)
+    for name in _ONE_THREAD:
+        env.setdefault(name, "1")
     env["VIMAX_LLM_BASE_URL"] = relay_base
     env["VIMAX_LLM_API_KEY"] = token          # the placeholder; the route is found by it
     env["VIMAX_LLM_MODEL"] = model

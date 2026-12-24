@@ -163,6 +163,9 @@ def test_an_answer_that_is_not_text_is_said_and_a_long_one_is_cut():
     assert long.startswith("x" * vt.MAX_RESULT_CHARS + "\n[cut: the answer was ") and len(long) < vt.MAX_RESULT_CHARS + 80
 
 
+SSE = "it is connected over SSE, which is not supported here; connect it at its Streamable HTTP address instead"
+
+
 def test_a_server_the_turn_runs_without_is_named_with_the_reason():
     servers = [{"name": "local", "url": ""},
                {"name": "old", "url": "http://127.0.0.1:9/b/sse"},
@@ -174,10 +177,8 @@ def test_a_server_the_turn_runs_without_is_named_with_the_reason():
     assert added == ["mcp__weather__forecast", "mcp__weather__alerts"]       # the others never stop this one
     assert unavailable == [
         {"name": "local", "reason": "it has neither an address nor a command"},
-        {"name": "old", "reason": "it speaks the older SSE transport at an address, and this base speaks it only "
-                                  "through the runner's bridge"},
-        {"name": "old_too", "reason": "it speaks the older SSE transport at an address, and this base speaks it "
-                                      "only through the runner's bridge"},
+        {"name": "old", "reason": SSE},
+        {"name": "old_too", "reason": SSE},
         {"name": "down", "reason": "it did not answer (OSError)"}]
     assert {u for u, _h, _p in fake.sent} == {"http://127.0.0.1:9/d/mcp", WEATHER["url"]}    # nothing was asked of the rest
 
@@ -944,3 +945,8 @@ def test_a_form_is_kept_in_the_history_question_by_question():
                                   "- Training (training)", "q2. How long, in seconds?"]
     one = ask_user_mcp.validate_request({"prompt": "Which ending?", "options": ["Happy", "Sad"]})[0]
     assert drv.asked_words(one) == "Which ending?\n- Happy (happy)\n- Sad (sad)"
+
+
+def test_a_tools_answer_with_half_a_surrogate_pair_can_be_written():
+    assert vt.result_text({"content": [{"type": "text", "text": "caf\u00e9 \ud83d"}]}) == "caf\u00e9 ?"
+    assert vt.result_text({"structuredContent": {"a": "\ud83d"}}) == '{"a": "?"}'

@@ -44,8 +44,8 @@ _SCRIPT_SUFFIXES = frozenset((".py", ".sh", ".bash", ".zsh", ".js", ".mjs", ".cj
 # the typed turn's words for each reason (runner/realtime_skills.py), so a skill reads the same left out of either
 NO_ENTRY = "its SKILL.md could not be read"
 NO_BODY = "its SKILL.md holds no instructions"
-HAS_SCRIPTS = "it runs scripts, and this base has no shell"
-SWITCHED_OFF = "the load_skill tool is disabled on this harness"
+HAS_SCRIPTS = "it runs scripts, and no commands can be run on this reply"
+SWITCHED_OFF = "the load_skill tool is switched off for this agent"
 # Where the runner writes a Realtime setup's skills in the task's workspace (runner/server.py _write_skills, the base's
 # root), each in a folder named by its rule (_skill_dir_name): what the author called it, less anything that could leave
 # the folder.

@@ -169,6 +169,15 @@ for an idea is 3 to 5 shots.
   picture ([Video models](video-models.md)). The film has the size most of its clips have, the larger
   one where as many have each. A clip of nearly that shape is cropped to it by a few pixels; a clip of
   another shape is put whole on black. None is stretched.
+- **Joining takes one clip and one encoder thread at a time** (`runner/vimax_join.py`), so its memory does not
+  grow with the film. Clips that are alike are copied and not encoded again. Clips of different sizes or
+  formats are encoded, one after another, and the turn shows how far it is.
+  - A film is made to fit what a reply can carry (`HARNESS_RESP_MAX_FILE_BYTES`, 64 MB by default): clips
+    are copied up to 25/32 of that, and above it they are encoded at a rate that fits. A film too long for
+    that keeps its clips as they are. One that is then too large for a reply stays in the task's files, and
+    the turn says where. To keep more films uncompressed, raise the setting.
+  - The join knows how long the turn has. When the clips cannot be joined in the time left, it says so and
+    ends there. Every clip is kept, and the next message goes on with the join alone.
 - The look before the start is by the scene. ViMax renders a film of several scenes one after
   another and counts a scene's shots when it reaches it, so each scene is held against what is left
   then. A later scene that does not fit is not started, and the scenes before it are kept.
