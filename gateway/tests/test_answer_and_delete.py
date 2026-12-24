@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -72,7 +73,7 @@ def seen(api, monkeypatch):  # noqa: F811
 
 
 def _answer(api, s, key: str):  # noqa: F811
-    r = api.post("/v1/responses", headers={"Idempotency-Key": key}, json={
+    r = api.post("/v1/responses", headers={"Idempotency-Key": key} if key else {}, json={
         "input": [{"type": "input_response", "input_request_id": s.first["output"][-1]["id"], "answer": "zh"}],
         "metadata": {"harness_id": s.hid}, "previous_response_id": s.first["id"]})
     return r.status_code, r.json().get("error")
@@ -241,6 +242,56 @@ def test_a_response_restored_after_the_refusal_takes_its_answer(api, seen, monke
         await gw.retention_restore(gw.RetentionRestoreBody(kind="responses", id=seen.first["id"]))
     asyncio.run(restore())
     assert _answer(api, seen, "two") == (200, None) and len(seen.turns.calls) == 2
+
+
+def test_a_claim_that_cannot_be_decided_says_so_at_once_and_lets_the_record_go(api, seen, monkeypatch):  # noqa: F811
+    """The record is held while the question is claimed: a store in trouble is told within the second, never after a
+    wait for the hold the same request has."""
+    real, asked_for = control_store.resp_claim_input, []
+
+    async def down(_org, _rid, _id, state, _ttl):
+        asked_for.append(state)
+        raise RuntimeError("down")
+    monkeypatch.setattr(control_store, "resp_claim_input", down)
+    t = time.monotonic()
+    status, _err = _answer(api, seen, "one")
+    took = time.monotonic() - t
+    assert status == 503 and took < 1, took
+    assert asked_for == ["answered"] and not gw._RESP_HELD
+    assert len(seen.turns.calls) == 1 and not seen.usage and not seen.keys
+    monkeypatch.setattr(control_store, "resp_claim_input", real)
+    assert _answer(api, seen, "one") == (200, None)
+
+
+@pytest.mark.parametrize("shared", [True, False])
+def test_a_response_deleted_after_its_answer_was_taken_still_asks_once_restored(api, seen, monkeypatch, shared):  # noqa: F811
+    """The answer is taken, the response is deleted, and then the turn doesn't start: the question is given back in what
+    the delete left, so that the response, restored, takes its answer. shared: with a control store, or without."""
+    monkeypatch.setattr(control_store, "enabled", lambda: shared)
+    rid, sid = seen.first["id"], seen.first["metadata"]["session_id"]
+    stamp, make, once = gw._vertex_upsert, gw._RespTranslator, []
+
+    async def stamping(at, props, *a, **k):
+        if props.get("running_response_id") and not once:
+            once.append(json.loads(await gw._blob_get(f"responses/{rid}.json", kb=gw.RESP_BLOB_KB))["_pending_input"]["state"])
+            await _response(seen.first)
+        return await stamp(at, props, *a, **k)
+
+    def making(*_a, **_k):
+        raise gw.uhp_error(503, "server_error", "not now")
+    monkeypatch.setattr(gw, "_vertex_upsert", stamping)
+    monkeypatch.setattr(gw, "_RespTranslator", making)
+    assert _answer(api, seen, "one" if shared else "")[0] == 503 and once == ["answered"]
+    monkeypatch.setattr(gw, "_RespTranslator", make)
+    kept = json.loads(asyncio.run(_kept(seen.first))[0])
+    assert kept["_deleted"] is True and kept["_pending_input"]["state"] == "pending"
+    assert len(seen.turns.calls) == 1 and seen.claims.get(rid, "pending") == "pending"
+
+    async def restore():
+        await gw.retention_restore(gw.RetentionRestoreBody(kind="responses", id=rid))
+        await stamp(sid, {"status": "incomplete", "turn_status": "incomplete", "running_response_id": ""})
+    asyncio.run(restore())
+    assert _answer(api, seen, "two" if shared else "") == (200, None) and len(seen.turns.calls) == 2
 
 
 def test_an_answer_with_no_delete_runs_its_turn(api, seen):  # noqa: F811

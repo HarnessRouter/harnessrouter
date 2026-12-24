@@ -9708,41 +9708,49 @@ async def _input_request_settle(org: str, rid: str, rec: dict, state: str, *, cl
             now = json.loads(b) if b else None
         except Exception:  # noqa: BLE001
             now, unread = rec, True
-        if not now or now.get("_deleted"):
+        over, again = bool(now and now.get("_deleted")), False
+        if not now or over and state != "pending":
             return gone
-        if control_store.enabled():
-            try:
-                ok = await control_store.resp_claim_input(org, rid, str(pend.get("id") or ""), state,
-                                                          _INPUT_REQUEST_TTL_S)
-            except Exception as e:  # noqa: BLE001
-                if claim:
-                    raise HTTPException(503, "input request store unavailable; retry") from e
-                ok = True
-            if claim and not ok:
-                return False
-        rec["_pending_input"] = {**pend, "state": state}
-        with contextlib.suppress(Exception):
-            await _resp_write(rid, {**now, "_pending_input": rec["_pending_input"]})
-        again = unread or not hold.alone(1)
+        if not over:
+            if control_store.enabled():
+                try:
+                    ok = await control_store.resp_claim_input(org, rid, str(pend.get("id") or ""), state,
+                                                              _INPUT_REQUEST_TTL_S)
+                except Exception as e:  # noqa: BLE001
+                    if claim:
+                        raise HTTPException(503, "input request store unavailable; retry") from e
+                    ok = True
+                if claim and not ok:
+                    return False
+            rec["_pending_input"] = {**pend, "state": state}
+            with contextlib.suppress(Exception):
+                await _resp_write(rid, {**now, "_pending_input": rec["_pending_input"]})
+            again = unread or not hold.alone(1)
     # a task marked deleted by now takes its responses with it, come to this one yet or not
-    over = await _resp_deleted_meanwhile(rid, rec, str(rec.get("status") or ""), str(rec.get("_session_id") or ""), org)
+    over = over or await _resp_deleted_meanwhile(rid, rec, str(rec.get("status") or ""), str(rec.get("_session_id") or ""), org)
     if again and not over:
         over = await _resp_removed_meanwhile(rid, rec)
         if over is None:
             over = await _resp_index_follow(rid, rec, anew=True) is None
     if not over:
         return True
-    if claim:
-        await _input_claim_back(org, rid, pend)
+    if claim or state == "pending":
+        await _input_claim_back(org, rid, {**pend, "state": "pending"})
     return gone
+
+
+async def _input_unclaim(org: str, rid: str, pend: dict) -> None:
+    """A question's claim taken back on the control record alone; one that can't be is left."""
+    if control_store.enabled():
+        with contextlib.suppress(Exception):
+            await control_store.resp_claim_input(org, rid, str(pend.get("id") or ""), "pending", _INPUT_REQUEST_TTL_S)
 
 
 async def _input_claim_back(org: str, rid: str, pend: dict) -> None:
     """An answer's claim of a question taken back, as no turn starts on it: a deleted response that is restored later
-    still asks. On the control record, and in what the delete left of the stored one; what can't be is left."""
-    if control_store.enabled():
-        with contextlib.suppress(Exception):
-            await control_store.resp_claim_input(org, rid, str(pend.get("id") or ""), "pending", _INPUT_REQUEST_TTL_S)
+    still asks. On the control record, and in what the delete left of the stored one; what can't be is left. It takes the
+    record's hold, so never from inside one."""
+    await _input_unclaim(org, rid, pend)
     with contextlib.suppress(Exception):
         async with _resp_held(rid, _RESP_LOCK_S) as hold:
             b = await _blob_get_or_raise(f"responses/{rid}.json", kb=RESP_BLOB_KB)
