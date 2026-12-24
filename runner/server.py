@@ -3021,12 +3021,15 @@ def _agent_subdir_set(ws: str, sub: str) -> None:
                         # its fallback: the turn still works, it just reads as it did before.
 
 
+def _agent_subdir(ws: str) -> str:
+    """What the marker says, "" without one: a short plain file in the session's tree, read as the session."""
+    with _fs_as(_session_uid(ws)):
+        return (_read_under(ws, str(_AGENT_SUBDIR_MARKER), 64) or b"").decode("utf-8", "replace").strip()
+
+
 def _visible_root(ws: str) -> str:
     """The directory whose contents are the USER's files. The session dir for every base but one."""
-    try:
-        sub = (pathlib.Path(ws) / _AGENT_SUBDIR_MARKER).read_text().strip()
-    except OSError:
-        return ws
+    sub = _agent_subdir(ws)
     # _safe_join VALIDATES (it rejects an escape), but it also resolves symlinks, and on a mac
     # /var is one — a resolved root does not share a prefix with the ws it came from, so the
     # relpath below became "../../.." and nothing was stripped. The returned path is therefore
@@ -3046,11 +3049,7 @@ def _visible_root(ws: str) -> str:
 def _nanobot_nested(cwd: str) -> bool:
     """Whether this session's files are inside nanobot's own folder, `workspace/`, where every turn used to move them. Such
     a session goes on there. Any other works at the session root, where the files and their repository are."""
-    try:
-        mode = (pathlib.Path(cwd) / _AGENT_SUBDIR_MARKER).read_text().strip()
-    except OSError:
-        mode = ""
-    return mode == _NANOBOT_WS and _visible_root(cwd) != cwd       # nothing else says so: a project can have that folder
+    return _visible_root(cwd) != cwd       # the marker alone says so: a project can have a folder of that name
 
 
 def _nanobot_home(cwd: str) -> str:
