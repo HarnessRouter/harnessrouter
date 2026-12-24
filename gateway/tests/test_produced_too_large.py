@@ -154,7 +154,7 @@ def test_the_file_over_the_cap_is_listed_in_the_task_s_files_and_downloads(monke
     async def owned(request, sid):
         return "org.t", {"tenant": "org.t"}
 
-    async def no_captures(sid):
+    async def no_captures(sid, state=None):
         return {}
     monkeypatch.setattr(A, "_workspace_tar", wtar)
     monkeypatch.setattr(A, "_owned_session", owned)
