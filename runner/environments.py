@@ -1321,14 +1321,29 @@ def _build_running(env_id: str, n: int) -> bool:
     return bool(t and t.is_alive())
 
 
-def _as_read(env_id: str, n: int, rec: dict) -> dict:
-    """A record that says building with no build thread behind it is a build that stopped. The
-    record is the build's only report, and the thread that writes it is gone: its last write failed
-    (a full disk; _build swallows that one) or the runner restarted under it. Read as it lies, it
-    said building to every read for good, and the gateway, which takes the environment's status
-    from versions(), showed it building for good too. Both reads answer it as failed."""
-    if rec.get("status") != "building" or _build_running(env_id, n):
-        return rec
+def read_build(env_id: str, n: int) -> dict | None:
+    """What a build is at this moment: its record as it lies, except that
+    - a record that says building with no build thread behind it is a build that stopped. The record is
+      the build's only report, and the thread that writes it is gone: its last write failed (a full
+      disk; _build swallows that one) or the runner restarted under it. It is answered as failed, or
+      every read would say building for good;
+    - a build that has started and not made its first write yet is building.
+    None when this runner neither holds the build nor runs it.
+
+    The record and the thread are two looks, and a build can end or start between them. It writes its
+    end before it leaves _builds, so the record is read again once no thread is found, and the thread
+    is looked for again after that: only what neither look saw move is called stopped, or missing."""
+    while True:
+        rec = build_record(env_id, n)
+        if rec and rec.get("status") != "building":
+            return rec
+        if _build_running(env_id, n):
+            return rec or {"version": int(n), "status": "building", "stage": "starting", "started_at": None,
+                           "finished_at": None, "error": "", "log": "", "packages": []}
+        if build_record(env_id, n) == rec and not _build_running(env_id, n):
+            break
+    if not rec:
+        return None
     try:
         stopped = int(os.path.getmtime(version_dir(env_id, n) / ".hr-build.json"))
     except OSError:
@@ -1343,7 +1358,7 @@ def versions(env_id: str) -> list[dict]:
     if root.is_dir():
         for e in sorted(root.iterdir(), key=lambda x: int(x.name) if x.name.isdigit() else 0):
             if e.name.isdigit():
-                rec = _as_read(env_id, int(e.name), build_record(env_id, int(e.name)) or {"version": int(e.name), "status": "unknown"})
+                rec = read_build(env_id, int(e.name)) or {"version": int(e.name), "status": "unknown"}
                 out.append({k: rec.get(k) for k in ("version", "status", "started_at", "finished_at", "error", "files", "bytes")
                             } | {"packages": len(rec.get("packages") or [])})
     return out
@@ -1942,10 +1957,10 @@ async def r_build(env_id: str, version: int, slug: str, request: Request, activa
 
 @router.get("/environments/{env_id}/build")
 def r_build_status(env_id: str, version: int) -> dict:
-    rec = build_record(env_id, int(version))
+    rec = read_build(env_id, int(version))
     if not rec:
         raise HTTPException(404, "no such build")
-    return _as_read(env_id, int(version), rec)
+    return rec
 
 
 @router.get("/environments/{env_id}/versions")

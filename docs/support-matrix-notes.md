@@ -272,6 +272,37 @@ No base, model or provider changed, so the matrix is the same as 0.44.4's.
   - Test: ui/src/app/api/selfhost/login/route.default.test.ts (6 of its 7 checks fail on 0.44.4's code).
 - **Held:** the model-provider PRs, AI/ML API (#840 and the provider code under #848), OrcaRouter (#860) and Opper (#731). Model providers are not being added for now.
 
+## npm advisories in the Cline, Pi, Pi MCP adapter and MiniMax locks and the console, again (2026-12-24)
+
+Dependabot listed 34 open alerts. No base changes version. As in 0.44.4 the locks move the flagged packages through
+`overrides`, to the newest fixed release of the same line at least a week old, and nothing else moves
+(`scripts/lock-npm.sh <base> --keep --before 2026-12-17`). 7 alerts close:
+
+| Lock | Moved |
+|---|---|
+| cline | axios 1.21.0 → 1.22.0, hono 4.13.17 → 4.13.27 |
+| minimax | axios 1.21.0 → 1.22.0 |
+| pi | semver 7.8.5 → 7.8.6 |
+| pi-mcp-adapter | hono 4.13.17 → 4.13.27 |
+| console | postcss-selector-parser 6.1.5 → 6.1.6 (build only); dev only: axios 1.21.0 → 1.22.0 |
+
+axios 1.22.0 no longer needs proxy-from-env, nor postcss-selector-parser 6.1.6 cssesc, so both leave the trees.
+MiniMax loads the Lark SDK, and with it axios, from its tree, so that move reaches what runs. Cline's and Pi's
+programs carry their own copies (see 0.44.4), which change only with a release of theirs.
+
+Not moved, 27 alerts:
+
+| Alerts | Package, lock | Why |
+|---|---|---|
+| 4 | simple-git 3.36.0 and @simple-git/argv-parser 1.1.1, cline | As in 0.44.4. The newest Cline, 3.0.77, still pins simple-git 3.36.0, so a newer Cline doesn't fix it either. An override would only change files beside the program, not the program's own copy. |
+| 19 | undici 5.29.0 (16), @fastify/busboy 2.1.1 (2), zod 3.25.76 (1), cline | As in 0.44.4, all under dify-ai-provider 1.1.1, which has no newer release. Nothing here runs that tree, and no harness here uses Cline's Dify provider. An override of undici there also moved another package's undici from 7 down to 6. |
+| 3 | css-what 6.2.2, console | As in 0.44.4. It only reads the selectors of the editor's own schema, never a record's text. |
+| 1 | pillow 13.0.0, gateway | No fixed release yet. The advisory is in ImageMath, which the gateway never imports. |
+
+Checked: `npm ci --ignore-scripts` on each lock pair (Node 22, npm 10.9), and Cline, MiniMax Code and Pi start and say
+their version, and the Lark SDK loads. On the console, with Node 20 as CI runs it: `npm ci`, the type check, jest,
+`next build` and the third-party licence list.
+
 ## 0.44.4: npm advisories in the Cline, Pi, Pi MCP adapter and MiniMax locks and the console (2026-12-10)
 
 Dependabot listed 59 open alerts, all npm: 41 on packages inside four bases' locks (none on a base's CLI itself)
@@ -2973,7 +3004,8 @@ driven in process and every event is re-emitted as it is yielded, `__hr_init` fi
 - **Instructions and skills.** The CLI reads `CLAUDE.md` only (walking up from the cwd, plus
   `~/.claude/CLAUDE.md`); there is no AGENTS.md discovery in the package, so with both present only
   CLAUDE.md is loaded. It drops the whole file when a line matches its prompt-injection scan; the
-  driver says so in the record. Skills land in the project-level `.cheetahclaws/skills/`, which the
+  driver says so in the record. A line like that in the workspace's own text is found before the file is
+  written, and that text is kept in `CLAUDE.full.md` instead. Skills land in the project-level `.cheetahclaws/skills/`, which the
   loader reads first; `.cheetahclaws/` is CLI state (its `tasks.json` tracker too) and never a
   produced file, and the tracker is not checkpointed.
 - **Tool policy is hard, measured with a control.** The driver sets the CLI's `disabled_tools`: the
@@ -6719,10 +6751,8 @@ Gemini model after another) and gpt-5.4 set every bullet to 20 pt. The deck was 
 
 ## Roder adapter qualification
 
-The native app-server adapter is documented in [roder.md](roder.md). Its deterministic
-process suite covers the released binary's Responses and JSON-RPC contracts. Live provider
-columns, custom-harness measurement, the family tour, browser/environment columns, and
-benchmarks have not been measured. No other harness's verified results apply to Roder.
+Roder was a base until 0.46.9 and is not one any more. Its live provider columns, custom-harness
+measurement, family tour, browser/environment columns and benchmarks were not measured.
 
 ### Claude Code 2.1.311 (0.41.12)
 

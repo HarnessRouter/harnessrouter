@@ -467,3 +467,136 @@ describe('one live feed per harness in a tab', () => {
   });
 });
 
+describe('a question the turn ends on', () => {
+  const Q = { type: 'input_request', id: 'inreq_1', kind: 'free_text', prompt: 'Which day?' };
+  const ended = { output: [{ type: 'message' }, Q], incomplete_details: { reason: 'input_required' } };
+  function ConvA({ sid = null }: { sid?: string | null }) {
+    api = C.useConversationTurn({ harnessId: 'h1', sessionId: sid, target: { name: 'Helper', backend: 'claude' }, onRan: () => {} });
+    return null;
+  }
+
+  test('a turn that ends on a question carries it', async () => {
+    const sid = sidNew();
+    mockChat.stream.mockImplementation(async (_o: StreamOpts, h: StreamHandlers) => { h.onCreated?.('r1'); h.onSession?.(sid); h.onDone?.('incomplete', ended); return 'r1'; });
+    mockChat.load.mockResolvedValue({ turns: [], lastResponseId: null });
+    await render(<ConvA sid={sid} />);
+    await act(async () => { await api.send('Plan it'); });
+    await tick();
+    const last = C.getConvState(sid).msgs[1] as Conversation.AsstMsg;
+    expect([last.status, last.incompleteReason, last.inputRequest?.id]).toEqual(['incomplete', 'input_required', 'inreq_1']);
+  });
+  test('a task opened again has its waiting question, and the answer goes on from the turn that asked', async () => {
+    mockChat.stream.mockImplementation(async (_o: StreamOpts, h: StreamHandlers) => { h.onCreated?.('r2'); h.onDone?.('completed', {}); return 'r2'; });
+    mockChat.load.mockResolvedValue(record([turn({ id: 'r1', status: 'incomplete', incomplete_reason: 'input_required', input_request: Q } as never)]));
+    await render(<ConvA sid={sidNew()} />);
+    expect((api.msgs[1] as Conversation.AsstMsg).inputRequest?.id).toBe('inreq_1');
+    const input = [{ type: 'input_response', input_request_id: 'inreq_1', answer: 'Monday' }];
+    await act(async () => { await api.send('Monday', [], { input }); });
+    expect(mockChat.stream.mock.calls[0][0]).toMatchObject({ input, previousResponseId: 'r1' });
+  });
+  test.each([[409, 'input_request_closed', 'gone'], [410, 'input_request_expired', 'expired']])(
+    'an answer refused with %i leaves the thread, and its question says it is closed', async (status, code, closed) => {
+      mockChat.stream.mockRejectedValue(Object.assign(new Error('refused'), { status, code }));
+      mockChat.load.mockResolvedValue(record([turn({ id: 'r1', status: 'incomplete', incomplete_reason: 'input_required', input_request: Q } as never)]));
+      await render(<ConvA sid={sidNew()} />);
+      await act(async () => { await api.send('Monday', [], { input: [{ type: 'input_response', input_request_id: 'inreq_1', answer: 'Monday' }] }); });
+      await tick();
+      expect(api.msgs).toHaveLength(2);
+      expect((api.msgs[1] as Conversation.AsstMsg).inputRequest).toMatchObject({ id: 'inreq_1', closed });
+      expect(api.busy).toBe(false);
+    });
+  const asking = () => record([turn({ id: 'r1', status: 'incomplete', incomplete_reason: 'input_required', input_request: Q } as never)]);
+  const monday = { input: [{ type: 'input_response', input_request_id: 'inreq_1', answer: 'Monday' }] };
+  const answer = async () => { await act(async () => { await api.send('Monday', [], monday); }); await tick(); };
+  test.each([
+    ['offline', new TypeError('Failed to fetch'), 'Not sent. Check your connection and try again.'],
+    ['a 503 with no words of its own', Object.assign(new Error('responses failed: 503 <html>'), { status: 503, code: '' }), 'Your answer could not be sent. Try again.'],
+    ['a 503', Object.assign(new Error('Try again in a moment.'), { status: 503, code: 'server_error' }), 'Try again in a moment.'],
+    ['a busy task', Object.assign(new Error('This task is still working.'), { status: 409, code: 'session_busy' }), 'This task is still working.'],
+  ])('%s: the question still waits, with why its answer did not go, and the same answer goes again', async (_n, err, message) => {
+    mockChat.stream.mockRejectedValueOnce(err);
+    mockChat.load.mockResolvedValue(asking());
+    await render(<ConvA sid={sidNew()} />);
+    await answer();
+    expect(api.msgs).toHaveLength(2);
+    expect((api.msgs[1] as Conversation.AsstMsg).inputRequest).toEqual(Q);
+    expect(api.answerFailed).toEqual({ id: 'inreq_1', message, param: '' });
+    expect(api.busy).toBe(false);
+    mockChat.stream.mockImplementation(async (_o: StreamOpts, h: StreamHandlers) => { h.onCreated?.('r2'); h.onDone?.('completed', {}); return 'r2'; });
+    await answer();
+    expect(mockChat.stream.mock.calls[1][0]).toMatchObject({ ...monday, previousResponseId: 'r1' });
+    expect(api.answerFailed).toBeNull();
+    expect(api.msgs).toHaveLength(4);
+  });
+  test('an answer the question does not take says which part of it', async () => {
+    mockChat.stream.mockRejectedValueOnce(Object.assign(new Error('At most 9.'), { status: 422, code: 'input_response_invalid', param: 'answers.q2' }));
+    mockChat.load.mockResolvedValue(asking());
+    await render(<ConvA sid={sidNew()} />);
+    await answer();
+    expect(api.answerFailed).toEqual({ id: 'inreq_1', message: 'At most 9.', param: 'answers.q2' });
+  });
+  test('an answer that arrived though its reply was lost: sent again it is refused, and the question reads closed', async () => {
+    mockChat.stream.mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      .mockRejectedValueOnce(Object.assign(new Error('x'), { status: 409, code: 'input_request_closed' }));
+    mockChat.load.mockResolvedValue(asking());
+    const sid = sidNew();
+    await render(<><ConvA sid={sid} /><Bus harness="h1" /></>);
+    await answer();
+    // the turn that answer started goes on: its events are not the asking turn's
+    const feed = (event: Record<string, unknown>) => mockChat.bus[0].onMsg({ session_id: sid, response_id: 'r2', event } as unknown as BusMsg);
+    await act(async () => {
+      feed({ type: 'response.output_text.annotation.added', annotation: { type: 'container_file_citation', container_id: 'c', file_id: 'f', filename: 'plan.md' } });
+      feed({ type: 'response.completed', response: {} });
+    });
+    expect(api.msgs[1]).toMatchObject({ status: 'incomplete', files: [], inputRequest: Q });
+    await answer();
+    expect(mockChat.stream.mock.calls.map((c) => c[0].previousResponseId)).toEqual(['r1', 'r1']);
+    expect(mockChat.stream.mock.calls.map((c) => c[0].input)).toEqual([monday.input, monday.input]);
+    expect(api.msgs).toHaveLength(2);
+    expect((api.msgs[1] as Conversation.AsstMsg).inputRequest).toMatchObject({ id: 'inreq_1', closed: 'gone' });
+    expect(api.answerFailed).toBeNull();
+  });
+  test('sent again while the turn the lost answer started is still running: no longer open, and that turn is the only one', async () => {
+    mockChat.stream.mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      .mockRejectedValueOnce(Object.assign(new Error('That input request was already answered.'), { status: 409, code: 'input_not_pending' }));
+    mockChat.load.mockResolvedValue(asking());
+    const sid = sidNew();
+    await render(<><ConvA sid={sid} /><Bus harness="h1" /></>);
+    await answer();
+    expect(api.answerFailed).toMatchObject({ id: 'inreq_1' });
+    // the turn it started is in the middle of its work: nothing of it says the question is answered
+    await act(async () => {
+      mockChat.bus[0].onMsg({ session_id: sid, response_id: 'r2', event: { type: 'response.output_text.delta', delta: 'Working on it' } } as unknown as BusMsg);
+    });
+    expect((api.msgs[1] as Conversation.AsstMsg).inputRequest).toEqual(Q);
+    await answer();
+    expect((api.msgs[1] as Conversation.AsstMsg).inputRequest).toMatchObject({ id: 'inreq_1', closed: 'gone' });
+    expect(api.answerFailed).toBeNull();
+    expect(api.busy).toBe(false);
+    // two sends of one answer to one question, and no third by itself; no second question or answer on the page
+    expect(mockChat.stream.mock.calls.map((c) => [c[0].previousResponseId, c[0].input])).toEqual([['r1', monday.input], ['r1', monday.input]]);
+    expect(api.msgs).toHaveLength(2);
+  });
+  test('a busy task, or a refusal of a plain message, closes no question', () => {
+    const answer = [{ type: 'input_response' }];
+    expect(C.answerRefusal(answer, 409, 'session_busy')).toBeUndefined();
+    expect(C.answerRefusal(answer, 400, '')).toBeUndefined();
+    expect(C.answerRefusal(undefined, 409, '')).toBeUndefined();
+  });
+  test('a form keeps every field the turns list gives it', () => {
+    const f = { id: 'inreq_f', type: 'input_request', status: 'completed', kind: 'form', prompt: 'Details', title: 'Trip', expires_at: 1900000000, questions: [
+      { id: 'q1', kind: 'choice', prompt: 'Where?', header: 'Where', options: [{ id: 'a', label: 'Lisbon', description: 'Mild' }], multiple: true, allow_other: true },
+      { id: 'q2', kind: 'number', prompt: 'How many?', min: 1, max: 9, step: 1 }] };
+    const { msgs } = C.msgsFromTurns([turn({ status: 'incomplete', incomplete_reason: 'input_required', input_request: f } as never)]);
+    expect((msgs[1] as Conversation.AsstMsg).inputRequest).toEqual(f);
+  });
+  test('a task opened again after its question was answered has none waiting', async () => {
+    mockChat.load.mockResolvedValue(record([turn({ id: 'r1', status: 'incomplete', incomplete_reason: 'input_required' } as never), turn({ id: 'r2' })]));
+    await render(<ConvA sid={sidNew()} />);
+    expect(api.msgs.some((m) => m.role === 'assistant' && !!m.inputRequest)).toBe(false);
+  });
+  test('read from the record, the turn has its question', () => {
+    const { msgs } = C.msgsFromTurns([turn({ status: 'incomplete', incomplete_reason: 'input_required', input_request: Q } as never)]);
+    expect((msgs[1] as Conversation.AsstMsg).inputRequest?.id).toBe('inreq_1');
+  });
+});

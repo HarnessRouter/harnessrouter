@@ -249,6 +249,11 @@ class Provider:
         account returns an instance holding that credential, or refuses when none is connected."""
         return self
 
+    async def server_notice(self) -> str:
+        """What a person is told of a connected engine that isn't all well: shown where its memory is opened and where an
+        engine is chosen (GET /v1/memories/providers). Asked of what `bind` returned."""
+        return str(getattr(self, "notice", "") or "")
+
     async def job(self, mid: str, job_id: str) -> dict | None:
         return None
 
@@ -1120,10 +1125,31 @@ async def _gather_ordered(coros) -> list:
         await _cancel_tasks(tasks)
 
 
+def version_of(x) -> int:
+    """A stored record's version; 1 when what is stored isn't a number, so one damaged field never ends a whole answer."""
+    try:
+        return max(1, int(x or 1))
+    except (TypeError, ValueError, OverflowError):
+        return 1
+
+
+def left_out(engine: str, what: str, whys: list[str], of: int) -> None:
+    """One log line for an answer that leaves records out: how many and why, never which words. `whys` are an engine's
+    fixed reasons, an error type or an HTTP status, never a piece of what it answered."""
+    print(f"[memories] {engine} could not read {len(whys)} of {of} records for {what}: {'; '.join(dict.fromkeys(whys))[:200]}", flush=True)
+
+
+def unread_of(ids: list[str]) -> dict:
+    """What a list says of the records its engine couldn't read: how many, and the ids an erase takes. A name of any other
+    shape is counted, never given out: a file someone else put there can carry words in its name."""
+    return {"count": len(ids), "record_ids": [x for x in ids if re.fullmatch(r"hrec_[0-9a-f]{32}", x)]}
+
+
 async def prime(org: str, memories: list[dict], budget: int) -> dict:
     """The standing records of a set of memories, newest first, cut to one budget: each provider
     is asked for its own, then the whole is ordered by when each was written and cut again, the
-    first always kept. Each record names the memory it is in."""
+    first always kept. Each record names the memory it is in. `partial` ({read, of, unread}) when a provider couldn't read
+    some of its records: what stands may be among them."""
     bind_tasks: dict[tuple[str, str, str], asyncio.Task] = {}
     tasks: list[asyncio.Task] = []
     slots = asyncio.Semaphore(PRIME_CONCURRENCY)
@@ -1143,8 +1169,10 @@ async def prime(org: str, memories: list[dict], budget: int) -> dict:
         answers = [await t for t in tasks]
     finally:
         await _cancel_tasks([*tasks, *bind_tasks.values()])
-    rows, truncated = [], False
+    rows, truncated, partial = [], False, {}
     for m, got in zip(memories, answers):
+        if isinstance(got.get("partial"), dict):
+            partial = {k: partial.get(k, 0) + int(got["partial"].get(k) or 0) for k in ("read", "of", "unread")}
         truncated = truncated or bool(got.get("truncated"))
         # every provider's answer, whichever way it was read (a relayed server's among them): nothing an engine drew
         rows += [(r, str(m["id"])) for r in got.get("records") or [] if not drawn_by_the_engine(r)]
@@ -1157,7 +1185,7 @@ async def prime(org: str, memories: list[dict], budget: int) -> dict:
             continue
         kept.append({**r, "memory_id": r.get("memory_id") or mid})
         used += cost
-    return {"records": kept, "tokens": used, "truncated": truncated}
+    return {"records": kept, "tokens": used, "truncated": truncated, **({"partial": partial} if partial else {})}
 
 
 # Records one recall answers at most: a page. A larger limit is answered with this many and said in `degraded`
@@ -1280,10 +1308,14 @@ def _same_word(a, b) -> bool:
 async def _facts_about(prov: Provider, mid: str, subject: str, predicate) -> list[dict]:
     """The memory's active facts that hold one value for `subject` and `predicate`, read a page at a time, every page:
     an older value past a fixed number of pages would stay open. A cursor a provider answers twice ends the read, so a
-    provider that pages wrongly can't hold it forever."""
+    provider that pages wrongly can't hold it forever. It is asked for before a write that closes what it replaces, so a
+    record the provider couldn't read, or a list it may have cut short, is an error, with nothing written."""
     out, cursor, seen = [], "", set()
     while True:
         page = await prov.list(mid, {"types": ["fact"], "limit": 200, "cursor": cursor, "include": "active"})
+        if page.get("unread") or any(":capped_at_" in str(d) for d in page.get("degraded") or []):
+            raise MemoryError(503, "memory_unavailable", "A record of this memory couldn't be read, so what this one replaces isn't "
+                              "known. Nothing was kept.")
         for r in page.get("records") or []:
             a = r.get("attributes") or {}
             if a.get("holds") == "one" and _same_word(a.get("predicate"), predicate) and \
@@ -1593,6 +1625,7 @@ async def graph(org: str, memory: dict, principals: list[str], *, around: str = 
             for r in page.get("records") or []:
                 if not is_probe(r):
                     recs[(mid, str(r["id"]))] = r
+            degraded += [d for d in page.get("degraded") or [] if d not in degraded]      # a listing its provider cut is said here too
             cursor = page.get("next") or ""
             if not cursor:
                 break

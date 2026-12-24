@@ -1,4 +1,6 @@
 /** @jest-environment jsdom */
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { inputRequestOf, type InputRequest } from '@/lib/conversation';
 import { incompleteWhy, viewTurn } from './AgentTurns';
@@ -29,15 +31,15 @@ describe('the question a task ended on', () => {
     render(<InputRequestCard request={ask({ kind: 'choice', options: [{ id: 'l', label: 'Left' }, { id: 'r', label: 'Right' }] })} onAnswer={on} />);
     expect(screen.getByRole('radiogroup', { name: 'Which one?' })).toBeTruthy();
     fireEvent.click(screen.getByRole('radio', { name: /Right/ }));
-    expect(on).toHaveBeenCalledWith({ answer: 'r' }, 'Right');
+    expect(on).toHaveBeenCalledWith({ answer: 'r' }, 'Right', expect.anything());
   });
 
   it('answers a confirm with no options yes or no, with no Something else', () => {
     const on = jest.fn();
     render(<InputRequestCard request={ask({ kind: 'confirm', allow_other: true })} onAnswer={on} />);
-    expect(screen.getAllByRole('radio').map((r) => r.textContent)).toEqual(['AYes', 'BNo']);
+    expect(screen.getAllByRole('radio').map((r) => r.textContent)).toEqual(['Yes', 'No']);
     fireEvent.click(screen.getByRole('radio', { name: /No/ }));
-    expect(on).toHaveBeenCalledWith({ answer: 'no' }, 'No');
+    expect(on).toHaveBeenCalledWith({ answer: 'no' }, 'No', expect.anything());
   });
 
   it('never shows a secret: a password field, and a thread message that does not hold it', () => {
@@ -48,7 +50,7 @@ describe('the question a task ended on', () => {
     expect(box.autocomplete).toBe('off');
     fireEvent.change(box, { target: { value: 's3cret-value' } });
     fireEvent.click(btn('Submit'));
-    expect(on).toHaveBeenCalledWith({ answer: 's3cret-value' }, 'Answer sent privately');
+    expect(on).toHaveBeenCalledWith({ answer: 's3cret-value' }, 'Answer sent privately', expect.anything());
     expect(box.value).toBe('');
   });
 
@@ -64,14 +66,49 @@ describe('the question a task ended on', () => {
     fireEvent.keyDown(box, { key: 'Enter', shiftKey: true });
     expect(on).not.toHaveBeenCalled();
     fireEvent.keyDown(box, { key: 'Enter' });
-    expect(on).toHaveBeenCalledWith({ answer: 'blue' }, 'blue');
+    expect(on).toHaveBeenCalledWith({ answer: 'blue' }, 'blue', expect.anything());
   });
 
   it('skips a single question as null', () => {
     const on = jest.fn();
     render(<InputRequestCard request={ask({})} onAnswer={on} />);
     fireEvent.click(btn('Skip'));
-    expect(on).toHaveBeenCalledWith({ answer: null }, 'Skipped');
+    expect(on).toHaveBeenCalledWith({ answer: null }, 'Skipped', expect.anything());
+  });
+
+  it('comes back with what was entered and why it did not go, and sends the same again', () => {
+    const on = jest.fn();
+    const first = render(<InputRequestCard request={FORM} onAnswer={on} />);
+    fireEvent.click(screen.getByRole('radio', { name: /Team/ }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Slack' }));
+    fireEvent.click(btn('Next'));
+    fireEvent.click(btn('Skip'));
+    fireEvent.change(screen.getByLabelText('How many people?'), { target: { value: '7' } });
+    fireEvent.click(btn('Submit'));
+    const [reply, shown, entered] = on.mock.calls[0];
+    first.unmount();
+    render(<InputRequestCard request={FORM} onAnswer={on} entered={entered} refused={{ message: 'Not sent. Check your connection and try again.' }} />);
+    expect(screen.getByRole('alert').textContent).toBe('Not sent. Check your connection and try again.');
+    expect((screen.getByLabelText('How many people?') as HTMLInputElement).value).toBe('7');
+    expect(screen.getByLabelText('How many people?').getAttribute('aria-invalid')).toBeNull();   // nothing wrong with the number itself
+    fireEvent.click(btn('Submit'));
+    expect(on.mock.calls[1].slice(0, 2)).toEqual([reply, shown]);
+    expect(reply).toEqual({ answers: { q1: 'team', q2: ['slack'], q3: null, q4: 7 } });
+  });
+
+  it('never hands a secret back for a card that returns', () => {
+    const on = jest.fn();
+    render(<InputRequestCard request={ask({ kind: 'secret', prompt: 'The token?' })} onAnswer={on} />);
+    fireEvent.change(screen.getByLabelText('The token?'), { target: { value: 's3cret-value' } });
+    fireEvent.click(btn('Submit'));
+    expect(JSON.stringify(on.mock.calls[0][2])).not.toContain('s3cret-value');
+  });
+
+  it('says so in plain words when an answer came too late, and offers nothing to send', () => {
+    render(<InputRequestCard request={ask({ closed: 'gone' })} onAnswer={jest.fn()} />);
+    expect(screen.getByRole('status').textContent).toBe('This question is no longer open. Write a message to go on.');
+    expect(screen.queryByRole('button')).toBeNull();
+    expect(requestExpired(ask({ closed: 'expired' }))).toBe(true);
   });
 
   it('says so when it has expired, and offers nothing to send', () => {
@@ -171,7 +208,7 @@ describe('a form', () => {
     fireEvent.change(own, { target: { value: 'The free one' } });
     expect(btn('Submit').disabled).toBe(false);
     fireEvent.submit(own.closest('form')!);
-    expect(on).toHaveBeenCalledWith({ answers: { q1: 'The free one' } }, 'Plan: The free one');
+    expect(on).toHaveBeenCalledWith({ answers: { q1: 'The free one' } }, 'Plan: The free one', expect.anything());
   });
 
   it('the pager moves between questions and keeps each answer', () => {
@@ -212,7 +249,7 @@ describe('a form', () => {
     expect(box.value).toBe('10');                 // never past the top
     fireEvent.keyDown(box, { key: 'ArrowDown' });
     fireEvent.click(btn('Submit'));
-    expect(on).toHaveBeenCalledWith({ answers: { q4: 9 } }, 'Team size: 9');
+    expect(on).toHaveBeenCalledWith({ answers: { q4: 9 } }, 'Team size: 9', expect.anything());
   });
 
   it('a secret in a form is sent, and its line says only that it was sent privately', () => {
@@ -225,8 +262,28 @@ describe('a form', () => {
     fireEvent.change(screen.getByLabelText('Your token?'), { target: { value: 'tok-123' } });
     fireEvent.click(btn('Next'));
     fireEvent.click(screen.getByRole('radio', { name: /Yes/ }));
-    expect(on).toHaveBeenCalledWith({ answers: { q1: 'tok-123', q2: 'yes' } }, 'Your token?: sent privately\nGo: Yes');
+    expect(on).toHaveBeenCalledWith({ answers: { q1: 'tok-123', q2: 'yes' } }, 'Your token?: sent privately\nGo: Yes', expect.anything());
     expect(on.mock.calls[0][1]).not.toContain('tok-123');
+  });
+
+  it.each([
+    ['alone', ask({ kind: 'confirm', prompt: 'Delete it?' })],
+    ['in a form', ask({ kind: 'form', prompt: 'Two', questions: [{ id: 'q1', kind: 'confirm', prompt: 'Delete it?' }, { id: 'q2', kind: 'free_text', prompt: 'Why?' }] })],
+  ])('no letter answers a yes or no (%s), and no row shows one', (_n, request) => {
+    const on = jest.fn();
+    render(<InputRequestCard request={request} onAnswer={on} />);
+    const card = document.querySelector('form') as HTMLElement;
+    const rows = screen.getAllByRole('radio');
+    for (const el of [card, ...rows]) for (const key of ['a', 'b', 'y', 'n', 'A', 'B', 'Y', 'N']) fireEvent.keyDown(el, { key });
+    expect(on).not.toHaveBeenCalled();
+    expect(prompt()).toBe('Delete it?');
+    expect(screen.getAllByRole('radio').map((r) => r.getAttribute('aria-checked'))).toEqual(['false', 'false']);
+    expect(document.querySelectorAll('.ir-key')).toHaveLength(0);
+    // the rows are buttons, so Enter and Space on the one in focus press it as a click does
+    expect(rows.map((r) => r.tagName)).toEqual(['BUTTON', 'BUTTON']);
+    fireEvent.click(rows[1]);
+    if (request.kind === 'form') expect(prompt()).toBe('Why?');
+    else expect(on).toHaveBeenCalledWith({ answer: 'no' }, 'No', expect.anything());
   });
 
   it('answers from the keyboard: a letter picks, the arrows move between rows', () => {
@@ -317,4 +374,16 @@ describe('what became of the answer', () => {
     expect(document.querySelector('.ir-title')).toBeNull();
     expect(document.querySelector('.ir-said')).toBeNull();
   });
+});
+
+test('a question taller than its card shows, at the edge, that there is more', () => {
+  const css = readFileSync(join(__dirname, 'input-request.css'), 'utf8');
+  const body = /#hrui \.ir-body \{([^}]*)\}/.exec(css)?.[1] || '';
+  expect(body).toMatch(/overflow-y: auto/);
+  for (const edge of ['top', 'bottom']) {   // a cover that travels with the words, over a line that stays
+    const cover = body.indexOf(`linear-gradient(var(--bg), var(--bg)) ${edge} / 100% 3px no-repeat local`);
+    const line = body.indexOf(`linear-gradient(var(--line), var(--line)) left 0 ${edge} 1px / 100% 1px no-repeat scroll`);
+    expect(cover).toBeGreaterThan(-1);
+    expect(line).toBeGreaterThan(cover);
+  }
 });

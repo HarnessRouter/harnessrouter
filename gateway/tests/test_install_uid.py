@@ -49,15 +49,18 @@ def test_every_base_has_an_install_uid_of_its_own_below_the_sessions():
     table = _func("backend_bin")
     bases = re.findall(r"^\s+([a-z][a-z0-9-]*)\)\s", table, re.M)
     order = _order()
-    assert len(order) == len(set(order))
-    assert sorted(order) == sorted(bases), set(order) ^ set(bases)
+    named = [b for b in order if b != "-"]          # `-` is the place of a base that is gone
+    assert len(named) == len(set(named))
+    assert sorted(named) == sorted(bases), set(named) ^ set(bases)
     base = int(re.search(r"^INSTALL_UID_BASE=(\d+)$", EP, re.M).group(1))
     script = f'INSTALL_UID_BASE={base}\nINSTALL_UID_ORDER=" {" ".join(order)} "\n{_func("install_uid")}' + \
-        "".join(f'install_uid {b}\n' for b in order) + "install_uid not-a-base || echo none\n"
+        "".join(f'install_uid {b}\n' for b in named) + "install_uid not-a-base || echo none\n"
     out = _bash(script).stdout.split()
     uids = [int(u) for u in out[:-1]]
     assert out[-1] == "none"
-    assert uids == list(range(base + 1, base + 1 + len(order)))
+    assert uids == [base + 1 + i for i, b in enumerate(order) if b != "-"]
+    # a base keeps the uid it has: what an earlier version installed is owned and swept by these
+    assert dict(zip(named, uids))["dcode"] == base + 30 and dict(zip(named, uids))["realtime"] == base + 32
     # below the runner's session uids (20000 up) and above the product's (10001)
     assert 10001 < min(uids) and max(uids) < 20000
     assert 'HR_SESSION_UID_BASE:-20000' in _func("install_as_uid")

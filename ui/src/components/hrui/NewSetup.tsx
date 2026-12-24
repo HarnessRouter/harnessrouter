@@ -30,8 +30,8 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { useRouter } from 'next/navigation';
 import { NeedsKeyRows } from './NeedsKey';
-import { isVoiceBase, modelBrains, modelRunsOn, modelRunsOnAll, modelsNeeding, modelStorageNote, offeredOob, oobById, oobDefaultModel, useBasesRead, useModelCatalogRead } from '@/lib/harness';
-import { providerName, useModelProviders } from '@/lib/providers';
+import { isVoiceBase, modelBrains, modelsNeeding, offeredOob, oobById, useBasesRead, useModelCatalogRead } from '@/lib/harness';
+import { useModelProviders } from '@/lib/providers';
 import { harnessLogoSrc } from '@/components/HarnessLogo';
 import { Sheet } from './Sheet';
 import { SkLine } from './Skel';
@@ -251,19 +251,15 @@ export function NewSetup({ pre, onClose }: { pre?: NewSetupPre; onClose: () => v
   const ql = q.trim().toLowerCase();
   const hs = offered.filter((o) => !ql || baseName(o.id, bases).toLowerCase().includes(ql));
   const ms = models.filter((x) => x !== AUTO && (!ql || x.toLowerCase().includes(ql)));
-  const def = hAuto ? '' : oobDefaultModel(oobById(h));
-  // on Auto the harness is not known yet: a key is named only when every harness Auto may pick runs the model through the same one
-  const keyOf = (x: string) => providerName(hAuto ? modelRunsOnAll(autoBases.map((b) => bases?.[b]?.backend || ''), x) : modelRunsOn(bases?.[h]?.backend, x));
   const logo = (id: string) => { const s = harnessLogoSrc(id); return s ? <img className="h-logo" src={s} alt="" /> : null; };
   const onKey = (e: React.KeyboardEvent<HTMLInputElement>) => {
     const first = pop.current?.querySelector<HTMLButtonElement>('.dd-o');
     if (e.key === 'Enter') { e.preventDefault(); first?.click(); }
     else if (e.key === 'ArrowDown') { e.preventDefault(); first?.focus(); }
   };
-  const keeps = mAuto ? '' : modelStorageNote(hAuto ? null : oobById(h)?.backend, m);
   const autoRow = (on: boolean, choose: () => void) => (!ql ? (
     <button type="button" className={`nw-opt dd-o${on ? ' on' : ''}`} role="option" aria-selected={on} onClick={choose}>
-      <span className="chk">{on ? CHECK : null}</span><b>Auto</b><small>picked for the job</small>
+      <span className="chk">{on ? CHECK : null}</span><b>Auto</b>
     </button>
   ) : null);
   const list = pick && pos ? (
@@ -276,8 +272,8 @@ export function NewSetup({ pre, onClose }: { pre?: NewSetupPre; onClose: () => v
       {pick === 'b' ? brains.map((x) => {
         const on = x.id === brainNow?.id;
         return (
-          <button key={x.id} type="button" className={`nw-opt dd-o two${on ? ' on' : ''}`} role="option" aria-selected={on} onClick={() => chooseBrain(x.id)}>
-            <span className="chk">{on ? CHECK : null}</span><b className={x.label === x.id ? 'mono' : undefined}>{x.label}</b>{x.provider ? <small>your {providerName(x.provider)} key</small> : null}
+          <button key={x.id} type="button" className={`nw-opt dd-o${on ? ' on' : ''}`} role="option" aria-selected={on} onClick={() => chooseBrain(x.id)}>
+            <span className="chk">{on ? CHECK : null}</span><b className={x.label === x.id ? 'mono' : undefined}>{x.label}</b>
           </button>
         );
       }) : pick === 'h' ? (
@@ -298,17 +294,15 @@ export function NewSetup({ pre, onClose }: { pre?: NewSetupPre; onClose: () => v
         <>
           {autoRow(mAuto, () => chooseM(AUTO))}
           {ms.map((x) => {
-            const on = x === m, kp = keyOf(x);
+            const on = x === m;
             return (
-              <button key={x} type="button" className={`nw-opt dd-o${kp ? ' two' : ''}${on ? ' on' : ''}`} role="option" aria-selected={on} title={modelStorageNote(hAuto ? null : oobById(h)?.backend, x) || undefined} onClick={() => chooseM(x)}>
+              <button key={x} type="button" className={`nw-opt dd-o${on ? ' on' : ''}`} role="option" aria-selected={on} onClick={() => chooseM(x)}>
                 <span className="chk">{on ? CHECK : null}</span><b className="mono">{x}</b>
-                {x === def ? <small>default{kp ? ` · your ${kp} key` : ''}</small> : kp ? <small>your {kp} key</small> : null}
               </button>
             );
           })}
           {isVoiceBase(h) ? <NeedsKeyRows backend={oobById(h)?.backend} q={q} /> : null}
           {ms.length || (isVoiceBase(h) && modelsNeeding(oobById(h)?.backend).length) ? null : <p className="dd-none">{!catalog ? 'Checking providers…' : models.length ? 'No model matches.' : 'No model can run here yet.'}</p>}
-          {keeps ? <p className="dd-foot">{keeps}</p> : null}
         </>
       )}
     </div>

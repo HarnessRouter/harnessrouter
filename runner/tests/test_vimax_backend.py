@@ -61,6 +61,11 @@ def test_vimaxs_own_switches_and_second_keys_are_taken_out_of_the_environment():
     assert env["KEPT"] == "yes"
 
 
+def test_the_libraries_of_a_turn_start_one_thread_each_unless_the_harness_says_otherwise():
+    _, env, _ = build(env={"OMP_NUM_THREADS": "3"})
+    assert {name: env[name] for name in vb._ONE_THREAD} == {**dict.fromkeys(vb._ONE_THREAD, "1"), "OMP_NUM_THREADS": "3"}
+
+
 def test_the_job_carries_an_mcp_servers_address_and_never_its_credential():
     """The address is the runner's relay by the time a job is built, and the relay holds the credential."""
     servers = [{"name": "weather", "url": "https://mcp.example.com", "auth": "Bearer secret-token",

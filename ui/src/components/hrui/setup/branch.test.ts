@@ -1,5 +1,5 @@
 // What a branch starts with (issue #477), and whether a server offers one at all.
-import type { AsstMsg, Msg } from '@/lib/conversation';
+import { questionsShown, type AsstMsg, type Msg } from '@/lib/conversation';
 
 const mockDoc: { value: unknown; fail: boolean; status: number; url: string } = { value: null, fail: false, status: 200, url: '' };
 jest.mock('@/lib/hfetch', () => ({
@@ -61,6 +61,16 @@ describe('branchMsgs', () => {
     expect(last.inputRequest).toBeUndefined();
     expect(last.status).toBe('incomplete');
     expect(asked.inputRequest?.id).toBe('q1');
+  });
+  test('a reply that asked something, as the thread draws it, brings the task up to it, the question in words', () => {
+    const asked = asst('Which?\n- Red (red)', { status: 'incomplete', incompleteReason: 'input_required',
+      inputRequest: { id: 'q1', kind: 'choice', prompt: 'Which?', options: [{ id: 'red', label: 'Red' }] } });
+    const msgs: Msg[] = [{ role: 'user', text: 'a' }, asked, { role: 'user', text: 'Red' }, asst('two')];
+    const drawn = questionsShown(msgs)[1];
+    expect(drawn).not.toBe(asked);
+    const out = branchMsgs(msgs, drawn);
+    expect(out).toHaveLength(2);
+    expect((out[1] as AsstMsg).blocks).toEqual([{ kind: 'text', text: 'Which?\n- Red' }]);
   });
   test('a reply that is not in the conversation brings nothing', () => {
     expect(branchMsgs(MSGS, asst('elsewhere'))).toEqual([]);

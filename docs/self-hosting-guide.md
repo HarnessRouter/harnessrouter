@@ -473,17 +473,17 @@ offers you providers that work.
 | Connection `provider` | Backends that can use it |
 |---|---|
 | `anthropic` | Claude Code, Hermes, Pi, DeepSeek Harness, OpenCode, Kilo Code, Qwen Code, Cline, Oh My Pi, goose, Kimi Code CLI, MiniMax Code, Grok Build, Aider, OpenHands, Agent Zero, ZeroClaw, MiMo Code, jcode, OpenSquilla, nanobot, fast-agent, Docker Agent, Mistral Vibe, Z Code, JiuwenSwarm, ViMax, fx |
-| `openai` | Codex, Hermes, Pi, DeepSeek Harness, OpenCode, Kilo Code, Qwen Code, Cline, Oh My Pi, goose, Kimi Code CLI, MiniMax Code, Grok Build, Aider, OpenHands, Agent Zero, ZeroClaw, MiMo Code, jcode, OpenSquilla, nanobot, Deep Agents Code, fast-agent, Docker Agent, Mistral Vibe, Z Code, JiuwenSwarm, ViMax, Roder, fx |
-| `openrouter` | Codex, Hermes, Pi, DeepSeek Harness, OpenCode, Kilo Code, Qwen Code, Cline, Oh My Pi, goose, Kimi Code CLI, MiniMax Code, Grok Build, Aider, OpenHands, Agent Zero, System One, CheetahClaws, ZeroClaw, MiMo Code, jcode, OpenSquilla, nanobot, Deep Agents Code, fast-agent, Docker Agent, Mistral Vibe, Z Code, JiuwenSwarm, ViMax, Claude Code, Roder, fx |
-| `azure-foundry` | Codex, Hermes, Pi, DeepSeek Harness, OpenCode, Kilo Code, Qwen Code, Cline, Oh My Pi, goose, Kimi Code CLI, MiniMax Code, Grok Build, Aider, OpenHands, Agent Zero, ZeroClaw, MiMo Code, jcode, OpenSquilla, nanobot, Deep Agents Code, fast-agent, Docker Agent, Mistral Vibe, Z Code, JiuwenSwarm, ViMax, Roder, Realtime Harness, fx |
+| `openai` | Codex, Hermes, Pi, DeepSeek Harness, OpenCode, Kilo Code, Qwen Code, Cline, Oh My Pi, goose, Kimi Code CLI, MiniMax Code, Grok Build, Aider, OpenHands, Agent Zero, ZeroClaw, MiMo Code, jcode, OpenSquilla, nanobot, Deep Agents Code, fast-agent, Docker Agent, Mistral Vibe, Z Code, JiuwenSwarm, ViMax, fx |
+| `openrouter` | Codex, Hermes, Pi, DeepSeek Harness, OpenCode, Kilo Code, Qwen Code, Cline, Oh My Pi, goose, Kimi Code CLI, MiniMax Code, Grok Build, Aider, OpenHands, Agent Zero, System One, CheetahClaws, ZeroClaw, MiMo Code, jcode, OpenSquilla, nanobot, Deep Agents Code, fast-agent, Docker Agent, Mistral Vibe, Z Code, JiuwenSwarm, ViMax, Claude Code, fx |
+| `azure-foundry` | Codex, Hermes, Pi, DeepSeek Harness, OpenCode, Kilo Code, Qwen Code, Cline, Oh My Pi, goose, Kimi Code CLI, MiniMax Code, Grok Build, Aider, OpenHands, Agent Zero, ZeroClaw, MiMo Code, jcode, OpenSquilla, nanobot, Deep Agents Code, fast-agent, Docker Agent, Mistral Vibe, Z Code, JiuwenSwarm, ViMax, Realtime Harness, fx |
 | `google` | Hermes, Pi, DeepSeek Harness, OpenCode, Kilo Code, Qwen Code, Gemini CLI, Cline, Oh My Pi, Kimi Code CLI, MiniMax Code, Grok Build, Aider, OpenHands, Agent Zero, ZeroClaw, MiMo Code, jcode, OpenSquilla, nanobot, Mistral Vibe, Z Code, JiuwenSwarm, ViMax, Docker Agent, fast-agent, Realtime Harness, fx |
 | `typesafe` | System One (Jev on TypeSafe's own API: `jev-latest`, `jev-preview`) |
 | `bedrock` | Claude Code, Hermes |
-| `tokenrouter` | Claude Code, Codex, Hermes, Pi, DeepSeek Harness, OpenCode, Kilo Code, Qwen Code, Gemini CLI, Cline, Oh My Pi, goose, Kimi Code CLI, MiniMax Code, Grok Build, Aider, OpenHands, Agent Zero, CheetahClaws, MiMo Code, jcode, OpenSquilla, nanobot, ZeroClaw, Deep Agents Code, fast-agent, Docker Agent, Mistral Vibe, Z Code, JiuwenSwarm, ViMax, Roder, fx |
-| `harnessrouter` | Claude Code, Codex, Hermes, Pi, DeepSeek Harness, OpenCode, Kilo Code, Qwen Code, Gemini CLI, Cline, Oh My Pi, goose, Kimi Code CLI, MiniMax Code, Grok Build, Aider, OpenHands, Agent Zero, CheetahClaws, MiMo Code, jcode, OpenSquilla, nanobot, ZeroClaw, System One (the open-weight models `laya`, `openthai-systemone` and `system-one-phase2`, served by the hosted service and billed to the key's credits), Deep Agents Code, fast-agent, Docker Agent, Mistral Vibe, Z Code, JiuwenSwarm, ViMax, Roder, fx |
-| `vercel` | Claude Code, Codex, Hermes, Pi, DeepSeek Harness, OpenCode, Kilo Code, Qwen Code, Cline, Oh My Pi, goose, Kimi Code CLI, MiniMax Code, Grok Build, Aider, OpenHands, Agent Zero, CheetahClaws, MiMo Code, jcode, OpenSquilla, nanobot, ZeroClaw, Deep Agents Code, fast-agent, Docker Agent, Mistral Vibe, Z Code, JiuwenSwarm, ViMax, Roder, fx |
-| `llmtr` | Claude Code, Codex, Hermes, Pi, DeepSeek Harness, OpenCode, Kilo Code, Qwen Code, Cline, Oh My Pi, goose, Kimi Code CLI, MiniMax Code, Grok Build, Aider, OpenHands, Agent Zero, MiMo Code, jcode, OpenSquilla, nanobot, ZeroClaw, Deep Agents Code, fast-agent, Docker Agent, Mistral Vibe, Z Code, JiuwenSwarm, ViMax, Roder, fx |
-| `custom` | Claude Code, Codex (Responses format), Hermes, Pi, DeepSeek Harness, OpenCode, Kilo Code, Qwen Code, Cline, Oh My Pi, goose, Kimi Code CLI, MiniMax Code, Grok Build, Aider, OpenHands, Agent Zero, MiMo Code, jcode, OpenSquilla, nanobot, ZeroClaw, CheetahClaws (OpenAI format), Deep Agents Code (Responses format), fast-agent (OpenAI format), Docker Agent (OpenAI format), Mistral Vibe (OpenAI format), Z Code, JiuwenSwarm, ViMax (OpenAI format), JiuwenSwarm (OpenAI format), Roder (Responses format), fx (OpenAI format) |
+| `tokenrouter` | Claude Code, Codex, Hermes, Pi, DeepSeek Harness, OpenCode, Kilo Code, Qwen Code, Gemini CLI, Cline, Oh My Pi, goose, Kimi Code CLI, MiniMax Code, Grok Build, Aider, OpenHands, Agent Zero, CheetahClaws, MiMo Code, jcode, OpenSquilla, nanobot, ZeroClaw, Deep Agents Code, fast-agent, Docker Agent, Mistral Vibe, Z Code, JiuwenSwarm, ViMax, fx |
+| `harnessrouter` | Claude Code, Codex, Hermes, Pi, DeepSeek Harness, OpenCode, Kilo Code, Qwen Code, Gemini CLI, Cline, Oh My Pi, goose, Kimi Code CLI, MiniMax Code, Grok Build, Aider, OpenHands, Agent Zero, CheetahClaws, MiMo Code, jcode, OpenSquilla, nanobot, ZeroClaw, System One (the open-weight models `laya`, `openthai-systemone` and `system-one-phase2`, served by the hosted service and billed to the key's credits), Deep Agents Code, fast-agent, Docker Agent, Mistral Vibe, Z Code, JiuwenSwarm, ViMax, fx |
+| `vercel` | Claude Code, Codex, Hermes, Pi, DeepSeek Harness, OpenCode, Kilo Code, Qwen Code, Cline, Oh My Pi, goose, Kimi Code CLI, MiniMax Code, Grok Build, Aider, OpenHands, Agent Zero, CheetahClaws, MiMo Code, jcode, OpenSquilla, nanobot, ZeroClaw, Deep Agents Code, fast-agent, Docker Agent, Mistral Vibe, Z Code, JiuwenSwarm, ViMax, fx |
+| `llmtr` | Claude Code, Codex, Hermes, Pi, DeepSeek Harness, OpenCode, Kilo Code, Qwen Code, Cline, Oh My Pi, goose, Kimi Code CLI, MiniMax Code, Grok Build, Aider, OpenHands, Agent Zero, MiMo Code, jcode, OpenSquilla, nanobot, ZeroClaw, Deep Agents Code, fast-agent, Docker Agent, Mistral Vibe, Z Code, JiuwenSwarm, ViMax, fx |
+| `custom` | Claude Code, Codex (Responses format), Hermes, Pi, DeepSeek Harness, OpenCode, Kilo Code, Qwen Code, Cline, Oh My Pi, goose, Kimi Code CLI, MiniMax Code, Grok Build, Aider, OpenHands, Agent Zero, MiMo Code, jcode, OpenSquilla, nanobot, ZeroClaw, CheetahClaws (OpenAI format), Deep Agents Code (Responses format), fast-agent (OpenAI format), Docker Agent (OpenAI format), Mistral Vibe (OpenAI format), Z Code, JiuwenSwarm, ViMax (OpenAI format), JiuwenSwarm (OpenAI format), fx (OpenAI format) |
 
 </details>
 
@@ -577,6 +577,8 @@ recreate it with the same volume, ports, and configuration. Keep `HR_SECRET_KEY`
 Do not delete the data volume. For Compose, use `docker compose pull` followed by
 `docker compose up -d`; avoid `docker compose down -v`, which removes volumes.
 
+If you run the memory engines, update them too: [Memory engines](memories-engines.md#what-upsh-sets-up).
+
 Stop the container before copying the volume so the SQLite databases and files form a consistent
 backup. Preserve the volume's permissions and keep any configured encryption key securely
 alongside your deployment records. Restore the volume and the same configuration before starting
@@ -610,6 +612,12 @@ Backups are the caveat to all of this. Removing something from the instance does
 from a copy of the volume taken before the delete: a backup keeps whatever it held, for as long
 as the backup is kept. Rotate backups to match the promise you make to the people using the
 instance.
+
+Model providers have their own rules for the requests they receive. Anthropic or the cloud provider
+keeps requests to Claude Opus 5.6, Fable 5, Fable 5.1 and Fable 5.2 for 30 days, in limited cases
+longer, and doesn't use them for training without permission
+([Anthropic's data retention page](https://platform.claude.com/docs/en/manage-claude/api-and-data-retention)).
+`GET /v1/models` carries this as `provider_storage_days` and `storage_note` on each of these models.
 
 To see what is due, remove it now, or bring something back within its 30 days:
 
@@ -858,7 +866,25 @@ instance, set your own before the first start:
 ```
 
 Keep it. A different value can't open what is already stored: the log says how many records it
-can't open, and you enter those credentials again.
+can't open, and model providers can't be read or saved until you set the old value back. If you set
+your own over a generated one, the old value is still in `/data/secret-key`.
+
+**A lost `HR_SECRET_KEY`.** Without the old value, those credentials can't be recovered. Set the stored ones
+aside and start again with the new value:
+
+```bash
+docker exec -u root harnessrouter mv -T /data/secrets /data/secrets-old
+docker restart harnessrouter
+```
+
+Then enter your model providers again, and which one serves each model. If you run memory engines, run
+`deploy/memories/up.sh` again too: it gives each one a new credential. Tokens of MCP servers, plugins and chat apps,
+database connections and the HarnessRouter Cloud destination were stored there as well. Enter these again too. The next
+upload to Cloud makes a new copy of a harness.
+
+The API keys you made, your harnesses and your memories are kept elsewhere and go on working. Keep
+`/data/secrets-old` until everything works, then delete it: it still holds the old values, encrypted, and opens
+if you find the old `HR_SECRET_KEY`.
 
 **Use a read-only database account.** Every statement is checked and only `SELECT` is allowed,
 non-`SELECT`, multiple statements and data-modifying CTEs are refused, and on PostgreSQL the
@@ -1056,7 +1082,7 @@ docker cp harnessrouter:/app/deploy/memories .
 The first line copies the engines' folder out of the image, so there is nothing to clone (in a clone it's `deploy/memories`). The second starts four open source memory engines beside your instance, puts HarnessRouter on their network, waits until each one answers and connects each one. It finds your HarnessRouter container by itself; if you run more than one, name it with `HR_CONTAINER=<name> ./memories/up.sh`. The first start builds two engines and downloads the others, so it takes several minutes and a few GB of disk.
 
 - `./memories/up.sh mem0 hindsight` starts only the engines you name.
-- Run it again at any time: it keeps what works and repairs what doesn't.
+- Run it again at any time: it keeps what works and repairs what doesn't. After an upgrade, copy the folder again first, so the engines are updated too.
 - `./memories/up.sh --down` stops them, and keeps what they remember.
 
 **No second key.** The engines read and search with your instance's own model keys. `up.sh` asks HarnessRouter for one credential per engine. A credential reaches only HarnessRouter's model relay, only for its engine's two models, and HarnessRouter can withdraw it. It is kept in `memories/.env` on your machine, with the engines' other generated secrets, at mode 600. The engines use `gpt-4o-mini` and `text-embedding-3-small` unless you choose others in that file, so connect a model provider that serves both first (step 5 above: OpenAI, Azure OpenAI, Vercel AI Gateway and OpenRouter do). If none does yet, `up.sh` says so and starts nothing. On an instance shared by several organizations, every organization's memory work (extraction and embeddings) runs on the operator's own model keys, through the memory relay; organizations' own connections are never used for it.
@@ -1099,7 +1125,7 @@ Each agent you create from then on gets its own memory, named after it, on the e
 
 **Separately for each person.** For an agent that serves people, memory is kept separately for each person, identified by the task's `user`. Send your own authenticated user id there, never text the person types, because the `user` decides whose memory a task reads. A task sent with an API key and no `user` runs without memory. A person who talks to the agent in the console is identified by their sign-in name, so a task whose `user` is that same name reads and writes the memory they keep there with that agent.
 
-**Personal data.** The user ids you send are stored with each person's memory, as data you hold about them. When someone asks you to delete what an agent remembers about them, delete their memory: in the console, open the agent's memory, where each person's memory is listed under it, and delete theirs; or with the API, `DELETE /v1/memories/{id}`, where `GET /v1/memories?ancestor=<the agent's memory id>` lists each person's memory and its id. Deleting a memory removes it from HarnessRouter and from its engine's store, so nothing recalls or shows it again; do it while the engines run. Mem0 and ReMe also keep copies of their own that deleting doesn't reach yet (Mem0 a history log with each fact's words, ReMe the conversations records were drawn from): [What deleting leaves behind](memories-engines.md#what-deleting-leaves-behind) says where they are and how to clear them.
+**Personal data.** The user ids you send are stored with each person's memory, as data you hold about them. When someone asks you to delete what an agent remembers about them, delete their memory: in the console, open the agent's memory, where each person's memory is listed under it, and delete theirs; or with the API, `DELETE /v1/memories/{id}`, where `GET /v1/memories?ancestor=<the agent's memory id>` lists each person's memory and its id. What they said in a memory several people share is not in it; delete those records one by one. Deleting a memory removes it from HarnessRouter and from its engine's store, so nothing recalls or shows it again; do it while the engines run. Mem0 and ReMe also keep copies of their own that deleting doesn't reach yet (Mem0 a history log with each fact's words, ReMe the conversations records were drawn from): [What deleting leaves behind](memories-engines.md#what-deleting-leaves-behind) says where they are and how to clear them.
 
 **When an agent is deleted.** Its memory, and each person's memory, are kept with it for the 30 days a deleted agent can be restored, so a restored agent comes back with everything it remembered. When the agent is removed for good, they are deleted with it, unless another agent still uses that memory: then it stays until the last agent using it is removed too. A deleted agent inside its 30 days still counts as using the memory it used. They are deleted as whoever deleted the agent, so a memory that person may not delete stays, for whoever manages it. One daily sweep deletes at most 25 memories, and the next one goes on where it stopped. Keep the engines running: deleting a memory removes it from its engine's store, apart from the copies [Mem0 and ReMe keep](memories-engines.md#what-deleting-leaves-behind).
 
@@ -1161,6 +1187,20 @@ each app, what each needs from you, and the webhook addresses: [Harness Tag](har
 ## What it is
 
 An *agent harness* is the runtime layer around a model; Codex, Claude Code, and Hermes are harnesses. In this repo's API you also create *harness* objects: a saved configuration whose `base` is one of those runtimes, plus a model, instructions, and limits. A *task* is one run of that configuration, a real conversation against a real POSIX workspace with bash and git, streamed back as it happens.
+
+**A workspace's own `AGENTS.md` stays.** The same goes for `CLAUDE.md`, `QWEN.md`, `GEMINI.md` and
+`JIUWENSWARM.md`. Before each turn the harness's instructions are written into the file the agent harness
+reads, above the text that is already there. Change that text between turns and the next turn uses it. What an
+agent writes there lasts as well, below the harness's instructions. If the text is over 64 KB, or has a line
+that makes this agent harness refuse the whole file, it's kept whole in a file beside it (`AGENTS.full.md`), and
+the instruction file says so. A file of that name that can't be read is moved to `AGENTS.aside.md`, and the reply
+tells you.
+
+The harness's instructions also apply when a workspace has its own `HERMES.md` or `.hermes.md` (Hermes),
+`AGENTS.override.md` (Pi) or `AGENT.md` (OpenHands), which those agent harnesses read instead of `AGENTS.md`:
+they are written above the text in that file. omp reads files such as `.claude/CLAUDE.md` or
+`.github/copilot-instructions.md` instead of `AGENTS.md`; it gets the harness's instructions from its own
+settings folder, and your file isn't changed.
 
 HarnessRouter Community Edition implements UHP for both: an OpenAI **Responses-compatible** API for
 running turns, harness CRUD, sessions, streaming, cancellation, and idempotency. The console is
@@ -1849,13 +1889,6 @@ Apache-2.0, see [LICENSE](../LICENSE). Third-party notices are in [NOTICE](../NO
 The agent CLIs are **not** redistributed here; they are installed on first run under their own
 licenses. Review them before enabling a backend.
 
-
-### Roder
-
-Set `HR_BACKENDS=roder` for a Roder-only installation. Roder uses its native app-server
-and a Responses connection (OpenAI, Azure Foundry, OpenRouter, Vercel, LLMTR, TokenRouter, HarnessRouter, or a custom
-endpoint with `api_format=responses`). See [Roder setup and verification](roder.md) for
-installation, session state, tool policy, MCP, and qualification limits.
 
 ### Realtime Harness
 

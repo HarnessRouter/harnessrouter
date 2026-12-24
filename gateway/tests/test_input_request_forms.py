@@ -58,14 +58,18 @@ def _no_control_store(monkeypatch):
     monkeypatch.setattr(gw.control_store, "enabled", lambda: False)
 
 
-def _accept(pend: dict, **answer) -> dict:
-    return asyncio.run(gw._input_response_accept(ORG, "resp_q", _prev(pend), {
-        "type": "input_response", "input_request_id": pend["id"], **answer}))
+def _accept(pend: dict, stored: bool = True, **answer) -> dict:
+    async def go():
+        if stored:                       # as the question was read from it; a refused answer writes nothing
+            assert await gw._resp_write("resp_q", _prev(pend))
+        return await gw._input_response_accept(ORG, "resp_q", _prev(pend), {
+            "type": "input_response", "input_request_id": pend["id"], **answer})
+    return asyncio.run(go())
 
 
 def _refused(pend: dict, **answer) -> HTTPException:
     with pytest.raises(HTTPException) as e:
-        _accept(pend, **answer)
+        _accept(pend, stored=False, **answer)
     assert e.value.status_code == 422 and e.value.detail["code"] == "input_response_invalid", e.value.detail
     assert pend["state"] == "pending"          # the request stands for a better answer
     return e.value
@@ -222,6 +226,46 @@ def test_a_form_with_a_secret_reaches_the_harness_and_nothing_a_client_reads(api
     for read in (second, api.get(f"/v1/responses/{second['id']}").json(),
                  api.get(f"/v1/responses/{second['id']}/input_items").json()):
         assert nonce not in json.dumps(read)
+
+
+SECRET_FORM = {"kind": "form", "title": "Connect", "questions": [
+    {"id": "q1", "kind": "free_text", "prompt": "Which account?"}, {"id": "q2", "kind": "secret", "prompt": "Its token?"}]}
+
+
+@pytest.mark.parametrize("given", [{"answer": "ops, and it is tok-canary"}, {"answer": ["tok-canary"]},
+                                   {"answer": "tok-canary", "answers": {"q1": "ops"}}])
+def test_a_form_with_a_secret_is_not_answered_as_a_whole_and_stays_open(api, monkeypatch, capsys, given):
+    calls: list[dict] = []
+
+    async def runner(translator, **kw):
+        calls.append(kw)
+        if len(calls) == 1:
+            translator.incomplete_reason = "input_required"
+            translator.set_input_request(SECRET_FORM)
+            return "incomplete", [], {"status": "incomplete"}
+        return "completed", [], {"status": "done"}
+    monkeypatch.setattr(gw, "_resp_execute", runner)
+    first = api.post("/v1/responses", json={"input": "connect it", "metadata": {"harness_id": _harness(api)}}).json()
+    writes: list = []
+    put = gw._blob_put
+
+    async def kept(key, data, **kw):
+        writes.append(data)
+        return await put(key, data, **kw)
+    monkeypatch.setattr(gw, "_blob_put", kept)
+
+    def answer(**body):
+        return api.post("/v1/responses", json={"previous_response_id": first["id"], "input": [
+            {"type": "input_response", "input_request_id": first["output"][-1]["id"], **body}]})
+    r = answer(**given)
+    error = r.json()["error"]
+    assert (r.status_code, error["code"], error["param"]) == (422, "input_response_invalid", "input.answer"), r.text
+    assert "one by one" in error["message"] and len(calls) == 1
+    out = capsys.readouterr()
+    assert "tok-canary" not in r.text + out.out + out.err and not any(b"tok-canary" in w for w in writes)
+    assert "own words" not in answer().json()["error"]["message"]       # and nothing offers it
+    assert answer(answers={"q1": "ops"}).status_code == 200              # the question stood
+    assert len(calls) == 2
 
 
 # ── a harness that never asks (askUser) ──────────────────────────────────────────────────────────

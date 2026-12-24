@@ -223,6 +223,16 @@ describe('New memory: a name, a description if you like, and every engine, the o
     expect(page().querySelector('.mm-eng [aria-expanded]')).toBeNull();
   });
 
+  test('an engine that is running and partly not working says what, on its own row', async () => {
+    const all = allProviders(connected).map((p) => (p.id === 'hindsight' ? { ...p, notice: 'It matches words only.' } : p));
+    backend({ 'GET /v1/memories/providers': { data: all }, 'GET /v1/memories': { data: [memory()] }, 'GET /v1/memories/choose': CHOICES[''] });
+    await open();
+    await press('New memory');
+    await rest();
+    expect(rows().filter((r) => r.textContent?.includes('It matches words only.')).map((r) => r.querySelector('b')?.textContent)).toEqual(['Hindsight']);
+    expect(row('Hindsight').disabled).toBe(false);
+  });
+
   test('the one the service chooses is picked and marked Recommended, with why, and follows what is typed', async () => {
     const s = await start();
     expect(chosen()).toBe('Mem0');

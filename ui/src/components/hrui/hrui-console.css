@@ -432,7 +432,6 @@
 }
 /* the model list: a note on what a choice does, a model this test cannot take, and its skeleton */
 #hrui .pg-mpop .nw-opt.pg-no{opacity:.55;cursor:not-allowed}
-#hrui .pg-mpop .nw-opt.pg-no small{color:var(--warn)}
 #hrui .pg-mpop .pg-msk{padding:4px 0}
 /* a GPT-Live voice model's brain model: a quiet line under its name, inside the option (its .grow); with none chosen,
    the same line beside the option (a link cannot sit in one), set in from the row's padding, its check and its gap
@@ -461,6 +460,8 @@
 #hrui .set-split .lg-dz>.ly-n.lg-up{min-width:0}
 #hrui .set-split .lg-dz>.ly-n.lg-up small{white-space:normal;overflow-wrap:anywhere}
 /* the rail lists the layers down to 861 px; the design's older 900 px rule would draw its chips too */
+/* the row of layers scrolls sideways to the screen's edges: it starts where the page's words do, and ends clear of the fade at its right */
+@media (max-width:860px){#hrui .set-split .ly-chips{padding:2px 28px 4px 16px}}
 @media (min-width:861px){#hrui .set-split .ly-chips{display:none}}
 @media (max-width:860px){
   #hrui .set-split .lg-rows>.lg-dz{display:none}
@@ -1411,7 +1412,3 @@
 /* a step's title stays beside its number and wraps on a phone: "Create an API key and paste it into your coding
    agent" ran off the sheet's edge at 390 (review of #421, 12-06); wide, every title fits on its line as before */
 @media (max-width:600px){#hrui .hx-s .hx-t b{white-space:normal;flex:1 1 0;min-width:0}}
-/* a model list is narrow (a new setup's, a task's): which key a model runs on goes under its name, so the name is never cut */
-#hrui .pl-fly .nw-opt.dd-o.two,#hrui .pg-mpop .nw-opt.dd-o.two{flex-wrap:wrap;row-gap:0}
-#hrui .pl-fly .nw-opt.dd-o.two b,#hrui .pg-mpop .nw-opt.dd-o.two b{flex:1 1 0;min-width:0}
-#hrui .pl-fly .nw-opt.dd-o.two small,#hrui .pg-mpop .nw-opt.dd-o.two small{flex:0 0 100%;margin:0;padding-left:22px;text-align:left}

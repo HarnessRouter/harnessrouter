@@ -430,7 +430,7 @@ async def test_routes_do_the_change_and_answer(routes):
     assert await A.move_session_file("s", "d", A.WorkspaceMove(to="e"), request=None) == \
         {"session_id": "s", "path": "d", "to": "e", "moved": True}
     assert routes["fake"].calls == [("delete", "a.txt"), ("mkdir", "d"), ("move", "d", "e")]
-    assert routes["changed"] == ["s", "s", "s"]
+    assert routes["changed"] == ["s"] * 5
 
 
 @pytest.mark.asyncio
@@ -654,7 +654,7 @@ async def test_a_tombstone_the_store_refused_is_reported_and_keeps_the_copy(rout
     with pytest.raises(Exception) as e:
         await A.delete_session_file("s", "sheet.json", request=None)
     assert e.value.status_code == 502
-    assert routes.get("changed") == ["s"]                    # the change itself was made
+    assert routes.get("changed") == ["s", "s"]                    # the change itself was made
     assert f"containers/s/{cid}" in captures.store           # the copy was not dropped unrecorded
     assert "Repeat the delete" in e.value.detail["message"]
 

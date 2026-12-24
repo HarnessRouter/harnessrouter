@@ -21,6 +21,7 @@ import json
 import os
 import pathlib
 import sys
+import types
 
 import pytest
 
@@ -611,12 +612,12 @@ def test_vimaxs_own_marks_and_log_are_what_this_reads(tmp_path):
 
 @vimax
 def test_the_render_tool_vimaxs_loop_is_given_is_the_wrapped_one_and_a_disable_still_removes_it(tmp_path):
-    loop, gone, _added = drv.runtime_for({"cwd": str(tmp_path), "src": SRC}, tmp_path, llm=object())
+    loop, gone, _added = drv.runtime_for({"cwd": str(tmp_path), "src": SRC}, tmp_path, llm=types.SimpleNamespace(complete=None))
     assert loop.tool_registry._specs[vr.PLAN].handler.__module__ == "vimax_revision"
     spec = loop.tool_registry._specs[vr.RENDER]
     assert spec.handler.__module__ == "vimax_revision" and vr.RENDER not in gone
     assert "force" in (spec.schema or {})                                # ViMax's own arguments, unchanged
-    loop, gone, _added = drv.runtime_for({"cwd": str(tmp_path), "src": SRC, "tools_disabled": [vr.RENDER]}, tmp_path, llm=object())
+    loop, gone, _added = drv.runtime_for({"cwd": str(tmp_path), "src": SRC, "tools_disabled": [vr.RENDER]}, tmp_path, llm=types.SimpleNamespace(complete=None))
     assert vr.RENDER in gone and vr.RENDER not in loop.tool_registry._specs
 
 

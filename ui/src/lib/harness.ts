@@ -24,7 +24,7 @@ export interface OobHarness {
   defaultModel?: string;   // the backend default, NOT necessarily models[0]
   moreModels?: number;     // "+N" pill
   status: 'ready' | 'soon';
-  backend: 'claude' | 'codex' | 'hermes' | 'pi' | 'dsh' | 'opencode' | 'kilo' | 'qwen' | 'gemini' | 'cline' | 'omp' | 'goose' | 'kimi' | 'minimax' | 'aider' | 'openhands' | 'grok' | 'systemone' | 'cheetahclaws' | 'agentzero' | 'mimo' | 'jcode' | 'opensquilla' | 'nanobot' | 'zeroclaw' | 'zcode' | 'qoder' | 'vibe' | 'docker-agent' | 'fast-agent' | 'dcode' | 'roder' | 'realtime' | 'jiuwenswarm' | 'fx' | 'vimax' | null; // gateway backend; null = coming soon
+  backend: 'claude' | 'codex' | 'hermes' | 'pi' | 'dsh' | 'opencode' | 'kilo' | 'qwen' | 'gemini' | 'cline' | 'omp' | 'goose' | 'kimi' | 'minimax' | 'aider' | 'openhands' | 'grok' | 'systemone' | 'cheetahclaws' | 'agentzero' | 'mimo' | 'jcode' | 'opensquilla' | 'nanobot' | 'zeroclaw' | 'zcode' | 'qoder' | 'vibe' | 'docker-agent' | 'fast-agent' | 'dcode' | 'realtime' | 'jiuwenswarm' | 'fx' | 'vimax' | null; // gateway backend; null = coming soon
   systemPrompt: string;    // the harness's built-in system prompt (shown read-only)
   tools: string[];         // built-in tools (read-only)
   skills: string[];        // built-in skills (read-only)
@@ -266,10 +266,6 @@ export const OOB: OobHarness[] = [
     models: ['gpt-6.3-astra', 'gpt-6.2-astra', 'gpt-6.2-sol', 'gpt-6.1-sol', 'gpt-6.1-terra', 'gpt-6-astra', 'gpt-6-sol', 'gpt-6-luna', 'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.5', 'gpt-5.4', 'gpt-5.3-codex', 'gpt-5.2', 'claude-fable-5-2', 'claude-fable-5-1', 'claude-fable-5', 'claude-opus-5.6', 'claude-opus-5.5', 'claude-opus-5', 'claude-sonnet-5.6', 'claude-sonnet-5.5', 'claude-sonnet-5', 'claude-opus-4.8', 'claude-sonnet-4.6', 'claude-haiku-5.5', 'claude-haiku-4.5', 'gemini-helium', 'gemini-4-neon', 'gemini-4-hydrogen', 'gemini-4-carbon', 'gemini-3.8-flash', 'gemini-3.7-flash', 'gemini-3.5-flash-lite', 'gemini-3.1-pro-preview', 'gemini-3.1-flash-lite', 'gemini-3-flash-preview', 'grok-4.7', 'grok-4.6', 'grok-4.5', 'grok-4.3', 'grok-4.20', 'muse-wonder-1.0', 'muse-spark-1.3', 'muse-spark-1.2', 'muse-spark-1.1', 'muse-ember-1.1', 'muse-ember-1.0', 'muse-glimmer-1.5', 'muse-glimmer-30b', 'deepseek-v4.1-flash-1214', 'deepseek-v4.1-flash', 'deepseek-v4-pro', 'deepseek-v4-flash', 'kimi-k3.1-pro', 'kimi-k2.7-code', 'qwen4-max', 'qwen3.8-max', 'qwen4-35b-a3b', 'qwen3.8-2.4t-a95b', 'qwen3.8-omni-flash', 'qwen3.8-27b', 'qwen3.7-max', 'qwen3.7-plus', 'glm-5.4', 'glm-5.3', 'glm-5.3-flashx', 'glm-5.3-flash', 'mistral-5-flash', 'mistral-5-nano', 'mistral-large-4', 'step-5', 'step-5-preview', 'step-3.7-flash', 'hunyuan-4', 'hunyuan-4-flash', 'nemotron-3.5-lightning', 'mimo-v2.6-pro', 'mimo-v2.6-flash', 'seed-2.1-turbo', 'seed-2.0-lite', 'seed-2.0-mini'], defaultModel: 'gpt-6.1-sol', moreModels: 0,
     systemPrompt: 'You are MiMo Code, an autonomous coding agent. You work on a real git workspace with shell and file access, reading and editing files and running commands to complete the task end to end.',
     tools: [], skills: [] },
-  { id: 'roder', name: 'Roder', version: 'v0.4.8', backend: 'roder', status: 'ready',
-    models: ['gpt-6.1-sol'], defaultModel: 'gpt-6.1-sol', moreModels: 0,
-    systemPrompt: 'You are Roder, an autonomous coding agent. Complete the task in the workspace.',
-    tools: [], skills: [] },
   { id: 'jcode', name: 'jcode', version: 'v0.90.0', backend: 'jcode', status: 'ready',
     // Placeholder only. jcode speaks one OpenAI shape, chat/completions, through the relay, so the
     // list is the other chat-completions bases' and the two Responses-only ids are not on it.
@@ -365,8 +361,6 @@ export type ModelCatalog = Record<string, {
   /** For each voice model that only speaks and listens (GPT-Live), the brain models it can think with here, as the
    *  server lists them; an empty list when none is set up on this instance. Every other model has no entry. */
   brains?: Record<string, Brain[]>;
-  /** For each model whose provider keeps requests for a time, the server's own sentence for it. */
-  storage?: Record<string, string>;
   /** For each model one of this instance's keys runs on this backend, the provider of that key, as the turn picks it. */
   runsOn?: Record<string, string>;
 }>;
@@ -403,7 +397,7 @@ export async function fetchModelCatalog(): Promise<ModelCatalog> {
         const j = await r.json();
         const out: ModelCatalog = {};
         for (const [backend, c] of Object.entries((j?.backends || {}) as Record<string, {
-          default?: string; models?: Array<{ id?: string; available?: boolean; voices?: unknown; brains?: unknown; needs?: unknown; storage_note?: unknown; runs_on?: { provider?: unknown } }> }>)) {
+          default?: string; models?: Array<{ id?: string; available?: boolean; voices?: unknown; brains?: unknown; needs?: unknown; runs_on?: { provider?: unknown } }> }>)) {
           const rows = (c?.models || []).filter((m) => m?.id);
           const voices: Record<string, Voice[]> = {};
           for (const m of rows) { const vs = voicesOf(m.voices); if (vs.length) voices[String(m.id)] = vs; }
@@ -412,8 +406,6 @@ export async function fetchModelCatalog(): Promise<ModelCatalog> {
           for (const m of rows) { if (Array.isArray(m.brains)) brains[String(m.id)] = brainsOf(m.brains); }
           const needs = Object.fromEntries(rows.filter((m) => m.available === false && typeof m.needs === 'string' && m.needs)
             .map((m) => [String(m.id), String(m.needs)]));
-          const storage = Object.fromEntries(rows.filter((m) => typeof m.storage_note === 'string' && m.storage_note)
-            .map((m) => [String(m.id), String(m.storage_note)]));
           const runsOn = Object.fromEntries(rows.filter((m) => typeof m.runs_on?.provider === 'string' && m.runs_on.provider)
             .map((m) => [String(m.id), String(m.runs_on?.provider)]));
           out[backend] = {
@@ -423,7 +415,6 @@ export async function fetchModelCatalog(): Promise<ModelCatalog> {
             ...(Object.keys(needs).length ? { needs } : {}),
             ...(Object.keys(voices).length ? { voices } : {}),
             ...(Object.keys(brains).length ? { brains } : {}),
-            ...(Object.keys(storage).length ? { storage } : {}),
             ...(Object.keys(runsOn).length ? { runsOn } : {}),
           };
         }
@@ -470,11 +461,6 @@ export function modelAvailability(backend: string | null | undefined, id: string
 /** The provider of the key a turn on this backend runs this model through; '' when none does or it is not read yet. */
 export const modelRunsOn = (backend: string | null | undefined, id: string): string =>
   (backend && _catalog?.[backend]?.runsOn?.[id]) || '';
-/** The one provider whose key runs this model on every one of these backends that can run it; '' when they differ. */
-export function modelRunsOnAll(backends: string[], id: string): string {
-  const on = new Set(backends.filter((b) => modelAvailable(b, id)).map((b) => modelRunsOn(b, id)));
-  return on.size === 1 ? [...on][0] : '';
-}
 /** The voice models that need a connection this instance does not have, with the kind each needs. */
 export function modelsNeeding(backend: string | null | undefined): { id: string; provider: string }[] {
   return Object.entries((backend && _catalog?.[backend]?.needs) || {}).map(([id, provider]) => ({ id, provider }));
@@ -532,13 +518,6 @@ export async function firstBrainFor(base: string, model: string, chosen = ''): P
   const m = model || oobDefaultModel(o);
   const brains = modelBrains(o?.backend, m);
   return (brains.find((b) => b.id === chosen) || brains[0])?.id || '';
-}
-
-/** What a person is told where they pick a model whose provider keeps requests for a time: the server's sentence as it
- *  is, never one written here. '' for every other model. With no harness chosen yet, as any harness lists it. */
-export function modelStorageNote(backend: string | null | undefined, model: string): string {
-  const rows = backend ? [_catalog?.[backend]] : Object.values(_catalog || {});
-  return rows.map((c) => c?.storage?.[model]).find(Boolean) || '';
 }
 
 /** The picker's note beside a model that cannot be picked; one wording everywhere. */
@@ -909,7 +888,6 @@ const AGENTS_MD_BASES = [
   // dcode reads the project's AGENTS.md through find_project_agent_md — but only when the
   // workspace is a git PROJECT, which every session here is.
   'dcode',
-  'roder',
   // fx reads AGENTS.md from the start directory and its parents (and $FX_HOME/AGENTS.md beside
   // them), on every request rather than once per session — measured on 0.0.20 from the bytes a
   // recording stand-in received.

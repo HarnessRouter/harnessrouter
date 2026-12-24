@@ -27,7 +27,9 @@ here was read off a server running on 2026-11-04.
 """
 from __future__ import annotations
 
+import builtins
 import datetime as _dt
+import errno
 import json
 import re
 import time
@@ -36,12 +38,20 @@ import uuid
 import httpx
 
 import memory_plane as mp
+from memory_choice import START_COMMAND
 
 TIMEOUT_S = 120
 ROOT = "digest"
 HISTORY = ".history"
-# The most of a memory's files one listing asks for. A count that reaches it says it is a lower bound.
+# ReMe's list has no offset and no cap of its own (0.4.2.2, steps/file_io/list.py): it stops at the limit it is asked with. A
+# memory's files are asked for this many at first and twice as many again while the answer comes back full, up to
+# LISTED_MOST. A list that reaches that, or gives no more for a larger limit (a server with a cap of its own, or a memory of
+# exactly that many files), may stop short, and what reads it says so.
 FILES_MOST = 2000
+LISTED_MOST = 64000
+TOO_MANY = ("This memory holds more files than are listed at once, and that record isn't among them, so nothing was erased. "
+            "Deleting the whole memory does work.")
+NOT_FOUND = "This memory holds more files than are listed at once, and that record isn't among them, so it couldn't be looked up."
 LINKS = "<!-- hr:links -->"
 RECENT_S = 20
 SEARCH_WIDTH = 100
@@ -55,12 +65,86 @@ checked_transport = None
 def _transport():
     return transport if transport is not None else (checked_transport() if checked_transport else None)
 _SAFE = re.compile(r"[^A-Za-z0-9 _.-]+")
-_MEANING: dict[str, tuple[float, bool]] = {}
+# address -> (when it was asked, whether it searches by meaning, what is wrong with that search or '')
+_MEANING: dict[str, tuple[float, bool, str]] = {}
+# Where the bundled stack's ReMe answers (deploy/memories/up.sh, addr_of). One at any other address is the person's own
+# server, which that script neither starts nor gives a model.
+STACK_URL = "http://reme:2333"
+
+
+def _words_only(base: str) -> str:
+    return "ReMe is matching words only, not meaning. " + (
+        f"Run {START_COMMAND} again." if base == STACK_URL else "Check the embedding model on your ReMe server.")
+
+
 
 
 class ReMeUnavailable(mp.MemoryError):
     def __init__(self, why: str):
         super().__init__(502, "memory_unavailable", f"ReMe did not answer: {mp.error_words(why)}")
+
+
+# ReMe answers 200 with `success` false for work it did not do. What the person is told then, by what was asked:
+NOT_KEPT = "This couldn't be saved, nothing was kept. Try again in a moment."
+NOT_READ = "This memory couldn't be read just now. Try again in a moment."
+NOT_CHANGED = "The change couldn't be saved, nothing was changed. Try again in a moment."
+NOT_FORGOTTEN = "The record couldn't be forgotten, nothing was changed. Try again in a moment."
+HISTORY_UNREAD = "The record's history couldn't be read. Try again in a moment."
+# ReMe 0.4.2.2's own fixed words for it (its file steps). Its answers also carry paths, and a path or an error can hold a
+# record's words: the log gets only what is matched here, never a piece of the answer.
+_REASONS = ("no permission to write this file", "no permission to update this file", "no permission to read this file",
+            "file changed outside ReMe", "target is not a file", "file does not exist", "file is too large", "not markdown",
+            "no fields to update", "destination exists", "is not a directory", "query cannot be empty", "search call limit",
+            "retarget raised", "not found", "save failed", "load failed", "invalid path")
+
+
+def _why_not(d: dict) -> str:
+    """Why ReMe did not do it, for the log: the fixed words, error types and errno names found in its answer."""
+    said = f"{d.get('answer') or ''} {(d.get('metadata') or {}).get('error') or ''}"
+    out = [w for w in _REASONS if w in said][:2]
+    for name in dict.fromkeys(re.findall(r"\b[A-Z][A-Za-z]{2,40}\b", said)):
+        t = getattr(builtins, name, None)
+        if isinstance(t, type) and issubclass(t, BaseException):
+            out.append(name)
+    out += [errno.errorcode[int(n)] for n in dict.fromkeys(re.findall(r"\[Errno (\d{1,4})\]", said)) if int(n) in errno.errorcode]
+    return ", ".join(out)[:200] or "no known reason"
+
+
+def _not_done(route: str, d: dict) -> None:
+    print(f"[memories] reme did not do a {route}: {_why_not(d)}", flush=True)
+
+
+class _Broken(Exception):
+    """One record among many that ReMe can't read: left out and counted, never the end of the others."""
+
+    def __init__(self, why: str):
+        super().__init__(why)
+        self.why = why
+
+
+async def _each(read):
+    """One read among many: its answer, or the _Broken it ended in. ReMe not answering at all still raises."""
+    try:
+        return await read
+    except _Broken as e:
+        return e
+    except (ValueError, TypeError, KeyError, AttributeError) as e:       # a file that doesn't read as a record
+        return _Broken(type(e).__name__)
+
+
+def _left_out(what: str, broken: list, of: int) -> None:
+    mp.left_out("reme", what, [b.why for b in broken], of)
+
+
+def _done(route: str, d: dict, told: str | None) -> dict:
+    """ReMe's answer when it did the work; otherwise its reason is logged and the person is told so. `told` None: the read
+    is one among many, and its caller counts it (_each)."""
+    if not d.get("success"):
+        if told is None:
+            raise _Broken(_why_not(d))
+        _not_done(route, d)
+        raise mp.MemoryError(503, "memory_unavailable", told)
+    return d
 
 
 async def check(api_key: str, base_url: str = "") -> str:
@@ -94,6 +178,7 @@ class ReMe(mp.Provider):
 
     def __init__(self, base_url: str = "", api_key: str = "", by_meaning: bool = False):
         self.base, self.key, self.by_meaning = base_url.rstrip("/"), api_key, by_meaning
+        self.notice = ""             # what a person is told of this server (GET /v1/memories/providers)
         self._recent: dict[str, list[tuple[float, str]]] = {}
 
 # What ReMe itself makes and how it links it: the part of a memory's schema nobody sets. The console draws it locked
@@ -125,22 +210,28 @@ class ReMe(mp.Provider):
         if not base:
             raise mp.MemoryError(503, "memory_unavailable", "ReMe is not connected for this workspace: connect it with your server's address.")
         bound = ReMe(base, str((fields or {}).get("api_key") or ""))
-        bound.by_meaning = await bound._searches_by_meaning()
+        bound.by_meaning, bound.notice = await bound._searches_by_meaning()
         return bound
 
-    async def _searches_by_meaning(self) -> bool:
-        """ReMe's embeddings are off unless its config turns them on, so this server's answer decides what
-        is declared. Read at most once a minute: `bind` runs on every call."""
+    async def _searches_by_meaning(self) -> tuple[bool, str]:
+        """(whether it searches by meaning, what is wrong when it is set up to and can't). ReMe's embeddings are off
+        unless its config turns them on, so this server's answer decides what is declared. One whose embedding model
+        stopped answering still searches, by words, and says so only in its own health: it takes a write to find the
+        model again, and then fills in what it missed. Read at most once a minute: `bind` runs on every call."""
         hit = _MEANING.get(self.base)
         if hit and time.time() - hit[0] < 60:
-            return hit[1]
+            return hit[1], hit[2]
         try:
             d = await self._call("health_check", timeout=10)
         except mp.MemoryError:
-            return hit[1] if hit else False
-        on = bool((((d.get("metadata") or {}).get("health") or {}).get("components") or {}).get("embedding_store"))
-        _MEANING[self.base] = (time.time(), on)
-        return on
+            return (hit[1], hit[2]) if hit else (False, "")
+        stores = (((d.get("metadata") or {}).get("health") or {}).get("components") or {}).get("embedding_store") or {}
+        # a server from before `is_healthy` says nothing of it, and is taken as working
+        down = any(isinstance(x, dict) and x.get("is_healthy") is False for x in stores.values())
+        if down != bool(hit and hit[2]):
+            print(f"[memories] reme search_by_meaning={'down' if down else 'back'}", flush=True)
+        _MEANING[self.base] = (time.time(), bool(stores) and not down, _words_only(self.base) if down else "")
+        return _MEANING[self.base][1:]
 
     # ── the wire: every route is a POST that answers {answer, success, metadata} ──────────────
     async def _call(self, route: str, body: dict | None = None, timeout: float = TIMEOUT_S) -> dict:
@@ -160,19 +251,34 @@ class ReMe(mp.Provider):
     def _dir(mid: str) -> str:
         return f"{ROOT}/{mid}"
 
-    async def _listed(self, mid: str) -> list[str]:
-        d = await self._call("list", {"path": self._dir(mid), "recursive": True, "extensions": ["md"], "limit": FILES_MOST})
-        return (d.get("metadata") or {}).get("items") or []
-
-    async def _files(self, mid: str) -> list[str]:
-        return [p for p in await self._listed(mid) if f"/{HISTORY}/" not in p]
+    async def _listed(self, mid: str) -> tuple[list[str], bool]:
+        """The memory's files, and whether the list may have stopped short of them (FILES_MOST above): none for a folder that
+        isn't there. A list ReMe says failed is an error, never a memory with no files."""
+        most, full = min(FILES_MOST, LISTED_MOST), 0
+        while True:
+            d = await self._call("list", {"path": self._dir(mid), "recursive": True, "extensions": ["md"], "limit": most})
+            if not d.get("success") and re.fullmatch(r"Error: directory .* does not exist", str(d.get("answer") or ""), re.DOTALL):
+                return [], False
+            items = (_done("list", d, NOT_READ).get("metadata") or {}).get("items") or []
+            if full and len(items) <= full:
+                print(f"[memories] reme gave {len(items)} files again for a larger limit ({most}): exactly that many, or a cap "
+                      "of the server's own; read as a list that may be cut", flush=True)
+                return items, True
+            if len(items) < most:
+                return items, False
+            if most >= LISTED_MOST:
+                return items, True
+            most, full = min(most * 2, LISTED_MOST), len(items)
 
     async def _path_of(self, mid: str, rid: str) -> str | None:
         if not re.fullmatch(r"hrec_[0-9a-f]{32}", rid or ""):
             return None
-        for p in await self._files(mid):
-            if p.rsplit("/", 1)[-1] == f"{rid}.md":
+        listed, cut = await self._listed(mid)
+        for p in listed:
+            if p.rsplit("/", 1)[-1] == f"{rid}.md" and f"/{HISTORY}/" not in p:
                 return p
+        if cut:        # it may be past the list: never said not to be there
+            raise mp.MemoryError(422, "memory_unsupported", NOT_FOUND)
         return None
 
     # ── one shape in, one shape out ───────────────────────────────────────────────────────────
@@ -211,12 +317,18 @@ class ReMe(mp.Provider):
                 text = text[end + 4:]
         return text.split(LINKS, 1)[0].strip()
 
-    async def _read(self, path: str) -> dict | None:
+    async def _read(self, path: str, told: str | None = NOT_READ) -> dict | None:
+        """One record, None when it isn't there (or was erased while it was read). A read that failed is an error in the words
+        of `told`, never taken for a record that isn't there or for the record's own words."""
         st = await self._call("stat", {"path": path})
         meta = st.get("metadata") or {}
-        if not meta.get("exists"):
+        if meta.get("exists") is False:
             return None
+        _done("stat", st, told)
         raw = await self._call("load", {"path": path})
+        if not raw.get("success") and str(raw.get("answer") or "") == "Error: file does not exist":
+            return None
+        _done("load", raw, told)
         return self._out(path, meta.get("frontmatter") or {}, self._body(str(raw.get("answer") or "")), meta.get("mtime"))
 
     @staticmethod
@@ -226,7 +338,7 @@ class ReMe(mp.Provider):
         if "hr_id" not in f:                # a note ReMe's agent wrote, before it was claimed
             attrs = {**attrs, **({"memory_tags": f["memory_tags"]} if f.get("memory_tags") else {})}
         status = str(f.get("hr_status") or "active")
-        version = int(f.get("hr_version") or 1)
+        version = mp.version_of(f.get("hr_version"))
         written = f.get("hr_written_at") or (str(mtime) + "Z" if mtime else None)
         writer = f.get("hr_writer") if isinstance(f.get("hr_writer"), dict) else {"kind": "provider", "id": "reme"}
         return {"id": rid, "type": str(f.get("hr_type") or "note"), "title": str(f.get("hr_title") or (f.get("name") if "hr_id" not in f else "") or ""),
@@ -238,37 +350,37 @@ class ReMe(mp.Provider):
                 "written_by": writer}
 
     async def _refs_at(self, mid: str, refs: list) -> dict[str, str]:
-        out: dict[str, str] = {}
-        for x in refs or []:
-            if str(x.get("memory_id") or mid) == mid and x.get("record_id"):
-                p = await self._path_of(mid, str(x["record_id"]))
-                if p:
-                    out[str(x["record_id"])] = p
-        return out
+        """Where each record of this memory that `refs` name is, for ReMe's own links. One past a cut listing gets no link:
+        the reference is kept with the record either way."""
+        ids = [str(x["record_id"]) for x in refs or [] if str(x.get("memory_id") or mid) == mid and x.get("record_id")]
+        if not ids:
+            return {}
+        at = {p.rsplit("/", 1)[-1][:-3]: p for p in (await self._listed(mid))[0] if f"/{HISTORY}/" not in p}
+        return {rid: at[rid] for rid in ids if rid in at}
 
     def _touched(self, mid: str, path: str) -> None:
         now = time.time()
         self._recent[mid] = [x for x in self._recent.get(mid, []) if now - x[0] < RECENT_S and x[1] != path] + [(now, path)]
 
-    async def _save(self, mid: str, path: str, front: dict, body: str, refs: list | None) -> None:
-        d = await self._call("save", {"path": path, "content": self._text(front, body, await self._refs_at(mid, refs or []))})
-        if not d.get("success"):
-            raise ReMeUnavailable("the file was not saved")
+    async def _save(self, mid: str, path: str, front: dict, body: str, refs: list | None, told: str = NOT_KEPT) -> None:
+        text = self._text(front, body, await self._refs_at(mid, refs or []))
+        _done("save", await self._call("save", {"path": path, "content": text}), told)
         self._touched(mid, path)
 
     # ── lifecycle ─────────────────────────────────────────────────────────────────────────────
     async def create(self, mid, memory):
-        await self._call("save", {"path": f"{self._dir(mid)}/{HISTORY}/created.txt", "content": str(memory.get("name") or mid)})
+        _done("save", await self._call("save", {"path": f"{self._dir(mid)}/{HISTORY}/created.txt",
+                                                "content": str(memory.get("name") or mid)}), NOT_KEPT)
 
     async def drop(self, mid):
-        await self._call("delete", {"path": self._dir(mid)})
+        await self._gone(self._dir(mid))
         self._recent.pop(mid, None)
 
     async def count(self, mid):
-        listed = await self._listed(mid)
+        listed, cut = await self._listed(mid)
         n = sum(1 for p in listed if f"/{HISTORY}/" not in p)
-        # a list that came back at the most it was asked for may stop short: the memory holds this many or more
-        return mp.AtLeast(n) if len(listed) >= FILES_MOST else n
+        # a list that may have stopped short: the memory holds this many or more
+        return mp.AtLeast(n) if cut else n
 
     # ── writes ────────────────────────────────────────────────────────────────────────────────
     async def remember(self, mid, record, writer):
@@ -317,34 +429,64 @@ class ReMe(mp.Provider):
         note_id = "hrec_" + uuid.uuid4().hex
         dst = f"{self._dir(mid)}/notes/{note_id}.md"
         moved = await self._call("move", {"src_path": made, "dst_path": dst, "retarget": False})
-        if not moved.get("success"):
-            await self._call("delete", {"path": made})
-            return None
+        if not moved.get("success") or (moved.get("metadata") or {}).get("src_removed") is False:
+            _not_done("move", moved)
+            await self._note_left(made)                     # never left in the folder every memory shares
+            if not moved.get("success"):
+                return None
         metadata = {
             "hr_id": note_id, "hr_type": "note", "hr_version": 1, "hr_status": "active", "hr_written_at": _now(), "hr_writer": writer,
             "hr_refs": [{"rel": "derived_from", "memory_id": mid, "record_id": rid}]}
         if valid_from:
             metadata["hr_valid_from"] = valid_from
-        await self._call("frontmatter_update", {"path": dst, "metadata": metadata})
+        named = await self._call("frontmatter_update", {"path": dst, "metadata": metadata})
+        if not named.get("success"):
+            _not_done("frontmatter_update", named)
+            await self._note_left(dst)                      # a note that doesn't say whose it is isn't kept
+            return None
         self._touched(mid, dst)
         return await self._read(dst)
 
-    async def _keep_version(self, mid: str, rid: str, cur: dict) -> None:
-        kept = await self._kept(mid, rid)
-        kept.append(cur)
-        await self._call("save", {"path": f"{self._dir(mid)}/{HISTORY}/{rid}.json", "content": json.dumps(kept)})
+    async def _note_left(self, path: str) -> None:
+        """A note that could not be placed is deleted. One that stays is logged; it costs the note, not the episode."""
+        d = await self._call("delete", {"path": path})
+        if not d.get("success") and (d.get("metadata") or {}).get("error") != "not found":
+            _not_done("delete", d)
 
-    async def _kept(self, mid: str, rid: str) -> list[dict]:
+    @staticmethod
+    def _same(a: dict, b: dict) -> bool:
+        """The same version of a record: its number and what it says. The number alone doesn't tell, since a damaged one
+        reads as 1. The time is left out: a file without one of its own is dated by when it was last written."""
+        return mp.version_of(a.get("version")) == mp.version_of(b.get("version")) and all(
+            a.get(k) == b.get(k) for k in ("type", "title", "content", "attributes", "references"))
+
+    async def _keep_version(self, mid: str, rid: str, cur: dict) -> None:
+        """The record as it stands, added to its history before it changes. A change that failed after this left the
+        version here already: asking again finds it and writes nothing, so each version is kept once."""
+        kept = await self._kept(mid, rid, NOT_CHANGED)
+        if any(self._same(v, cur) for v in kept):
+            return
+        _done("save", await self._call("save", {"path": f"{self._dir(mid)}/{HISTORY}/{rid}.json",
+                                                "content": json.dumps([*kept, cur])}), NOT_CHANGED)
+
+    async def _kept(self, mid: str, rid: str, told: str = HISTORY_UNREAD) -> list[dict]:
+        """The versions kept for a record: none when it has no history file. One that can't be read is an error, never
+        "none": the next change would write over every version in it."""
         d = await self._call("load", {"path": f"{self._dir(mid)}/{HISTORY}/{rid}.json"})
+        if not d.get("success") and str(d.get("answer") or "") == "Error: file does not exist":
+            return []
         try:
-            kept = json.loads(str(d.get("answer") or "[]")) if d.get("success") else []
+            kept = json.loads(str(_done("load", d, told).get("answer") or "[]"))
         except ValueError:
-            kept = []
-        return kept if isinstance(kept, list) else []
+            kept = None
+        if not isinstance(kept, list) or not all(isinstance(v, dict) for v in kept):
+            print("[memories] reme's history file for a record does not read as one", flush=True)
+            raise mp.MemoryError(503, "memory_unavailable", told)
+        return kept
 
     async def revise(self, mid, rid, patch, writer):
         path = await self._path_of(mid, rid)
-        cur = await self._read(path) if path else None
+        cur = await self._read(path, NOT_CHANGED) if path else None
         if not cur or cur["status"] != "active":
             raise mp.MemoryError(404, "memory_record_not_found", "No such record in this memory.", "record_id")
         await self._keep_version(mid, rid, cur)
@@ -357,31 +499,49 @@ class ReMe(mp.Provider):
         folder = _folder(merged["attributes"])
         new_path = "/".join(x for x in (self._dir(mid), folder, f"{rid}.md") if x)
         if new_path != path:
-            await self._call("move", {"src_path": path, "dst_path": new_path})
-        await self._save(mid, new_path, front, body, merged["references"])
+            # overwrite: an earlier try's copy may be there already, the same record under the same id
+            moved = _done("move", await self._call("move", {"src_path": path, "dst_path": new_path, "overwrite": True}), NOT_CHANGED)
+            if (moved.get("metadata") or {}).get("src_removed") is False:
+                await self._gone(path)                      # or the record would be there twice, once in its old words
+        await self._save(mid, new_path, front, body, merged["references"], NOT_CHANGED)
         return {**self._out(new_path, front, body), "supersedes": cur["version"]}
 
     async def forget(self, mid, rid, writer):
         path = await self._path_of(mid, rid)
-        cur = await self._read(path) if path else None
+        cur = await self._read(path, NOT_FORGOTTEN) if path else None
         if not cur or cur["status"] != "active":
             raise mp.MemoryError(404, "memory_record_not_found", "No such record in this memory.", "record_id")
-        await self._call("frontmatter_update", {"path": path, "metadata": {
-            "hr_status": "forgotten", "hr_forgotten_by": f"{writer.get('kind')}:{writer.get('id')}", "hr_written_at": _now()}})
+        _done("frontmatter_update", await self._call("frontmatter_update", {"path": path, "metadata": {
+            "hr_status": "forgotten", "hr_forgotten_by": f"{writer.get('kind')}:{writer.get('id')}", "hr_written_at": _now()}}), NOT_FORGOTTEN)
         return await self._read(path)
 
     async def erase(self, mid, rids):
+        """Each record's history and conversation go first and the record last: a step that fails leaves the record, so asking
+        again finds it and ends it. What an erase that stopped half way left is taken too, though its record is gone."""
+        ids = [rid for rid in rids if re.fullmatch(r"hrec_[0-9a-f]{32}", rid or "")]
+        listed, cut = await self._listed(mid) if ids else ([], False)
+        at = {p.rsplit("/", 1)[-1][:-3]: p for p in listed if f"/{HISTORY}/" not in p}
+        if cut and any(rid not in at for rid in ids):
+            # the list may have stopped short of it: never said erased, nor its history taken, while the record may stand
+            raise mp.MemoryError(422, "memory_unsupported", TOO_MANY)
         erased = []
-        for rid in rids:
-            path = await self._path_of(mid, rid)
-            if not path:
-                continue
-            d = await self._call("delete", {"path": path})
-            if d.get("success"):
+        for rid in ids:
+            took = [await self._gone(p) for p in (f"{self._dir(mid)}/{HISTORY}/{rid}.json", f"session/dialog/{mid}_{rid}.jsonl",
+                                                  *([at[rid]] if rid in at else []))]
+            if any(took):
                 erased.append(rid)
-                await self._call("delete", {"path": f"{self._dir(mid)}/{HISTORY}/{rid}.json"})
-                await self._call("delete", {"path": f"session/dialog/{mid}_{rid}.jsonl"})
         return {"erased": erased, "unreachable": []}
+
+    async def _gone(self, path: str) -> bool:
+        """The file deleted: True when it was there, False when there was none. ReMe answers 200 with `success` false for a
+        missing file ("not found" in its metadata) and for a delete that failed: the second is an error, never read as gone."""
+        d = await self._call("delete", {"path": path})
+        if d.get("success"):
+            return True
+        if (d.get("metadata") or {}).get("error") == "not found":
+            return False
+        _not_done("delete", d)
+        raise ReMeUnavailable("a file was not deleted")
 
     # ── reads ─────────────────────────────────────────────────────────────────────────────────
     async def get(self, mid, rid, as_of=None):
@@ -397,34 +557,57 @@ class ReMe(mp.Provider):
         head = await self.get(mid, rid)
         if not head:
             raise mp.MemoryError(404, "memory_record_not_found", "No such record in this memory.", "record_id")
-        kept = await self._kept(mid, rid)
+        # a change that failed after its history was written left the version that still stands there: it is the head
+        kept = [v for v in await self._kept(mid, rid) if not self._same(v, head)]
         out = []
         for i, v in enumerate(kept):
             until = kept[i + 1]["time"]["written_at"] if i + 1 < len(kept) else head["time"]["written_at"]
-            out.append({**v, "status": "superseded", "time": {**v["time"], "invalidated_at": until}})
+            out.append({**v, "version": mp.version_of(v.get("version")), "status": "superseded", "time": {**v["time"], "invalidated_at": until}})
         return [*out, head]
 
-    async def _rows(self, mid: str, include_all: bool = False) -> list[dict]:
-        rows = []
-        for p in await self._files(mid):
-            x = await self._read(p)
-            if x and (include_all or x["status"] == "active"):
+    async def _rows(self, mid: str, include_all: bool, degraded: list[str], unread: list[str], what: str = "a list") -> list[dict]:
+        """Every record, newest first. A listing that may have stopped short is said in `degraded`. A record that can't be
+        read is left out, said in `degraded` and its file's name added to `unread`; when none can be read, an error."""
+        rows, broken = [], []
+        listed, cut = await self._listed(mid)
+        if cut:
+            degraded.append(f"reme:capped_at_{len(listed)}_files")
+        files = [p for p in listed if f"/{HISTORY}/" not in p]
+        for p in files:
+            x = await _each(self._read(p, None))
+            if isinstance(x, _Broken):
+                broken.append(x)
+                unread.append(p.rsplit("/", 1)[-1][:-3])
+            elif x and (include_all or x["status"] == "active"):
                 rows.append(x)
+        if broken:
+            _left_out(what, broken, len(files))
+            if len(broken) == len(files):
+                raise mp.MemoryError(503, "memory_unavailable", NOT_READ)
+            degraded.append(f"read:unread:{len(broken)}")
         rows.sort(key=lambda x: str(x["time"]["written_at"] or ""), reverse=True)
         return rows
 
     async def prime(self, mid, budget):
-        rows = [x for x in await self._rows(mid) if x["attributes"].get("standing") is True]
-        return mp.within_budget(rows, budget)
+        said: list[str] = []
+        unread: list[str] = []
+        read = await self._rows(mid, True, said, unread, "a task's standing instructions")
+        out = mp.within_budget([x for x in read if x["status"] == "active" and x["attributes"].get("standing") is True], budget)
+        cut = any(d.startswith("reme:capped_at_") for d in said)          # more may be kept past the listing
+        return {**out, "truncated": out["truncated"] or cut,
+                **({"partial": {"read": len(read), "of": len(read) + len(unread), "unread": len(unread)}} if unread else {})}
 
     async def list(self, mid, req):
         if req.get("as_of"):
             raise mp.MemoryError(422, "memory_unsupported", "This memory's provider does not list a memory as of a past time.")
         at = mp.cursor_at(req)
         types = [t for t in (req.get("types") or []) if t]
-        rows = [x for x in await self._rows(mid, req.get("include") == "all") if not types or x["type"] in types]
+        degraded: list[str] = []
+        unread: list[str] = []
+        rows = [x for x in await self._rows(mid, req.get("include") == "all", degraded, unread) if not types or x["type"] in types]
         size = int(req.get("limit") or 50)
-        return {"records": rows[at:at + size], "next": str(at + size) if at + size < len(rows) else None}
+        return {"records": rows[at:at + size], "next": str(at + size) if at + size < len(rows) else None,
+                **({"unread": mp.unread_of(unread)} if unread else {}), **({"degraded": degraded} if degraded else {})}
 
     async def recall(self, mid, req):
         degraded: list[str] = []
@@ -440,10 +623,10 @@ class ReMe(mp.Provider):
         def keep(x: dict) -> bool:
             return x["status"] == "active" and (not types or x["type"] in types) and all(mp.matches(x, f) for f in later)
         if not query and not text:
-            rows = [x for x in await self._rows(mid) if keep(x)]
+            rows = [x for x in await self._rows(mid, False, degraded, []) if keep(x)]
             return {"results": [{"record": x, "memory_id": mid, "score": 1.0, "why": ["filters"]} for x in rows[:limit]], "degraded": degraded, "abstain": False}
         asked = f"{query} {text}".strip()
-        d = await self._call("search", {"query": asked, "limit": max(limit * 5, SEARCH_WIDTH)})
+        d = _done("search", await self._call("search", {"query": asked, "limit": max(limit * 5, SEARCH_WIDTH)}), NOT_READ)
         meta = d.get("metadata") or {}
         # its `hybrid` count is false when only vectors matched, so that isn't what says words. A server with
         # embeddings that found words and no vectors had them fail for this search.
@@ -451,14 +634,17 @@ class ReMe(mp.Provider):
         if query and not n.get("vector") and (n.get("keyword") or not self.by_meaning):
             degraded.append("query:searched_as_words")
         prefix = self._dir(mid) + "/"
-        results, seen = [], set()
+        results, seen, broken, tried = [], set(), [], 0
         for hit in meta.get("results") or []:
             p = str(hit.get("path") or "")
             if not p.startswith(prefix) or f"/{HISTORY}/" in p or p in seen:
                 continue                     # another memory's file: the server's search has no folder scope
             seen.add(p)
-            x = await self._read(p)
-            if x and keep(x):
+            x = await _each(self._read(p, None))
+            tried += 1
+            if isinstance(x, _Broken):
+                broken.append(x)
+            elif x and keep(x):
                 scores = hit.get("scores") or {}
                 results.append({"record": x, "memory_id": mid, "score": scores.get("score"),
                                 "why": [w for w, on in (("text", scores.get("keyword")), ("query", scores.get("vector")), ("filters", later)) if on] or ["text"]})
@@ -468,12 +654,20 @@ class ReMe(mp.Provider):
         for at, p in self._recent.get(mid, []):
             if now - at >= RECENT_S or p in seen:
                 continue
-            x = await self._read(p)
-            if x and keep(x) and words:
+            x = await _each(self._read(p, None))
+            tried += 1
+            if isinstance(x, _Broken):
+                broken.append(x)
+            elif x and keep(x) and words:
                 said = mp.record_words(x).lower()
                 hits = sum(1 for w in words if w in said)
                 if hits:
                     seen.add(p)
                     results.append({"record": x, "memory_id": mid, "score": hits / len(words), "why": ["text"]})
+        if broken:
+            _left_out("a search", broken, tried)
+            if len(broken) == tried:
+                raise mp.MemoryError(503, "memory_unavailable", NOT_READ)
+            degraded.append(f"read:unread:{len(broken)}")
         results.sort(key=lambda r: -(r.get("score") or 0))
         return {"results": results[:limit], "degraded": degraded, "abstain": False}

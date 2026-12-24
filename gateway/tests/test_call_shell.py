@@ -45,8 +45,8 @@ def test_a_calls_command_is_held_to_the_calls_ceiling_and_what_is_left_of_the_ca
 
 def test_a_setup_disables_it_by_its_own_name_and_the_note_says_why_it_is_not_offered():
     assert cs.disabled(["run_command"]) and cs.disabled([" run_command "]) and not cs.disabled(["mcp__x__run", None])
-    assert cs.note(cs.NO_CONFINEMENT) == ("_Note: the run_command tool was not offered on this call: this instance "
-                                          "cannot keep a command off the network, so it runs no commands._")
+    assert cs.note(cs.NO_CONFINEMENT) == ("_Note: the run_command tool was not offered on this call: commands are "
+                                          "not run here, because they could not be kept off the network._")
     assert cs.note("") == ""
 
 

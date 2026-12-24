@@ -1,12 +1,14 @@
 # Mem0's server, built as its repository builds it (server/Dockerfile at the pinned commit, given to this build as the
 # `mem0` context), with what its entity linking needs and one read-only route.
+#  - mem0ai at one version: the release the server at that commit goes with (its pyproject.toml). requirements.txt takes any
+#    newer one, and the gateway relies on how this one lists, scopes and updates (gateway/memory_mem0.py).
 #  - spaCy and its English model: without them Mem0 extracts no entities, links no facts, and its search gets no
 #    boost from them (the server image as shipped has neither).
 #  - hr_entities.py: GET /hr/entities, the entities and the facts each is linked to, so a memory's graph can be drawn.
 FROM python:3.12-slim
 WORKDIR /app
 COPY --from=mem0 requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+RUN pip install --no-cache-dir -r requirements.txt "mem0ai==2.2.1"
 COPY --from=mem0 . .
 RUN pip install --no-cache-dir "spacy>=3.7,<4" && python -m spacy download en_core_web_sm
 COPY hr_entities.py routers/hr_entities.py

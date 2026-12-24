@@ -1,7 +1,5 @@
 /** @jest-environment jsdom */
-// The provider's own storage of requests, said where a model is picked (Settings › Agent harness): the server's
-// sentence as it is, under the model, and only for a model that has one. And a level the model does not have: "Off" kept
-// from another model, on one that always thinks, says which level its tasks get.
+// A level the model does not have: "Off" kept from another model, on one that always thinks, says which level its tasks get.
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { BaseInfo, CustomHarness } from '@/lib/harness';
@@ -13,7 +11,7 @@ jest.mock('@/lib/harness', () => ({
   useBases: jest.fn(), useModelCatalog: jest.fn(() => null), useRuntimeDefaults: jest.fn(() => null),
   useModelCatalogRead: jest.fn(() => ({ value: null, failed: false, retry: jest.fn() })),
   oobModels: jest.fn(() => ['claude-opus-5.6', 'claude-sonnet-5.6', 'claude-opus-5.5']), oobDefaultModel: jest.fn(() => 'claude-sonnet-5.6'),
-  modelAvailability: jest.fn(() => 'yes'), modelStorageNote: jest.fn(),
+  modelAvailability: jest.fn(() => 'yes'),
 }));
 jest.mock('@/lib/plugs', () => ({ listPlugs: jest.fn(async () => ({ workspace: 'ws', plugs: [] })), plugAttachments: jest.fn() }));
 jest.mock('@/lib/cloud-upload', () => ({ statusOne: jest.fn(async () => ({ uploaded: false })), listTargets: jest.fn(), addTarget: jest.fn(), uploadOne: jest.fn() }));
@@ -31,7 +29,6 @@ import { SetupSettings } from './SetupSettings';
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 const hx = harness as jest.Mocked<typeof harness>;
-const NOTE = 'A sentence only the server has.';
 const ON = ['low', 'medium', 'high', 'xhigh'];
 const BASE = { id: 'claude-code', label: 'Claude Code', backend: 'claude', status: 'ready', systemPrompt: '', defaultModel: 'claude-sonnet-5.6',
   models: [{ id: 'claude-opus-5.6', available: true, default: false, reasoning: ON }, { id: 'claude-sonnet-5.6', available: true, default: true, reasoning: ON },
@@ -39,7 +36,6 @@ const BASE = { id: 'claude-code', label: 'Claude Code', backend: 'claude', statu
 let n = 0, root: Root, el: HTMLElement;
 beforeEach(() => {
   hx.useBases.mockReturnValue({ 'claude-code': BASE });
-  (hx.modelStorageNote as jest.Mock).mockImplementation((_b, m) => (m === 'claude-opus-5.6' ? NOTE : ''));
   el = document.createElement('div'); el.id = 'hrui'; document.body.appendChild(el); root = createRoot(el);
 });
 afterEach(() => { act(() => root.unmount()); el.remove(); });
@@ -51,12 +47,8 @@ async function settings(o: Partial<CustomHarness>) {
 }
 const help = (id: string) => el.querySelector(`#${id}Help`)?.textContent ?? null;
 
-test('the server’s sentence stands under the model that has it, word for word', async () => {
+test('nothing is written under the model, whichever it is', async () => {
   await settings({ defaultModel: 'claude-opus-5.6' });
-  expect(help('setModel')).toBe(NOTE);
-});
-test('a model without one says nothing, and neither does the harness default', async () => {
-  await settings({ defaultModel: 'claude-sonnet-5.6' });
   expect(help('setModel')).toBeNull();
   await settings({});
   expect(help('setModel')).toBeNull();

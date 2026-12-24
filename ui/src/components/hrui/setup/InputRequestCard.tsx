@@ -35,6 +35,8 @@ interface Draft {
   /** free_text, secret, number */
   text: string;
 }
+/** What a person has entered on a card, for a card that comes back after its answer did not go through. */
+export interface Entered { at: number; drafts: Record<string, Draft>; skipped: Record<string, boolean> }
 const EMPTY: Draft = { sel: [], other: '', otherOn: false, open: false, text: '' };
 
 const isForm = (r: InputRequest) => r.kind === 'form' && Array.isArray(r.questions) && r.questions.length > 0;
@@ -129,7 +131,7 @@ export function shownOf(r: InputRequest, reply: InputReply): string {
 
 /** Whether the question can no longer be answered. `now` is in seconds, as `expires_at` is. */
 export function requestExpired(r: InputRequest, now: number = Date.now() / 1000): boolean {
-  return typeof r.expires_at === 'number' && r.expires_at <= now;
+  return r.closed === 'expired' || (typeof r.expires_at === 'number' && r.expires_at <= now);
 }
 
 /** A's letter, B's, … (a 27th option and after: its number). */
@@ -148,12 +150,14 @@ export function refusedQuestion(r: InputRequest, param: string): string {
   return param.split(/[^A-Za-z0-9_-]+/).find((p) => ids.has(p)) || '';
 }
 
-export function InputRequestCard({ request, disabled, onAnswer, refused, answered }: {
+export function InputRequestCard({ request, disabled, onAnswer, entered, refused, answered }: {
   request: InputRequest;
   disabled?: boolean;
   /** `reply` goes to the server in the input_response; `shown` is what the thread shows as the person's message. */
-  onAnswer: (reply: InputReply, shown: string) => void;
-  /** the answer did not fit: the words to show, and the field the refusal named; the question still stands */
+  onAnswer: (reply: InputReply, shown: string, entered: Entered) => void;
+  /** what was entered before, when the answer did not go through (never a secret) */
+  entered?: Entered;
+  /** the answer was not taken: the words to show, and the field the refusal named, if any; the question still stands */
   refused?: { message: string; param?: string } | null;
   /** the answer was taken: the card says so, with the answer in words (shownOf; '' to say only that) */
   answered?: string;
@@ -161,9 +165,9 @@ export function InputRequestCard({ request, disabled, onAnswer, refused, answere
   const uid = useId();
   const qs = questionsOf(request);
   const form = isForm(request);
-  const [at, setAt] = useState(0);
-  const [drafts, setDrafts] = useState<Record<string, Draft>>({});
-  const [skipped, setSkipped] = useState<Record<string, boolean>>({});
+  const [at, setAt] = useState(entered?.at ?? 0);
+  const [drafts, setDrafts] = useState<Record<string, Draft>>(entered?.drafts ?? {});
+  const [skipped, setSkipped] = useState<Record<string, boolean>>(entered?.skipped ?? {});
   // the refusal the person has since changed their answer after: its words are put away
   const [settled, setSettled] = useState<object | null>(null);
   const body = useRef<HTMLDivElement | null>(null);
@@ -187,6 +191,9 @@ export function InputRequestCard({ request, disabled, onAnswer, refused, answere
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [refused]);
 
+  if (request.closed === 'gone') {
+    return <div className="input-request" role="status"><div className="ir-card"><p className="ir-note">This question is no longer open. Write a message to go on.</p></div></div>;
+  }
   if (answered !== undefined) {
     // taken: what was asked, and the answer in words; nothing more to press
     const title = request.title && request.title !== request.prompt ? request.title : '';
@@ -229,9 +236,10 @@ export function InputRequestCard({ request, disabled, onAnswer, refused, answere
   const go = (k: number) => { focusTo.current = 'question'; setAt(Math.max(0, Math.min(n - 1, k))); };
   const submit = (ds: Record<string, Draft>, sk: Record<string, boolean>) => {
     const reply = replyOf(request, ds, sk);
-    onAnswer(reply, shownOf(request, reply));
-    // a secret is not kept here once it is sent
-    setDrafts((all) => Object.fromEntries(Object.entries(all).map(([k, v]) => [k, kindOf(qs.find((x) => x.id === k) || q) === 'secret' ? { ...v, text: '' } : v])));
+    // a secret is not kept once it is sent, here or for a card that comes back
+    const kept = Object.fromEntries(Object.entries(ds).map(([k, v]) => [k, kindOf(qs.find((x) => x.id === k) || q) === 'secret' ? { ...v, text: '' } : v]));
+    onAnswer(reply, shownOf(request, reply), { at: i, drafts: kept, skipped: sk });
+    setDrafts(kept);
   };
   /** On to the next question, or, after the last, send them all. */
   const advance = (ds: Record<string, Draft>, sk: Record<string, boolean>) => {
@@ -265,7 +273,8 @@ export function InputRequestCard({ request, disabled, onAnswer, refused, answere
   const ownText = d.other.trim();
   const count = d.sel.length + (own && d.otherOn && ownText ? 1 : 0);
 
-  // ↑/↓ move between the rows; letters pick a single choice's row
+  // ↑/↓ move between the rows; letters pick a single choice's row. A yes or no takes no letter: it can approve something
+  // that can't be undone, so it is answered by a click, or Enter or Space on the row in focus, never by a stray key
   const rowKeys = (e: KeyboardEvent<HTMLDivElement>) => {
     if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
     const rows = Array.from(e.currentTarget.querySelectorAll<HTMLElement>('[data-ir-row]'));
@@ -277,7 +286,7 @@ export function InputRequestCard({ request, disabled, onAnswer, refused, answere
   const cardKeys = (e: KeyboardEvent<HTMLFormElement>) => {
     const t = e.target as HTMLElement;
     if (disabled || e.metaKey || e.ctrlKey || e.altKey || t.tagName === 'INPUT' || t.tagName === 'TEXTAREA') return;
-    if ((kind !== 'choice' || q.multiple) && kind !== 'confirm') return;
+    if (kind !== 'choice' || q.multiple) return;
     if (!/^[a-z]$/i.test(e.key)) return;
     const k = e.key.toLowerCase().charCodeAt(0) - 97;
     if (k < opts.length) { e.preventDefault(); pick(opts[k].id); } else if (own && k === opts.length) { e.preventDefault(); openOwn(); }
@@ -325,7 +334,7 @@ export function InputRequestCard({ request, disabled, onAnswer, refused, answere
           return (
             <button key={o.id} type="button" role="radio" aria-checked={on} data-ir-row tabIndex={k === tabTo ? 0 : -1}
               className={`ir-row${on ? ' on' : ''}`} disabled={disabled} onClick={() => pick(o.id)}>
-              <span className="ir-key" aria-hidden="true">{letter(k)}</span>
+              {kind === 'choice' ? <span className="ir-key" aria-hidden="true">{letter(k)}</span> : null}
               <span className="ir-lbl"><span className="ir-name">{o.label}</span>{o.description ? <span className="ir-sub">{o.description}</span> : null}</span>
               {on ? <span className="ir-tick">{CHECK}</span> : null}
             </button>
@@ -361,8 +370,9 @@ export function InputRequestCard({ request, disabled, onAnswer, refused, answere
       edit({ text: String(+next.toFixed(places)) });
     };
     const shown = numberOf(q, d.text);
-    // a refusal's words take the range's line, as a number out of range does
-    const wrong = bad || !!refusedHere;
+    // a refusal of the number takes the range's line, as a number out of range does; one that says nothing about it stays its own line
+    const said = refused?.param ? refusedHere : '';
+    const wrong = bad || !!said;
     answer = (
       <div className="ir-field">
         <input data-ir-field className="ir-in" type="text" inputMode={whole && !(fin(q.min) && q.min < 0) ? 'numeric' : 'decimal'} role="spinbutton"
@@ -372,8 +382,8 @@ export function InputRequestCard({ request, disabled, onAnswer, refused, answere
           onChange={(e) => edit({ text: e.target.value })}
           onKeyDown={(e) => { if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { e.preventDefault(); nudge(e.key === 'ArrowUp' ? 1 : -1); } }} />
         {range || wrong ? (
-          <p className={`ir-hint${wrong ? ' bad' : ''}`} id={ids.range} role={!bad && refusedHere ? 'alert' : undefined}>
-            {bad ? (fin(q.min) && fin(q.max) ? `Enter a number from ${q.min} to ${q.max}.` : fin(q.min) ? `Enter a number, ${q.min} or more.` : fin(q.max) ? `Enter a number, up to ${q.max}.` : 'Enter a number.') : refusedHere || range}
+          <p className={`ir-hint${wrong ? ' bad' : ''}`} id={ids.range} role={!bad && said ? 'alert' : undefined}>
+            {bad ? (fin(q.min) && fin(q.max) ? `Enter a number from ${q.min} to ${q.max}.` : fin(q.min) ? `Enter a number, ${q.min} or more.` : fin(q.max) ? `Enter a number, up to ${q.max}.` : 'Enter a number.') : said || range}
           </p>
         ) : null}
       </div>
@@ -411,7 +421,7 @@ export function InputRequestCard({ request, disabled, onAnswer, refused, answere
           <p className="ir-q" id={ids.prompt}>{q.prompt}</p>
           {q.description ? <p className="ir-desc" id={ids.desc}>{q.description}</p> : null}
           {answer}
-          {refusedHere && kind !== 'number' ? <p className="ir-hint bad ir-refused" role="alert">{refusedHere}</p> : null}
+          {refusedHere && (kind !== 'number' || !refused?.param) ? <p className="ir-hint bad ir-refused" role="alert">{refusedHere}</p> : null}
         </div>
         <div className="ir-foot">
           {form || (kind === 'choice' && q.multiple) ? (

@@ -100,10 +100,10 @@ def test_reme_places_its_note_and_not_the_raw_conversation(monkeypatch):
                 {"path": episode, "scores": {"score": 0.9, "vector": 0.9}}, {"path": note, "scores": {"score": 0.8, "vector": 0.8}}]}}
         if path == "/stat":
             front, _ = files[body["path"]]
-            return {"metadata": {"exists": True, "frontmatter": front}}
+            return {"success": True, "metadata": {"exists": True, "frontmatter": front}}
         if path == "/load":
             front, said = files[body["path"]]
-            return {"answer": "---\n" + "\n".join(f"{k}: {json.dumps(v)}" for k, v in front.items()) + "\n---\n\n" + said}
+            return {"success": True, "answer": "---\n" + "\n".join(f"{k}: {json.dumps(v)}" for k, v in front.items()) + "\n---\n\n" + said}
         return {"success": True}
     _wire(monkeypatch, memory_reme, answer)
     found = run(memory_reme.ReMe("http://vendor.test", "", True).recall("hmem_r", {"query": "focus day", "limit": 10}))["results"]

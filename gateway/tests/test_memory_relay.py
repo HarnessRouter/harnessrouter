@@ -214,6 +214,25 @@ def test_a_credential_outlives_a_restart_that_makes_a_new_internal_key(relay, mo
     assert _embed(c, s["credential"]).status_code == 401
 
 
+def test_a_refused_credential_says_why_once_and_then_counts(relay, monkeypatch, capsys):
+    c, service, _sent, _keys = relay
+    monkeypatch.setattr(gw, "_MEMORY_RELAY_REFUSED", {})
+    good, gone = service(), service()
+    c.post(f"/v1/memory-services/{gone['id']}/revoke", headers={"x-harness-internal": "k-test"})
+    forged = memory_relay.mint(b"another-key", good["id"])
+    unknown = memory_relay.mint(gw._memory_relay_key(), "msvc_" + "0" * 16)
+    for tok in (forged, forged, forged, unknown, gone["credential"]):
+        assert _embed(c, tok).status_code == 401
+    gw._MEMORY_RELAY_REFUSED["signature"][0] -= 601
+    assert _embed(c, forged).status_code == 401
+    assert _embed(c, good["credential"]).status_code == 200
+    out = capsys.readouterr().out
+    assert [x.split("refused credential ")[1] for x in out.splitlines() if "refused credential" in x] == [
+        "why=signature vendor=- calls=1", "why=unknown vendor=- calls=1", "why=withdrawn vendor=hindsight calls=1",
+        "why=signature vendor=- calls=3"]
+    assert "hrm_" not in out
+
+
 def test_a_credential_signed_with_the_internal_key_is_not_one(relay):
     c, service, sent, _keys = relay
     s = service()

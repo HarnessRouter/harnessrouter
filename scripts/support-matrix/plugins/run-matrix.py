@@ -57,7 +57,7 @@ BASES = ["claude-code", "codex", "hermes", "goose", "gemini", "qwen", "opencode"
          # natively; dcode reads the claude-shaped config, which
          # carries all three. No remote column has been measured on any of them against a live
          # server yet — that is what this dimension is for.
-         "vibe", "docker-agent", "fast-agent", "dcode", "roder",
+         "vibe", "docker-agent", "fast-agent", "dcode",
          # Z Code's config takes stdio, http and sse natively (its mcp.servers schema is a
          # discriminated union of exactly those three), so none of its columns is bridged. All five
          # columns ran against a live server on 2026-12-05 and all five passed, the remote pair

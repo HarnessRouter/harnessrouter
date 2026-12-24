@@ -399,7 +399,8 @@ The answers:
 - A form is answered with `answers`, an object from question `id` to answer. A question left out, or
   given `null`, was **skipped**, and `answers: {}` skips them all. A plain-string `answer` to a form is
   the person's reply in their own words to the whole set, so a client that does not render forms
-  can still answer one.
+  can still answer one. A form with a `secret` question is not answered this way: the words would
+  reach the conversation with the secret in them, so a server refuses them (`422`, below).
 - A single question may be answered `null`: it was skipped.
 - On a `multiple` choice, the answer is an array of option ids. With `allow_other` it may also hold,
   at most once, the person's own words.

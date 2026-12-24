@@ -87,14 +87,13 @@ import yaml
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel
 
 import environments   # the read-only project layer a turn may name (runner/environments.py)
 import reasoning      # how much a model thinks on a turn: levels and what sets them (runner/reasoning.py)
 import tracecontext   # the caller's W3C trace context: its checks and a child for the relay (#473)
 import ask_user_mcp   # the `ask_user` tool a base asks the person through, and what its arguments mean (#476)
-import roder_backend   # Roder's app-server base: its builder, tool table and stream (runner/roder_backend.py)
 import realtime_backend   # the realtime base: its builder, its one-call relay route and its session probe (runner/realtime_backend.py)
 import realtime_shell   # run_command on the realtime base: one command in the task's sandbox (runner/realtime_shell.py)
 import vimax_backend   # the vimax base: its builder and its session probe (runner/vimax_backend.py)
@@ -2061,13 +2060,7 @@ HARNESS_STATE = ".harness"
 # 20 s. The CLI home is already out of the workspace's own git history (see _git_ensure), so the tar
 # is the one place these travelled.
 _REBUILT_CACHES = (".harness/home/.omp/natives", ".harness/home/.codex/.tmp", ".harness/home/.cache/pkg",
-                   # Roder 0.4.8 under RODER_DATA_DIR (.harness/roder): its code index of the workspace
-                   # (code-index/<workspace hash>/code-index.sqlite3, extension-host context.rs), the
-                   # tool and skill discovery catalog it writes at every start (discovery/,
-                   # roder-tools discovery.rs) and its provider models cache (models-cache.json,
-                   # openai-responses provider.rs). Each is made again when missing. NOT here: its
-                   # threads (the conversation), memory/ and knowledge/ (what the agent saved), and
-                   # threads/discovery-state (a thread's promoted tools).
+                   # Roder, a base until 0.46.9: what a workspace it ran in may still hold of its caches
                    ".harness/roder/code-index", ".harness/roder/discovery", ".harness/roder/models-cache.json",
                    # Z Code under $HOME/.zcode: its own JSONL log and the v2 runtime scratch it
                    # writes at every start (both observed being created on a run whose turn then
@@ -2079,7 +2072,9 @@ _REBUILT_CACHES = (".harness/home/.omp/natives", ".harness/home/.codex/.tmp", ".
 # Persist conversation transcripts ($HOME -> .harness/home: ~/.claude/projects, ~/.codex/sessions)
 # so --resume survives sandbox recycling — but NEVER persist credentials inside them.
 CHECKPOINT_EXCLUDE = [*(f"./{c}" for c in _REBUILT_CACHES),
+                      # Roder, a base until 0.46.9: a workspace it ran in may still hold its sign-in and config
                       "./.harness/roder/auth", "./.harness/roder/config.toml",
+                      "./.harness/ask",      # a question's record is its own turn's (_ask_record_path)
                       "./tmp", "./.gcp-sa.json", "./.codex", "./.credentials.json",
                       "./.harness/claude/.credentials.json",
                       "./.harness/home/.claude/.credentials.json",
@@ -2356,15 +2351,14 @@ def _git(ws: str, *args: str, check: bool = False, env: dict | None = None) -> s
 
 # Config the runner rewrites every turn and that can carry MCP credentials (see CHECKPOINT_EXCLUDE).
 _PER_TURN_CONFIG = (".harness/opencode.json", ".harness/kilo.json", ".harness/mcp.json",
-                    ".harness/mcp-bridge/")
+                    ".harness/mcp-bridge/", ".harness/ask/")
 # A base's own state directory outside the CLI home, which it rewrites on every turn (see
 # _git_ensure). Not in the checkpoint repo; in the tar like .harness/home.
 _STATE_DIRS = (".harness/nanobot/", ".harness/opensquilla/", ".harness/goose/", ".harness/zeroclaw/",
-               # Roder's store: its threads, SQLite stores (analytics, memory, the code index) and
-               # discovery catalog change on every turn, as goose's do
+               # Roder, a base until 0.46.9: a workspace it ran in still holds its store
                ".harness/roder/",
                # jiuwenswarm's data dir: its session store, its memory and its per-run diagnostic
-               # logs are rewritten every turn, as goose's and roder's are
+               # logs are rewritten every turn, as goose's are
                ".harness/jiuwenswarm/")
 
 
@@ -2430,6 +2424,7 @@ def _write_gitignore(gi: pathlib.Path) -> None:
         ".harness/agentzero/base/usr/.env", ".harness/agentzero/base/usr/secrets.env",
         *_PER_TURN_CONFIG,
         # this batch — the same files CHECKPOINT_EXCLUDE drops from the tarball
+        # Roder, a base until 0.46.9: a workspace it ran in may still hold its sign-in and config
         ".harness/roder/auth/", ".harness/roder/config.toml",
         ".harness/home/.jcode/auth.json", ".harness/home/.jcode/credentials.json",
         ".harness/home/.config/jcode/",
@@ -2997,9 +2992,6 @@ def _write_skills(cwd: str, skills: list[dict], backend: str = "claude") -> list
         # us here too — one directory, named in mimo.json.
         rootrels = [".harness/skills"]
         entryroot = ".harness/skills"
-    elif backend == "roder":
-        rootrels = [".harness/home/.codex/skills"]
-        entryroot = ".harness/home/.codex/skills"
     elif backend == "jcode":
         # ~/.jcode/skills/<name>/SKILL.md — jcode's GLOBAL skills root (tool/skill.rs names it
         # first), and $HOME is already <cwd>/.harness/home, so this is both inside a loader path
@@ -3555,8 +3547,45 @@ _HERMES_CHECK_SECTION = [
     "asked about them. If something still does not work, say what, in terms of their work.", ""]
 
 
+# Files a person's project may have that a base reads INSTEAD of the AGENTS.md beside them, first one first. Read in the
+# pinned packages: Hermes loads one project file only (agent/prompt_builder.py), Pi takes the first name it finds in a folder
+# (resource-loader.js), OpenHands keeps the first of the files it calls "agents", in name order (skills/utils.py).
+_OUTRANKING_DOCS = {
+    "hermes": (".hermes.md", "HERMES.md"),
+    "pi": ("AGENTS.override.md",),
+    "openhands": ("AGENT.MD", "AGENT.md", "AGENTS.MD"),
+}
+# omp takes one file per folder, and each of these before the folder's AGENTS.md. Its own home's AGENTS.md is read beside
+# whichever it takes, so that is where the harness's instructions go when one of these is there.
+_OMP_OUTRANKING = (".omp/AGENTS.md", ".claude/CLAUDE.md", ".agent/AGENTS.md", ".agents/AGENTS.md", ".gemini/GEMINI.md",
+                   ".github/copilot-instructions.md")
+
+
+def _omp_home_doc(cwd: str) -> pathlib.Path:
+    return pathlib.Path(cwd) / ".harness" / "home" / ".omp" / "agent" / "AGENTS.md"
+
+
+def _outranking_doc(cwd: str, backend: str) -> str:
+    """The workspace's own file that this base reads instead of AGENTS.md, by its exact name, or ""."""
+    names = _OUTRANKING_DOCS.get(backend)
+    if not names:
+        return ""
+    with _fs_as(_session_uid(cwd)):          # looked at as the session, as the file is then written
+        try:
+            there = set(os.listdir(cwd))
+        except OSError:
+            return ""
+        return next((n for n in names if n in there and os.path.isfile(os.path.join(cwd, n))), "")
+
+
+def _omp_outranked(cwd: str) -> bool:
+    with _fs_as(_session_uid(cwd)):
+        return any(os.path.isfile(os.path.join(cwd, n)) for n in _OMP_OUTRANKING)
+
+
 def _agent_doc_path(cwd: str, backend: str) -> pathlib.Path:
-    """The agent's instruction file: AGENTS.md for Codex, Hermes, Pi, dsh and opencode (all read
+    """Where the workspace has a file of its own that the base reads instead (_OUTRANKING_DOCS), that one; for omp its home's
+    AGENTS.md then (_OMP_OUTRANKING). Otherwise the agent's instruction file: AGENTS.md for Codex, Hermes, Pi, dsh and opencode (all read
     AGENTS.md from the cwd — pi as a context file before its trust gate, dsh via its
     dsh-agent-instructions workspace loader, opencode via instruction-context.ts, whose discovery
     targets are literally ["AGENTS.md"]), CLAUDE.md for Claude Code.
@@ -3595,7 +3624,9 @@ def _agent_doc_path(cwd: str, backend: str) -> pathlib.Path:
         # vibe's user-level instructions, $VIBE_HOME/AGENTS.md, which it reads in any folder. In the workspace it reads none
         # (_build_vibe).
         return _vibe_home(cwd) / "AGENTS.md"
-    return pathlib.Path(cwd) / (
+    if backend == "omp" and _omp_outranked(cwd):
+        return _omp_home_doc(cwd)
+    return pathlib.Path(cwd) / (_outranking_doc(cwd, backend) or (
         # goose reads AGENTS.md natively and first: its default context-file list is
         # ["AGENTS.md", ".goosehints"], overridable only via CONTEXT_FILE_NAMES.
         # kimi reads AGENTS.md and nothing else (no KIMI.md, no CLAUDE.md - grepped the whole
@@ -3640,7 +3671,7 @@ def _agent_doc_path(cwd: str, backend: str) -> pathlib.Path:
                                    # fast-agent has no instruction-file convention at all: the
                                    # file the runner writes is passed as the agent's instruction
                                    # with -i, which is aider's arrangement, so the name is ours.
-                                   "fast-agent", "roder",
+                                   "fast-agent",
                                    # Z Code's own context-source list is literally ["AGENTS.md"],
                                    # walked from the workspace up to the git root (with
                                    # <ws>/.zcode/AGENTS.md and $HOME/.zcode/AGENTS.md beside it).
@@ -3668,7 +3699,7 @@ def _agent_doc_path(cwd: str, backend: str) -> pathlib.Path:
         # DESCRIPTION, not in that tuple. Measured from a turn's own request bytes: a token written
         # in this file was in the system prompt.
         else "JIUWENSWARM.md" if backend == "jiuwenswarm"
-        else "CLAUDE.md")
+        else "CLAUDE.md"))
 
 
 # The largest instruction file a changed-instructions note carries. The note rides in the CLI's argv
@@ -3714,6 +3745,12 @@ _KNOWN_MORE = "(More was found than is placed here: `memory_recall` finds it.)"
 # before it, so the file with the block and the file without it compare the same.
 _KNOWN_BLOCK = re.compile(r"(?:\n+|^)(?:" + "|".join(re.escape(h) for h in _KNOWN_HEADS) + ")" + re.escape(_KNOWN_OPEN)
                           + r".*?" + re.escape(_KNOWN_CLOSE) + r"(?:\n" + re.escape(_KNOWN_MORE) + r")?(?=\n|$)", re.S)
+
+
+# Under the instructions in a changed-instructions note, when the workspace has some of its own. The note replaces the copy
+# the conversation started with, and that copy had both.
+_OWN_TEXT_POINTER = ("\nThe workspace's own AGENTS.md has text of its own as well, which is not repeated here. It ranks below "
+                     "the instructions above. Read it in AGENTS.md in the workspace before you go on.\n")
 
 
 def _doc_without_recall(text: str | None) -> str | None:
@@ -3779,40 +3816,282 @@ def _compose_agent_doc(cwd: str, backend: str, agent_doc: str | None, skills_met
 
 _WS_AGENTS_BEGIN = "\n<!-- workspace-agents:begin -->\n"
 _WS_AGENTS_MAX = 64 * 1024
+_DOC_MAX = 4 * 1024 * 1024           # the most the runner, which serves every session, reads of an instruction file
 # The bases that read no instruction file in the workspace themselves, as they are started here.
 _WS_AGENTS_AS_TEXT = frozenset({"grok", "codex"})
+# What aider's builder adds under the file (_build_aider), so that the next turn can tell it from the person's text.
+_AIDER_NOTES_BEGIN, _AIDER_NOTES_END = "\n<!-- harness-aider:begin -->\n", "\n<!-- harness-aider:end -->\n"
+_AIDER_NOTES = re.compile(re.escape(_AIDER_NOTES_BEGIN) + r".*?" + re.escape(_AIDER_NOTES_END), re.S)
+_AIDER_NOTES_HEAD = "\n## How this workspace works for you\n"
+
+
+def _ws_agents_head(name: str) -> str:
+    """What stands between the harness's instructions and the workspace's own."""
+    return f"{_WS_AGENTS_BEGIN}## The workspace's own {name}\n\n"
+
+
+def _doc_text(p: pathlib.Path) -> str | None:
+    """An instruction file as it is, byte for byte (one that is not UTF-8 included); None when there is none. Anything else
+    there raises, and so does a file of _DOC_MAX or more, of which no more than that is read."""
+    try:
+        fd = os.open(p, os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC)      # a pipe with nobody at the other end doesn't wait
+    except FileNotFoundError:
+        return None
+    with os.fdopen(fd, "rb") as f:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise OSError(f"{p.name} is not a file")
+        raw = f.read(_DOC_MAX) if st.st_size < _DOC_MAX else None
+    if raw is None or len(raw) == _DOC_MAX:                               # it may have grown since
+        raise OSError(f"{p.name} is over {_DOC_MAX // 1024 ** 2} MB")
+    return raw.decode("utf-8", "surrogateescape")
+
+
+def _doc_put(p: pathlib.Path, text: str) -> None:
+    """Write the file whole or not at all: it may hold a person's text."""
+    real = pathlib.Path(os.path.realpath(p))
+    fd, tmp = tempfile.mkstemp(prefix=".agent-doc-", dir=real.parent)
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(text.encode("utf-8", "surrogateescape"))
+        os.chmod(tmp, stat.S_IMODE(os.stat(real).st_mode) | 0o600 if real.exists() else 0o644)
+        os.replace(tmp, real)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp)
+        raise
+
+
+def _set_aside(p: pathlib.Path) -> pathlib.Path:
+    """Move what stands at a name the runner has to write, unread and whatever it is, to a free name beside it."""
+    for n in range(1, 100):
+        to = p.with_name(f"{p.stem}.aside{'' if n == 1 else f'-{n}'}{p.suffix}")
+        if not os.path.lexists(to):
+            os.rename(p, to)
+            return to
+    raise OSError(f"no free name beside {p.name}")
+
+
+def _doc_record_path(cwd: str, name: str) -> pathlib.Path:
+    """What the runner wrote into the workspace's instruction file last, to tell it from what the person wrote there."""
+    return pathlib.Path(cwd) / ".harness" / "agent-doc" / f"{name}.json"
+
+
+def _doc_record(cwd: str, name: str) -> dict:
+    try:
+        rec = json.loads(_doc_text(_doc_record_path(cwd, name)) or "{}")
+    except (OSError, ValueError):
+        return {}
+    ours = rec.get("ours") if isinstance(rec, dict) else None
+    if not isinstance(ours, list) or not all(isinstance(x, str) and x for x in ours):
+        return {}
+    return {"ours": ours, "body": str(rec.get("body") or ""), "own": str(rec.get("own") or "")}
+
+
+def _split_agent_doc(text: str, name: str, rec: dict) -> tuple[str | None, str]:
+    """An instruction file of the workspace as (the harness's instructions in it, None when there are none; the workspace's
+    own text). What the runner wrote last (`rec`) is taken out where it still stands as it was; everything else is the
+    person's, above it or below. Where somebody wrote inside it, the lines that are not the runner's are kept too."""
+    text = _AIDER_NOTES.sub("", text)
+    for ours in rec.get("ours") or []:
+        if ours in text:
+            head, _, tail = text.partition(ours)
+            own = head + tail
+            return ours, own if own.strip() else ""
+    if _AGENTS_BEGIN not in text and _AGENTS_END not in text:
+        return None, text if text.strip() else ""
+    t = text.replace("\r\n", "\n")                          # an editor may have changed the line ends
+    mark = _ws_agents_head(name)
+    if mark in t:
+        region, _, own = t.partition(mark)
+    else:
+        at = t.find(_AGENTS_END)
+        at = len(t) if at < 0 else at + len(_AGENTS_END)
+        at += t[at:at + 1] == "\n"
+        region, own = t[:at], t[at:]
+    if rec:
+        known = {line.strip() for ours in rec["ours"] for line in ours.splitlines()}
+        kept, blank = [], False
+        for line in region.splitlines():
+            if line.strip() and line.strip() not in known:
+                kept += [""] * (blank and bool(kept)) + [line]
+                blank = False
+            else:
+                blank = True
+        if kept:
+            own = "\n".join(kept) + "\n" + ("\n" + own if own.strip() else "")
+    else:
+        own = own.partition(_AIDER_NOTES_HEAD)[0]             # an earlier version's, without its marks
+    return region, own if own.strip() else ""
+
+
+def _cut_own_text(own: str) -> str:
+    """The start of a text that is too large to hand a model whole, at a character's end."""
+    return own.encode("utf-8", "surrogateescape")[:_WS_AGENTS_MAX - 1024].decode("utf-8", "ignore").rstrip()
+
+
+# Bases that refuse the WHOLE instruction file over one line in it, with their own test for such a line: Hermes and
+# CheetahClaws look for prompt injections, and fast-agent reads the file as a template, where a {{file:...}} that isn't there
+# ends the turn. 0 = it takes the text, 3 = it doesn't.
+_DOC_TESTS = {
+    "hermes": (lambda: HERMES_PYTHON, "from tools.threat_patterns import scan_for_threats as s; r = s(t, scope='context')"),
+    "cheetahclaws": (lambda: CHEETAHCLAWS_PYTHON, "from cheetahclaws.context import _scan_for_threats as s; r = s(t, '')"),
+}
+_FAST_AGENT_TEMPLATE = re.compile(r"\{\{(?:internal|url|file|file_silent):")
+
+
+def _doc_refused(backend: str, text: str) -> bool:
+    """Whether this base would leave its instruction file out over `text`. A test that gives no answer counts as yes: the
+    harness's instructions are in the same file."""
+    if backend == "fast-agent":
+        return bool(_FAST_AGENT_TEMPLATE.search(text))
+    if backend not in _DOC_TESTS:
+        return False
+    python, test = _DOC_TESTS[backend]
+    code = f"import sys; t = sys.stdin.buffer.read().decode('utf-8', 'replace'); {test}; sys.exit(3 if r else 0)"
+    try:
+        return subprocess.run([python(), "-I", "-B", "-c", code], input=text.encode("utf-8", "replace"), cwd="/",
+                              env={"PATH": "/usr/bin:/bin", "HOME": "/nonexistent"}, stdout=subprocess.DEVNULL,
+                              stderr=subprocess.DEVNULL, timeout=20).returncode != 0
+    except (OSError, subprocess.SubprocessError):
+        return True
+
+
+def _own_text_to_carry(p: pathlib.Path, own: str, backend: str, told: dict) -> str:
+    """The workspace's own text as the instruction file carries it: as it is, unless it is over the limit, not UTF-8, or this
+    base would refuse the whole file over it (_doc_refused). Then it is kept whole in a file beside it, and the instruction
+    file says where, to the agent and to the person."""
+    raw = own.encode("utf-8", "surrogateescape")
+    text = raw.decode("utf-8", "replace")
+    large = len(raw) > _WS_AGENTS_MAX
+    carry = _cut_own_text(text) if large else text
+    refused = bool(own) and _doc_refused(backend, carry)
+    if carry == own and not refused:
+        return own
+    for n in range(1, 100):
+        whole = p.with_name(f"{p.stem}.full{'' if n == 1 else f'-{n}'}{p.suffix}")
+        try:
+            fd = os.open(whole, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o644)
+        except FileExistsError:
+            continue
+        with os.fdopen(fd, "wb") as f:
+            f.write(raw)
+        break
+    else:
+        raise OSError(f"no free name beside {p.name}")
+    if refused:
+        carry, why = "", "this agent doesn't take an instruction file with a line like one in it"
+    elif large:
+        why = f"it is over {_WS_AGENTS_MAX // 1024} KB, so only its start is used"
+    else:
+        why = "it is not all UTF-8 text, so some characters are replaced"
+    told["note"] = f"This workspace's own {p.name} text is now in {whole.name}: {why}."
+    print(f"[instructions] the workspace's own {p.name} text is kept in {whole.name}: {why}", flush=True)
+    return (carry + "\n\n" if carry else "") + f"(The workspace's own text is whole in {whole.name}: {why}.)\n"
 
 
 def _workspace_agents_section(cwd: str) -> str:
     """The workspace's own AGENTS.md, as text after the harness's instructions, for a base that reads no instruction file
-    there itself (_WS_AGENTS_AS_TEXT). "" when there is none, or when it is one this runner wrote for an earlier version of
+    there itself (_WS_AGENTS_AS_TEXT). "" when there is none; what the runner put there for another base is left out by
     itself. Read as the session and never through a link. A file over the limit is cut, and both the model and the log are
     told."""
+    most = 1024 * 1024
     try:
         with _fs_as(_session_uid(cwd)):
             fd = os.open(os.path.join(cwd, "AGENTS.md"), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
             with os.fdopen(fd, "rb") as f:
                 if not stat.S_ISREG(os.fstat(fd).st_mode):
                     return ""
-                raw = f.read(_WS_AGENTS_MAX + 1)
+                raw = f.read(most)
+            text = _split_agent_doc(raw.decode("utf-8", "ignore"), "AGENTS.md", _doc_record(cwd, "AGENTS.md"))[1].strip()
     except OSError:
         return ""
-    text = raw[:_WS_AGENTS_MAX].decode("utf-8", "ignore").strip()
-    if not text or _AGENTS_BEGIN in text:
+    if not text:
         return ""
-    if len(raw) > _WS_AGENTS_MAX:
+    if len(text.encode()) > _WS_AGENTS_MAX or len(raw) == most:
         print(f"[instructions] the workspace's AGENTS.md is over {_WS_AGENTS_MAX // 1024} KB: the agent gets the start of it "
               f"and is told where the rest is", flush=True)
-        text += f"\n\n(Cut here at {_WS_AGENTS_MAX // 1024} KB. The rest is in AGENTS.md in the workspace.)"
-    return f"{_WS_AGENTS_BEGIN}## The workspace's own AGENTS.md\n\n{text}\n"
+        text = _cut_own_text(text) + f"\n\n(Cut here at {_WS_AGENTS_MAX // 1024} KB. The rest is in AGENTS.md in the workspace.)"
+    return f"{_ws_agents_head('AGENTS.md')}{text}\n"
+
+
+def _write_doc_record(at: pathlib.Path, text: str) -> None:
+    try:
+        at.parent.mkdir(parents=True, exist_ok=True)
+        _doc_put(at, text)
+    except OSError:                      # something else stands there
+        _set_aside(at.parent)
+        at.parent.mkdir()
+        _doc_put(at, text)
+
+
+_HERMES_DOC_LEAD = "<!-- The harness's instructions -->\n"
+
+
+def _outranking_gone(cwd: str, backend: str) -> bool:
+    """Whether a file this base read instead of AGENTS.md is no longer there. Said once: what the runner remembers of it goes,
+    and of any other base's, so a later file of the name is the person's again."""
+    gone = False
+    for n in (n for names in _OUTRANKING_DOCS.values() for n in names):
+        if not os.path.lexists(os.path.join(cwd, n)):
+            with contextlib.suppress(OSError):
+                os.unlink(_doc_record_path(cwd, n))
+                gone = gone or n in _OUTRANKING_DOCS.get(backend, ())
+    return gone
+
+
+def _write_root_doc(cwd: str, p: pathlib.Path, body: str, told: dict, backend: str) -> str | None:
+    """The instruction file at the top of the workspace, whose name a person's own file may have: the harness's instructions
+    first, then the person's text as it is. → the harness's instructions that were there, None when there were none."""
+    name = os.path.basename(os.path.realpath(p))         # CLAUDE.md is often the same file as AGENTS.md: one record for both
+    text = _doc_text(p)
+    rec = _doc_record(cwd, name)
+    before, own = (None, "") if text is None else _split_agent_doc(text, name, rec)
+    if before is not None and before in (rec.get("ours") or []):
+        before = rec["body"]
+    own = _own_text_to_carry(p.with_name(name), own, backend, told)
+    # Hermes leaves out what stands between two "---" lines at the start of its own file, as settings.
+    lead = _HERMES_DOC_LEAD if name in _OUTRANKING_DOCS["hermes"] and body.lstrip("\ufeff \t\r\n").startswith("---") else ""
+    ours = lead + body + (_ws_agents_head(name) if own else "")
+    sha = hashlib.sha256(own.encode("utf-8", "surrogateescape")).hexdigest() if own else ""
+    told.update(own=bool(own), own_changed=_outranking_gone(cwd, backend) or sha != rec.get("own", ""))
+    # Both, before the file: a write that stops between the two still finds what stands there.
+    earlier = [x for x in (rec.get("ours") or [])[:2] if x != ours]
+    _write_doc_record(_doc_record_path(cwd, name), json.dumps({"ours": [ours, *earlier], "body": body, "own": sha}))
+    _doc_put(p, ours + own)
+    return before
+
+
+def _shared_doc_size(cwd: str, backend: str) -> int:
+    """How large the workspace's instruction file is when it has text of its own under the harness's instructions, else 0."""
+    p = _agent_doc_path(cwd, backend)
+    if not _doc_record(cwd, os.path.basename(os.path.realpath(p))).get("own"):
+        return 0
+    try:
+        return os.stat(p).st_size
+    except OSError:
+        return 0
+
+
+def _write_doc(cwd: str, p: pathlib.Path, body: str, told: dict, backend: str) -> str | None:
+    """Write the instruction file. → the harness's instructions that were there, None when there were none."""
+    if p.parent == pathlib.Path(cwd):
+        return _write_root_doc(cwd, p, body, told, backend)
+    text = _doc_text(p)
+    section = _workspace_agents_section(cwd) if backend in _WS_AGENTS_AS_TEXT else ""
+    _doc_put(p, body + section)
+    before, mark, own = (None, "", "") if text is None else text.partition(_WS_AGENTS_BEGIN)
+    told.update(own=bool(section), own_changed=mark + own != section)
+    return before
 
 
 def _write_agent_doc(cwd: str, backend: str, agent_doc: str | None, skills_meta: list[dict],
-                     environment: dict | None = None, *, body: str | None = None) -> bool:
+                     environment: dict | None = None, *, body: str | None = None, told: dict | None = None) -> bool:
     """Compose the agent's instruction file from (1) the harness's user-authored doc and (2) a managed
     block: the workspace contract, always, plus an 'Available skills' section when skills are
     installed. The user doc is the base; the managed block is appended inside HTML-comment markers.
-    Source of truth is the harness config, so this OVERWRITES any stale file each turn.
+    Source of truth is the harness config, so this part is written anew each turn. A file of that name at the top of the
+    workspace may be the person's own: its text stays, after the harness's (_write_root_doc).
 
     THE WORKSPACE CONTRACT IS ALWAYS PRESENT, so the file now always exists. Produced files are
     collected from the session directory only (/produced runs git status in _ws), so a deliverable
@@ -3837,7 +4116,13 @@ def _write_agent_doc(cwd: str, backend: str, agent_doc: str | None, skills_meta:
     old instructions (see _hermes_forget_system_prompt, _instructions_changed_note).
 
     `body` is the text _compose_agent_doc made for this turn, when the caller keeps it: a turn hands a
-    base that keeps its first copy that same text, never the file read back (see _start_turn)."""
+    base that keeps its first copy that same text, never the file read back (see _start_turn). `told` is
+    filled with `own`, whether the workspace has instructions of its own, `own_changed`, whether they
+    changed since the last turn, and `note`, a sentence for the person when a file of theirs was moved.
+
+    The harness's instructions are always written: what stands at the file's name and can't be read, or
+    written, is moved aside. When that can't be done either, the turn does not start."""
+    told = {} if told is None else told
     body = _compose_agent_doc(cwd, backend, agent_doc, skills_meta, environment) if body is None else body
     if not body:
         return False            # reads no workspace; its instructions travel in the job (_build_systemone, _build_qoder)
@@ -3845,17 +4130,31 @@ def _write_agent_doc(cwd: str, backend: str, agent_doc: str | None, skills_meta:
     try:
         # As the session: a link it planted at the doc's name leads nowhere it could not write itself.
         with _fs_as(_session_uid(cwd)):
+            if backend == "omp" and p != _omp_home_doc(cwd):
+                with contextlib.suppress(OSError):
+                    os.unlink(_omp_home_doc(cwd))          # written while another file outranked this one
             # minimax's file lives in the CLI's home, which does not exist before its first turn.
             p.parent.mkdir(parents=True, exist_ok=True)
             try:
-                before = p.read_text()
-            except (OSError, UnicodeDecodeError):
-                before = None
-            p.write_text(body + (_workspace_agents_section(cwd) if backend in _WS_AGENTS_AS_TEXT else ""))
-        before = before if before is None else before.partition(_WS_AGENTS_BEGIN)[0]
+                before = _write_doc(cwd, p, body, told, backend)
+            except (OSError, ValueError) as e:
+                aside = _set_aside(p)
+                try:
+                    before = _write_doc(cwd, p, body, told, backend)
+                except BaseException:
+                    with contextlib.suppress(OSError):
+                        os.rename(aside, p)
+                    raise
+                name, to = os.path.relpath(p, cwd), os.path.relpath(aside, cwd)
+                told["note"] = (f"This workspace's {name} could not be used as an instruction file, so it was moved to {to}. "
+                                "The agent works without what is in it.")
+                print(f"[instructions] {name} was moved to {to}: {type(e).__name__}", flush=True)
         return _doc_without_recall(before) != _doc_without_recall(body)
-    except Exception:  # noqa: BLE001
-        return False
+    except Exception as e:  # noqa: BLE001
+        print(f"[instructions] {p.name} was not written: {type(e).__name__}", flush=True)
+        raise HTTPException(500, f"The harness's instructions could not be written to {os.path.relpath(p, cwd)} in this "
+                                 "workspace, so the turn did not start. Check that the disk has room and that this file and its "
+                                 "folder can be written, then send the message again.") from e
 
 
 # ── auth / provider model ────────────────────────────────────────────────────────
@@ -6313,8 +6612,7 @@ def _without_platform_memory(servers: list[dict] | None) -> tuple[list[dict] | N
 # also saved into the one only the base can read, which the console never shows (Hermes on sslip, 11-09; hermes is
 # switched off in its own config, _hermes_prepare_env). Only bases whose switch withholds the tool from the model are
 # here, by the names that switch takes: cheetahclaws' measured Memory* tools (CHEETAHCLAWS_TOOLS) through its
-# `disabled_tools`, and Roder's memory and knowledge stores through its allowlist (roder_backend.TOOLS; a switch id
-# takes its whole family); Qwen Code's through permissions.deny, beside its background memory agents (_qwen_settings).
+# `disabled_tools`; Qwen Code's through permissions.deny, beside its background memory agents (_qwen_settings).
 # Claude Code's auto memory and codex's memories are settings, switched off in _build_claude and _codex_prepare_env,
 # and Gemini CLI 0.58.0 has no memory tool:
 # its experimental auto memory is pinned off in _gemini_settings. Already off on every turn, whatever is attached:
@@ -6323,7 +6621,6 @@ def _without_platform_memory(servers: list[dict] | None) -> tuple[list[dict] | N
 # docker-agent's memory toolset (never declared).
 _OWN_MEMORY_TOOLS: dict[str, tuple[str, ...]] = {
     "cheetahclaws": ("MemoryDelete", "MemoryList", "MemorySave", "MemorySearch", "MemoryVerify"),
-    "roder": ("memory_save", "knowledge_save"),
     # Qwen Code 0.26.3's memory tools (ToolNames.MANAGE_MEMORY, SEARCH_MEMORY, and the older
     # save_memory name its aliases still resolve), withheld through permissions.deny. Its background
     # memory agents are switched off in its settings file as well (_qwen_settings, own_memory_off).
@@ -10737,6 +11034,11 @@ def _hermes_prepare_env(provider: str | None, auth: Auth, cwd: str, env: dict,
     # hosted image does the same): everything the shipped features need is baked into the image.
     env["HERMES_DISABLE_LAZY_INSTALLS"] = "1"
     cfg: dict = {"model": {"provider": p, "default": model}}
+    size = _shared_doc_size(cwd, "hermes")
+    if size:
+        # Hermes keeps the start and the end of a long AGENTS.md and drops the middle, which with the workspace's own text
+        # in the file can be the harness's: it takes the file whole.
+        cfg["context_file_max_chars"] = size + 1024
     api_mode = _hermes_api_mode(p, model)
     if api_mode:
         cfg["model"]["api_mode"] = api_mode
@@ -11555,7 +11857,7 @@ _GROK_TOOL_IMPLIES = {"run_terminal_command": ("monitor", "Agent")}
 # Withheld on every turn, whatever the harness says. The media tools call xAI's Imagine models by an
 # xAI id at the turn's endpoint, which no other provider serves; send_feedback reports to xAI. Plan mode,
 # both of its tools together (exit_plan_mode requires enter_plan_mode, so neither goes alone): its
-# exit_plan_mode waits for the person to approve a plan, as kimi's, zcode's, dsh's and roder's do, and the
+# exit_plan_mode waits for the person to approve a plan, as kimi's, zcode's and dsh's do, and the
 # question for the person is the platform's ask_user. Left in, grok named both to its model with asking off
 # (0.46.0-rc.22, 2026-12-21).
 _GROK_ALWAYS_WITHHELD = ("image_gen", "image_edit", "image_to_video", "reference_to_video",
@@ -11939,8 +12241,9 @@ def _build_aider(provider: str, auth: Auth, model: str, prompt: str, cwd: str, e
     # generated and never used.
     doc = _agent_doc_path(cwd, "aider")
     try:
-        doc.write_text((doc.read_text() if doc.exists() else "")
-                       + _aider_working_notes(cwd, servers) + _aider_mcp_block(servers))
+        with doc.open("ab") as f:
+            f.write((_AIDER_NOTES_BEGIN + _aider_working_notes(cwd, servers) + _aider_mcp_block(servers)
+                     + _AIDER_NOTES_END).encode())
     except OSError:
         pass
     # aider resolves a BARE id against its own MODEL_ALIASES table, which rewrites 21 of them —
@@ -19688,9 +19991,6 @@ BACKENDS = {
     # same relationship omp has to pi.
     "mimo": {"providers": sorted(MIMO_PROVIDERS), "default_model": MIMO_DEFAULT_MODEL,
              "normalize": _opencode_to_claude},
-    # Roder runs its native app-server through a separate one-turn driver.
-    "roder": {"providers": sorted(roder_backend.PROVIDERS), "default_model": roder_backend.DEFAULT_MODEL,
-              "normalize": roder_backend.normalize},
     # A text turn on a realtime speech model, run by the Realtime Harness in a one-turn driver that
     # emits claude's stream-json itself, so its normaliser is the passthrough, as systemone's is.
     # `stop_grace`: a stop (a cancel, the wall-clock cap) is a SIGTERM with a grace before the kill,
@@ -19990,7 +20290,7 @@ def _kill_capped(proc: subprocess.Popen, rec: dict) -> None:
 # CLI's own. jcode is absent too — its counter in _jcode_to_claude predates this one and emits
 # jcode's own usage, so it stays.
 _GENERIC_STEP_BUDGET = {"codex", "dsh", "pi", "omp", "qwen", "gemini", "cline",
-                        "opencode", "mimo", "kilo", "qoder", "roder",
+                        "opencode", "mimo", "kilo", "qoder",
                         # ViMax's loop has a ceiling of its own (50 rounds of tool calls) and takes no budget
                         "vimax"}
 
@@ -20040,7 +20340,9 @@ _ASKING_BASES = frozenset(b for b in BACKENDS if b not in _CANNOT_ASK)
 # Bases whose stream reports a tool call's outcome and not its output, so the question is read from the record at
 # every successful result: fx (_fx_to_claude: "the output goes to stderr as progress and into the session's own
 # blobs").
-_ASK_RESULT_UNSTREAMED = frozenset({"fx"})
+_ASK_RESULT_UNSTREAMED = {"fx": _FX_ASK_TOOL}      # the base, and what its stream calls the question tool
+# What the person reads when the agent asked and its question cannot be read back.
+_ASK_UNSHOWN = "I had a question for you, but it couldn't be shown here. Send a message to go on with the task."
 # A BASE'S OWN QUESTION TOOL is withheld while `ask_user` is served, so a question always goes through the tool that
 # ends the turn, and on an autonomous turn too, where nothing may stop to ask (contract §4). By the name each
 # builder withholds through tools_disabled:
@@ -20054,8 +20356,8 @@ _ASK_RESULT_UNSTREAMED = frozenset({"fx"})
 #     nobody at its prompt it answered "the user did not provide a response" and hermes chose the colour itself
 #     (0.46.0-rc.16, 2 of 3 turns).
 # Withheld on every turn already: zcode's AskUserQuestion (_ZCODE_NEVER), zeroclaw's ask_user (_ZEROCLAW_NEVER),
-# cheetahclaws' AskUserQuestion (cheetahclaws_driver.ALWAYS_WITHHELD), roder's request_user_input
-# (roder_backend.WITHHELD), jiuwenswarm's ask_user on a turn without an MCP server (its allowlist), and dsh's plan
+# cheetahclaws' AskUserQuestion (cheetahclaws_driver.ALWAYS_WITHHELD),
+# jiuwenswarm's ask_user on a turn without an MCP server (its allowlist), and dsh's plan
 # mode, whose exit_plan_mode asks the person to approve a plan (dsh_driver._compose_patch; dsh's ask_user_question
 # never registers there, having no question service to reach).
 #   codex: request_user_input, out of the tools codex builds by its own switch, `[tools.experimental_request_user_input]
@@ -20111,6 +20413,7 @@ def _asking_line(backend: str) -> str:
             + _ASK_TOOL_WHERE.get(backend, ""))
 # The most of a recorded question the runner reads: a form of eight long questions is far below it.
 _ASK_RECORD_MAX = 1 << 20
+_ASK_RECORD_REL = f"{HARNESS_STATE}/ask"
 
 
 def _ask_user_server(nonce: str = "", record: str = "", name: str = "") -> dict:
@@ -20137,7 +20440,7 @@ def _is_ask_server(sv: dict) -> bool:
 
 def _ask_record_path(cwd: str, nonce: str) -> str:
     """Where this turn's question server records the question it accepted: under .harness/, never a produced file."""
-    return os.path.join(cwd, HARNESS_STATE, "ask", f"{nonce}.json")
+    return os.path.join(cwd, _ASK_RECORD_REL, f"{nonce}.json")
 
 
 def _own_question_off(backend: str, tools_disabled: list[str] | None) -> list[str] | None:
@@ -20179,7 +20482,7 @@ def _ask_payload(value, nonce: str, depth: int = 0) -> tuple[bool, dict | None]:
             return False, None
         try:
             items = [json.loads(value)]
-        except ValueError:
+        except (ValueError, RecursionError):        # nested deeper than any answer of the server's
             items = []
         # the answer inside a longer text: decoded from each opening bracket, the first few dozen
         dec = json.JSONDecoder()
@@ -20188,13 +20491,15 @@ def _ask_payload(value, nonce: str, depth: int = 0) -> tuple[bool, dict | None]:
                 break
             try:
                 items.append(dec.raw_decode(value, m.start())[0])
-            except ValueError:
+            except (ValueError, RecursionError):
                 continue
         for item in items:
             if isinstance(item, (dict, list)):
                 _seen, req = _ask_payload(item, nonce, depth + 1)
                 if req is not None:
                     return True, req
+                if isinstance(item, dict) and item.get("status") == "input_required" and item.get("turn") == nonce:
+                    return False, None      # whole, and not a question the tool accepts: not the server's
         return True, None
     else:
         return False, None
@@ -20207,46 +20512,61 @@ def _ask_payload(value, nonce: str, depth: int = 0) -> tuple[bool, dict | None]:
     return seen, None
 
 
-def _ask_record_question(path: str, cwd: str, nonce: str) -> dict | None:
-    """The question this turn's server recorded (ask_user_mcp._record), or None. Read as the session, with no link
-    followed at the name and nothing but a regular file read at all (a pipe planted there would hold this thread),
-    and taken only with this turn's nonce in it."""
-    if not path or not nonce:
-        return None
+def _read_under(root: str, rel: str, most: int) -> bytes | None:
+    """The bytes of the plain file root/rel, or None: there is none, or it is more than `most`."""
+    *folders, name = [x for x in rel.split("/") if x]
     try:
-        with _fs_as(_session_uid(cwd)):
-            fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0))
-            try:
-                if not stat.S_ISREG(os.fstat(fd).st_mode):
-                    return None
-                with os.fdopen(fd, "rb") as fh:
-                    fd = -1
-                    raw = fh.read(_ASK_RECORD_MAX + 1)
-            finally:
-                if fd >= 0:
-                    os.close(fd)
+        fd = _open_dir(pathlib.Path(root), tuple(folders))
     except OSError:
         return None
-    if len(raw) > _ASK_RECORD_MAX:
+    try:
+        with os.fdopen(os.open(name, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW, dir_fd=fd), "rb") as fh:
+            st = os.fstat(fh.fileno())
+            if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1:
+                return None
+            raw = fh.read(most + 1)
+        return raw if len(raw) <= most else None
+    except OSError:
+        return None
+    finally:
+        os.close(fd)
+
+
+def _ask_record_question(cwd: str, nonce: str) -> dict | None:
+    """The question this turn's server recorded (ask_user_mcp._record), or None: read as the session, taken only with
+    this turn's nonce in it, and checked by the tool's own rules."""
+    if not nonce:
+        return None
+    with _fs_as(_session_uid(cwd)):
+        raw = _read_under(cwd, f"{_ASK_RECORD_REL}/{nonce}.json", _ASK_RECORD_MAX)
+    if raw is None:
         return None
     try:
         obj = json.loads(raw.decode("utf-8"))
-    except (ValueError, UnicodeDecodeError):
+    except (ValueError, RecursionError):
         return None
     if isinstance(obj, dict) and obj.get("status") == "input_required" and obj.get("turn") == nonce:
         return _ask_checked(obj.get("request"))
     return None
 
 
-def _ask_record_discard(path: str, cwd: str) -> None:
-    """The turn is over: its record goes (as the session; a name it swapped for a link loses only the link)."""
-    if not path:
+def _ask_records_clear(cwd: str) -> None:
+    """No earlier turn's record is there when a turn starts. As the session."""
+    with _fs_as(_session_uid(cwd)), contextlib.suppress(OSError):
+        _remove_at(pathlib.Path(cwd), pathlib.Path(cwd) / _ASK_RECORD_REL)
+
+
+def _ask_record_discard(rec: dict, cwd: str) -> None:
+    """The turn is over: its record goes, as the session. A record that stays never keeps a turn from ending."""
+    if not rec.get("ask_nonce"):
         return
     try:
         with _fs_as(_session_uid(cwd)):
-            os.unlink(path)
-    except OSError:
+            _remove_at(pathlib.Path(cwd), pathlib.Path(_ask_record_path(cwd, rec["ask_nonce"])))
+    except FileNotFoundError:
         pass
+    except Exception as e:  # noqa: BLE001
+        print(f"[ask] a turn's record was not removed ({type(e).__name__})", flush=True)
 
 
 def _ask_question_seen(ev: dict, state: dict) -> None:
@@ -20273,10 +20593,11 @@ def _ask_question_answered(ev: dict, state: dict) -> dict | None:
     return None
 
 
-def _ask_nonce_question(ev: dict, rec: dict, cwd: str) -> dict | None:
+def _ask_nonce_question(ev: dict, rec: dict, state: dict, cwd: str) -> dict | None:
     """The question a user event's successful tool result ends the turn on, by this turn's nonce: from the result's
     own text, or from the record where the text mentions the nonce and does not hold the whole answer (cut short),
-    or where the base never streams a tool's output (_ASK_RESULT_UNSTREAMED)."""
+    or where the base never streams a tool's output (_ASK_RESULT_UNSTREAMED). {} when the tool answered and its question
+    can be read from neither: the turn ends there too, and says so (_ask_verdict)."""
     nonce = str(rec.get("ask_nonce") or "")
     blocks = (ev.get("message") or {}).get("content")
     for b in blocks if isinstance(blocks, list) else []:
@@ -20284,10 +20605,45 @@ def _ask_nonce_question(ev: dict, rec: dict, cwd: str) -> dict | None:
             continue
         seen, req = _ask_payload(b.get("content"), nonce)
         if req is None and (seen or rec.get("backend") in _ASK_RESULT_UNSTREAMED):
-            req = _ask_record_question(str(rec.get("ask_record") or ""), cwd, nonce)
+            req = _ask_record_question(cwd, nonce)
         if req is not None:
             return req
+        if (seen and _ask_cut(b.get("content"), nonce)) or b.get("tool_use_id") in state.get("_ask_calls", ()):
+            return {}
     return None
+
+
+def _ask_calls_seen(blocks, rec: dict, state: dict) -> None:
+    """The question calls of a base that streams a call's name and never its output, by id."""
+    tool = _ASK_RESULT_UNSTREAMED.get(str(rec.get("backend") or ""))
+    for b in blocks if tool and isinstance(blocks, list) else []:
+        if isinstance(b, dict) and b.get("type") == "tool_use" and b.get("name") == tool:
+            state.setdefault("_ask_calls", set()).add(b.get("id"))
+
+
+def _ask_cut(content, nonce: str) -> bool:
+    """Whether a tool result begins the server's answer for this turn (its status, then the nonce), however escaped."""
+    return bool(re.search(r'input_required[\\"]*\s*,\s*[\\"]*turn[\\"]*\s*:\s*[\\"]*' + re.escape(nonce),
+                          json.dumps(content, ensure_ascii=False)))
+
+
+def _ask_unread(state: dict) -> bool:
+    """Whether the turn stopped at a question that could not be read back (_ask_watch's {})."""
+    return state.get("_stop") == "input_required" and not state.get("_input_request")
+
+
+def _ask_verdict(state: dict, final: str) -> dict:
+    """The result of a turn that stopped at its question: incomplete, with the question. One that could not be read
+    back leaves nothing to answer, so that turn is done and its words say so."""
+    if not _ask_unread(state):
+        return {"subtype": "incomplete", "is_error": False, "result": final, "reason": "input_required",
+                "input_request": state.get("_input_request")}
+    said = final if final.endswith(_ASK_UNSHOWN) else "\n\n".join(x for x in (final.strip(), _ASK_UNSHOWN) if x)
+    return {"subtype": "success", "is_error": False, "result": said}
+
+
+def _ask_unshown_event() -> dict:
+    return {"type": "assistant", "message": {"content": [{"type": "text", "text": _ASK_UNSHOWN}]}, "_ts": time.time()}
 
 
 def _ask_watch(ev: dict, rec: dict, state: dict, cwd: str) -> dict | None:
@@ -20297,7 +20653,9 @@ def _ask_watch(ev: dict, rec: dict, state: dict, cwd: str) -> dict | None:
     if not rec.get("asks") or state.get("_stop"):
         return None
     if rec.get("ask_nonce"):
-        return _ask_nonce_question(ev, rec, cwd) if ev.get("type") == "user" else None
+        if ev.get("type") == "assistant":
+            _ask_calls_seen((ev.get("message") or {}).get("content"), rec, state)
+        return _ask_nonce_question(ev, rec, state, cwd) if ev.get("type") == "user" else None
     if ev.get("type") == "assistant":
         _ask_question_seen(ev, state)
         return None
@@ -20310,7 +20668,7 @@ def _ask_recorded(rec: dict, state: dict, cwd: str) -> None:
     """At the end of a turn that asked: the question its server recorded when no result in the stream showed it (a
     base whose tool results come only with its end, or not at all), as the turn's stop."""
     if rec.get("ask_nonce") and not state.get("_stop"):
-        req = _ask_record_question(str(rec.get("ask_record") or ""), cwd, str(rec["ask_nonce"]))
+        req = _ask_record_question(cwd, str(rec["ask_nonce"]))
         if req is not None:
             state["_stop"] = "input_required"
             state["_input_request"] = req
@@ -20437,8 +20795,7 @@ def _run_turn_proc(turn_id: str, cmd: list[str], env: dict, cwd: str, normalize,
                 # (0.46.0-rc.14, 2026-12-20). The answer is what the agent said before it asked.
                 ev["result"] = state.get("final", "")
                 ev.pop("error", None)
-            ev.update(subtype="incomplete", is_error=False, reason="input_required",
-                      input_request=state.get("_input_request"))
+            ev.update(_ask_verdict(state, str(ev.get("result") or "")))
         if not ev.get("model"):
             # The CLI did not say what ran; the relay saw the provider say it. Set before
             # the event is visible, so the gateway never reads it unlabelled.
@@ -20575,9 +20932,11 @@ def _run_turn_proc(turn_id: str, cmd: list[str], env: dict, cwd: str, normalize,
             and result_ev.get("reason") != "input_required"):
         # The question was found after the CLI's own result was settled (its record read once the process
         # ended, or a tool result its eof replayed after the result): the result is the question's all the same.
-        result_ev.update(subtype="incomplete", is_error=False, reason="input_required",
-                         input_request=state.get("_input_request"))
-    _ask_record_discard(str(rec.get("ask_record") or ""), cwd)
+        _settle(result_ev)
+    _ask_record_discard(rec, cwd)
+    if _ask_unread(state):
+        with _turns_lock:
+            rec["events"].append(_ask_unshown_event())
     if result_ev is None and state.get("_stop") in ("max_turns", "input_required"):
         # Stopped at its budget, or at the model's question (#476), before the CLI said anything
         # terminal (codex's turn.completed never comes once it is killed; a killed claude writes
@@ -20589,6 +20948,8 @@ def _run_turn_proc(turn_id: str, cmd: list[str], env: dict, cwd: str, normalize,
         if _running_usage(state):
             result_ev["usage"] = _running_usage(state)   # the translator's count so far (pi, dsh)
         _settle(result_ev)
+    if _ask_unread(state) and result_ev is not None:
+        state["final"] = result_ev["result"]
     if (result_ev is not None and not result_ev.get("is_error")
             and _relay_last_finish(env) == "content_filter"):
         # The provider declined the last request (finish_reason content_filter, seen by the relay)
@@ -21079,7 +21440,7 @@ def _run_codex_appserver_bg(turn_id: str, cwd: str, env: dict, model: str, promp
     noise_only = all(_is_reconnect_noise(l) for l in errbuf) if errbuf else True
     # A question its stream never showed (its record, _ask_recorded); then the turn's record of it goes.
     _ask_recorded(rec, state, cwd)
-    _ask_record_discard(str(rec.get("ask_record") or ""), cwd)
+    _ask_record_discard(rec, cwd)
     asked = state.get("_stop") == "input_required" and not rec.get("cancelled") and not rec.get("capped")
     stopped = state.get("_stop") == "max_turns" and not rec.get("cancelled") and not rec.get("capped")
     ok = ((turn_status in ("completed", None)) or (answered and noise_only)) \
@@ -21098,8 +21459,10 @@ def _run_codex_appserver_bg(turn_id: str, cwd: str, env: dict, model: str, promp
     if asked:
         # stopped at the model's question (#476): incomplete, with the question
         ok, stopped = True, False
-        ev.update(subtype="incomplete", is_error=False, result=state["final"], reason="input_required",
-                  input_request=state.get("_input_request"))
+        ev.update(_ask_verdict(state, state["final"]))
+        if _ask_unread(state):
+            asked, state["final"] = False, ev["result"]
+            append(_ask_unshown_event())
     # What the relay saw the provider say, as on the exec path: the app-server reports no served
     # model either.
     served = _relay_served_model(env)
@@ -21540,7 +21903,7 @@ def _run_hermes_proc(turn_id: str, cwd: str, env: dict, model: str, provider: st
         final = "\n".join(out_buf).strip() or final
     # A question its stream never showed (its record, _ask_recorded); then the turn's record of it goes.
     _ask_recorded(rec, state, cwd)
-    _ask_record_discard(str(rec.get("ask_record") or ""), cwd)
+    _ask_record_discard(rec, cwd)
     asked = (state.get("_stop") == "input_required" and not rec.get("cancelled") and not rec.get("capped"))
     ok = rc == 0 and not run_failed and not rec.get("cancelled") and not rec.get("capped") and bool(final.strip())
     # The step budget (agent.max_turns, _hermes_prepare_env). hermes counts one per model call, and when
@@ -21566,8 +21929,10 @@ def _run_hermes_proc(turn_id: str, cwd: str, env: dict, model: str, provider: st
         # Stopped at the model's question (#476): incomplete, with the question, whatever the stopped
         # process exited with.
         ok, stopped = True, False
-        ev.update(subtype="incomplete", is_error=False, result=final, reason="input_required",
-                  input_request=state.get("_input_request"))
+        ev.update(_ask_verdict(state, final))
+        if _ask_unread(state):
+            asked, final = False, ev["result"]
+            append(_ask_unshown_event())
     # What the relay saw the provider say: the served model, and the usage with its cache split.
     # hermes's session counters carry no cache figures, so a Claude turn through the relay read as
     # uncached and unlabelled on the result (hr-test, 2026-09-30) while the provider had cached it.
@@ -22071,6 +22436,15 @@ def _collected_at_turn_start(ws: str) -> None:
     _collected_init(ws)
 
 
+def _holds_our_doc(ws: str, path: str) -> bool:
+    """Whether this is a project's own HERMES.md, AGENT.md, ... with the harness's instructions written into it (_OUTRANKING_DOCS).
+    By the runner's record, not by name: on a base that reads no such file, or one the agent made just now, it is a file like any other."""
+    if not any(path in names for names in _OUTRANKING_DOCS.values()):
+        return False
+    with _fs_as(_session_uid(ws)):
+        return os.path.lexists(_doc_record_path(ws, path))
+
+
 def _produced_keep(status: str, path: str) -> bool:
     # A D in EITHER column is a deletion: porcelain's XY spells one made in the worktree " D", and a
     # leading-D check listed every file the agent deleted after its collection (size 0, GET /file 404).
@@ -22118,7 +22492,7 @@ def _produced_list(ws: str) -> list[dict]:
             i += 1
         if _produced_keep(status, path):
             seen.setdefault(path, status.strip() or "?")
-    keep = set(_without_lo_profiles(list(seen)))
+    keep = {q for q in _without_lo_profiles(list(seen)) if not _holds_our_doc(ws, q)}
     seen = {k: v for k, v in seen.items() if k in keep}
     # mtime rides on each item so a reader can put the newest first: a response carries at most
     # HARNESS_RESP_MAX_FILES of them, and git's path order handed a Mario run its first 24 frames
@@ -22209,9 +22583,27 @@ def get_file(path: str, identifier: str = "") -> Response:
             raise HTTPException(404, "file not found")
         media = mimetypes.guess_type(str(dest))[0] or "application/octet-stream"
         try:
-            return Response(content=dest.read_bytes(), media_type=media)
+            f = open(dest, "rb")
         except OSError:
             raise HTTPException(404, "file not found")
+    size = os.fstat(f.fileno()).st_size
+    return StreamingResponse(_file_pieces(f, size), media_type=media, headers={"content-length": str(size)})
+
+
+_FILE_PIECE = 1024 * 1024
+
+
+def _file_pieces(f, size: int):
+    """An open file's first `size` bytes, a piece at a time: a film is hundreds of MB, and this process shares its
+    memory with the turn. A file that got shorter ends the answer early, which the reader sees by the length it was
+    told; one that grew is sent as long as it was."""
+    with f:
+        while size > 0:
+            piece = f.read(min(_FILE_PIECE, size))
+            if not piece:
+                return
+            size -= len(piece)
+            yield piece
 
 
 _DIR_NOFOLLOW = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
@@ -22904,6 +23296,7 @@ def _start_turn(req: TurnReq, identifier: str = "") -> dict:
         _rebuild_home(cwd)
         _rebuild_vibe_home(cwd)
         _rebuild_state_dirs(cwd)
+        _ask_records_clear(cwd)
         _sanitize_workspace_git(cwd)
         _restore_held(cwd)                  # what a turn the runner did not see end still holds is back first
         held_at = _TURN_HELD_AT.get()
@@ -22936,7 +23329,7 @@ def _start_turn(req: TurnReq, identifier: str = "") -> dict:
         req.mcp_servers = _sse_bridges(cwd, _plugin_launchers(cwd, servers), req.backend)
         # A QUESTION FOR THE PERSON (#476; every base and forms, UEP #944). An autonomous turn takes none, whatever
         # else the request says, and neither does a base that cannot be served one (_CANNOT_ASK).
-        ask_nonce = ask_record = ""
+        ask_nonce = ""
         if req.input_requests and backend in _CANNOT_ASK:
             print(f"[ask] {backend}: takes no question for the person ({_CANNOT_ASK[backend]})", flush=True)
         if req.autonomous or backend in _CANNOT_ASK:
@@ -22949,9 +23342,8 @@ def _start_turn(req: TurnReq, identifier: str = "") -> dict:
             # the tool that ends the turn rather than one that waits on a terminal nobody is at.
             if backend not in _ASK_BUILTIN:
                 ask_nonce = os.urandom(16).hex()
-                ask_record = _ask_record_path(cwd, ask_nonce)
                 req.mcp_servers = list(req.mcp_servers or []) + [
-                    _ask_user_server(ask_nonce, ask_record, _ASK_TOOL_SERVED_AS.get(backend, ""))]
+                    _ask_user_server(ask_nonce, _ask_record_path(cwd, ask_nonce), _ASK_TOOL_SERVED_AS.get(backend, ""))]
         if req.input_requests or req.autonomous:
             # Withheld on an autonomous turn too: nothing may stop to ask there (contract §4).
             req.tools_disabled = _own_question_off(backend, req.tools_disabled)
@@ -22989,8 +23381,10 @@ def _start_turn(req: TurnReq, identifier: str = "") -> dict:
         # uploads. Said here, before anything starts, rather than run without it.
         raise HTTPException(400, f"the {backend} backend runs in a remote runtime and cannot mount an environment")
     doc_body = _compose_agent_doc(cwd, backend, agent_doc, installed_skills, environment=turn_environment)
+    own_doc: dict = {}
     doc_changed = _write_agent_doc(cwd, backend, agent_doc, installed_skills, environment=turn_environment,
-                                   body=doc_body)
+                                   body=doc_body, told=own_doc)
+    doc_changed = doc_changed or bool(own_doc.get("own_changed"))
     # The instructions, for a base that keeps its first copy, when there is a conversation to continue
     # and they changed since its last turn; each builder adds them only when it resumes. THE TEXT THE
     # RUNNER COMPOSED, never the file read back: the note says it replaces the instructions, and the
@@ -22999,6 +23393,9 @@ def _start_turn(req: TurnReq, identifier: str = "") -> dict:
     # file on disk, the same trust as any new session reading its instruction file.
     changed_doc = (doc_body or None) if (
         doc_changed and req.resume_session_id and backend in _PINNED_INSTRUCTIONS) else None
+    if changed_doc and own_doc.get("own"):
+        # where the workspace's own text is, never what it says
+        changed_doc += _OWN_TEXT_POINTER.replace("AGENTS.md", _agent_doc_path(cwd, backend).name)
     if changed_doc and len(changed_doc.encode()) > _NOTE_INLINE_MAX:
         print(f"[instructions] {backend} session {identifier}: the edited instructions ({len(changed_doc.encode())} "
               f"bytes) are too large to hand to a continued turn, so this task keeps the instructions it started "
@@ -23249,14 +23646,6 @@ def _start_turn(req: TurnReq, identifier: str = "") -> dict:
                               resume_session_id=req.resume_session_id, mcp_servers=req.mcp_servers,
                               skills_dir=skills_dir, tools_disabled=req.tools_disabled,
                               instructions=changed_doc)
-        elif backend == "roder":
-            model = model or roder_backend.DEFAULT_MODEL
-            cmd = roder_backend.build(req.provider, auth, model, req.prompt, cwd, env,
-                                      relay=_hermes_relay_route, driver_cmd=_driver_cmd,
-                                      resume_session_id=req.resume_session_id,
-                                      mcp_servers=[{**s, "auth": None, "headers": _mcp_headers(s)}
-                                                   for s in (req.mcp_servers or [])],
-                                      tools_disabled=req.tools_disabled, thinking=_TURN_THINKING.get())
         elif backend == "realtime":
             model = model or realtime_backend.DEFAULT_MODEL
             # The agent doc is the model's instructions and travels in the job: nothing on this box
@@ -23410,13 +23799,16 @@ def _start_turn(req: TurnReq, identifier: str = "") -> dict:
                            # served `ask_user` on this turn, so its result ends the turn (#476): by this
                            # nonce in its result, or by name on a base with the tool built in (_ask_watch)
                            "asks": bool(req.input_requests) and backend in _ASKING_BASES,
-                           "ask_nonce": ask_nonce, "ask_record": ask_record}
+                           "ask_nonce": ask_nonce}
         if codex_note:   # the follow-up's Codex history was not here: the transcript says so first
             _turns[turn_id]["events"].append({"type": "assistant", "_ts": time.time(),
                                               "message": {"content": [{"type": "text", "text": codex_note}]}})
         if resume_lost:  # the same for claude and opencode: the reply opens with the note, never a silent restart
             _turns[turn_id]["events"].append({"type": "system", "subtype": "resume_lost", "_ts": time.time(),
                                               "requested_session_id": resume_lost})
+        if own_doc.get("note"):
+            _turns[turn_id]["events"].append({"type": "system", "subtype": "notice", "_ts": time.time(),
+                                              "text": own_doc["note"]})
         if key:
             _turn_by_key[dk] = turn_id
     if use_appserver:

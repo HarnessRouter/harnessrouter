@@ -417,7 +417,7 @@ def result_text(result: dict) -> str:
         text = json.dumps(result["structuredContent"], ensure_ascii=False, default=str)
     if len(text) > MAX_RESULT_CHARS:
         text = text[:MAX_RESULT_CHARS] + f"\n[cut: the answer was {len(text)} characters]"
-    return text
+    return text.encode("utf-8", "replace").decode("utf-8")      # half of a surrogate pair is in no encoding
 
 
 def server_name(s: dict, i: int) -> str:
@@ -473,8 +473,8 @@ def connect_mcp(registry, servers: list | None, spec_type, result_type, post=_po
                                                                    s.get("env")),
                                  str(cwd if cwd is not None else os.getcwd()), spawn)
         elif _is_sse(s, url):
-            unavailable.append({"name": name, "reason": "it speaks the older SSE transport at an address, and this "
-                                                        "base speaks it only through the runner's bridge"})
+            unavailable.append({"name": name, "reason": "it is connected over SSE, which is not supported here; "
+                                                        "connect it at its Streamable HTTP address instead"})
             continue
         else:
             server = McpServer(name, url, s.get("headers") if isinstance(s.get("headers"), dict) else None, post)

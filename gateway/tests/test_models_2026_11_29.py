@@ -156,7 +156,7 @@ DEFAULTS = {
     "omp": "gpt-6.1-sol", "goose": "gpt-6.1-sol", "kilo": "gpt-6.1-sol", "mimo": "gpt-6.1-sol",
     "jcode": "claude-sonnet-5.5", "opensquilla": "claude-sonnet-5.5", "nanobot": "claude-sonnet-5.5", "zeroclaw": "claude-sonnet-5.5",
     "vibe": "claude-sonnet-5.5", "docker-agent": "claude-sonnet-5.5", "fast-agent": "claude-sonnet-5.5", "dcode": "gpt-6.1-sol",
-    "roder": "gpt-6.1-sol", "systemone": "jev-latest", "qoder": "ultimate",
+    "systemone": "jev-latest", "qoder": "ultimate",
     "realtime": "gpt-realtime-2.1",  # the Realtime base (voice calls), its own speech model
     "vimax": "gpt-5.5",  # ViMax, still qualifying: ViMax's own default, one of the 68 its column passed
     "zcode": "claude-sonnet-5.5",   # Z Code, opt-in: measured, never gpt-5.4 (Richard 2026-12-05)
@@ -212,7 +212,7 @@ def test_each_is_offered_where_its_sibling_reaches_and_nowhere_else():
         assert len(_bases(m)) == BASES.get(m, 28 if m in NOT_ON_VIMAX else 29), (m, len(_bases(m)))
         assert not any(m in gone for gone in gw._NOT_OFFERED.values()), m
     # the vendor-locked and still-qualifying bases are left alone
-    for base in ("claude", "roder", "systemone", "qoder"):
+    for base in ("claude", "systemone", "qoder"):
         assert not (set(NEW) & set(gw._MODEL_CATALOG[base]["models"])), base
     assert set(NEW) & set(gw._MODEL_CATALOG["codex"]["models"]) == {"gpt-6.1-terra"}
     assert set(NEW) & set(gw._MODEL_CATALOG["gemini"]["models"]) == {"gemini-4-neon", "gemini-4-hydrogen",
@@ -260,7 +260,6 @@ def test_the_gemini_cli_pins_the_new_gemini_ids_and_hosted_dcode_refuses_them_as
     for m in ("gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon"):
         assert f'"{m}"' in pinned, m
         assert gw._channel_refuses("harnessrouter", "dcode", m)
-        assert gw._channel_refuses("harnessrouter", "roder", m)
     new = {"gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon"}
     assert new <= set(gw._MODEL_CATALOG["gemini"]["models"]) and new <= set(gw._vendor_models("google"))
 

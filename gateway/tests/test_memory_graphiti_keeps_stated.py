@@ -5,11 +5,11 @@ copy. Graphiti's remove_episode deletes a node only the removed episode mentions
 revision) or dropping it (forget) deleted the record once the copy had been read: the PATCH answered 200 and the
 record was gone (UHP conformance ME-05 and ME-06, measured on a live instance).
 
-Our Graphiti server now cuts those links before it removes an episode, and says so on /healthz
-(keeps_stated_records). The gateway deletes a record's old copies only on a server that says so; on one that predates
-it, it forgets them, which keeps the record. An erase deletes them either way. Driven against a fake server here; the
+Our Graphiti server cuts those links before it removes an episode, and says which server it is on /check (`server`). On one
+older than the gateway counts on, or that doesn't say, a change that deletes is refused before anything is touched, and the
+same words are shown where the memory is opened. Driven against a fake server here; the
 server's own change is read from its source, as test_memory_old_engine_servers does, since its graphiti-core is not
-installed in this suite."""
+installed in this suite; scripts/memories-engines drives the server itself on its real packages and store."""
 from __future__ import annotations
 
 import ast
@@ -30,6 +30,10 @@ MID, U, EP = "hmem_keep", "0b6a0d5e-1111-4222-8333-444455556666", "ep-copy-1"
 WRITER = {"kind": "member", "id": "ada@example.com"}
 
 
+class _Now(list):
+    """What the server says, as it changes."""
+
+
 def _node(text: str) -> dict:
     return {"uuid": U, "name": text[:120], "summary": text, "labels": ["Entity"], "group_id": MID,
             "created_at": "2026-11-15T08:00:00Z", "episodes": [EP],
@@ -38,15 +42,25 @@ def _node(text: str) -> dict:
                            "hr_writer": json.dumps(WRITER)}}
 
 
-def _engine(monkeypatch, keeps: bool) -> list[tuple[str, str]]:
+CURRENT = {"ok": True, "server": mg.SERVER}
+OLD = [{"ok": True}, {"ok": True, "server": mg.SERVER - 1}, {"ok": True, "server": "2"}, {"ok": True, "server": True}, [], 404]
+UNREAD = [500, "no answer", "not json"]
+
+
+def _engine(monkeypatch, says=CURRENT) -> list[tuple[str, str]]:
     calls: list[tuple[str, str]] = []
     state = {"node": _node("Quillon Freight renews its contract every March.")}
 
     def handle(req: httpx.Request) -> httpx.Response:
         path, m = req.url.path, req.method
         calls.append((m, path))
-        if path.endswith("/healthz"):
-            return httpx.Response(200, json={"ok": True, **({"keeps_stated_records": True} if keeps else {})})
+        if path == "/check":
+            now = says[0] if isinstance(says, _Now) else says
+            if now == "no answer":
+                raise httpx.ConnectError("refused")
+            if now == "not json":
+                return httpx.Response(200, text="<html>")
+            return httpx.Response(now, json={}) if type(now) is int else httpx.Response(200, json=now)
         if path.endswith(f"/groups/{MID}/pending"):
             return httpx.Response(200, json={"pending": 0})      # nothing left to read in the background
         if path.endswith(f"/groups/{MID}/episodes") and m == "GET":
@@ -65,7 +79,7 @@ def _engine(monkeypatch, keeps: bool) -> list[tuple[str, str]]:
         return httpx.Response(200, json={"uuid": "ep-new", "deleted": True, "ok": True})
 
     monkeypatch.setattr(mg, "transport", httpx.MockTransport(handle))
-    mg._KEEPS.clear()
+    mg._SERVERS.clear()
     return calls
 
 
@@ -73,42 +87,139 @@ def _copy_calls(calls) -> list[tuple[str, str]]:
     return [(m, p) for m, p in calls if f"/episodes/{EP}" in p]
 
 
-@pytest.mark.parametrize("keeps", [True, False])
-def test_a_revision_keeps_the_record_on_either_server(monkeypatch, keeps):
-    calls = _engine(monkeypatch, keeps)
-    out = run(mg.Graphiti("http://graphiti.test", "k").revise(
-        MID, mg.NODE + U, {"content": [{"type": "text", "text": "Quillon Freight renews its contract every April."}]}, WRITER))
-    assert out["id"] == mg.NODE + U and out["version"] == 2
-    copies = _copy_calls(calls)
-    if keeps:
-        assert copies == [("DELETE", f"/groups/{MID}/episodes/{EP}")]           # what it taught goes with it
-    else:
-        assert copies == [("POST", f"/groups/{MID}/episodes/{EP}/forget")]      # forgotten: the old server keeps the node
-    assert not any(m == "DELETE" and "/nodes/" in p for m, p in calls)
+def _text(words: str) -> dict:
+    return {"content": [{"type": "text", "text": words}]}
 
 
-@pytest.mark.parametrize("keeps", [True, False])
-def test_forgetting_a_record_keeps_its_trace_on_either_server(monkeypatch, keeps):
-    calls = _engine(monkeypatch, keeps)
-    out = run(mg.Graphiti("http://graphiti.test", "k").forget(MID, mg.NODE + U, WRITER))
-    assert out["status"] == "forgotten"
-    assert _copy_calls(calls) == ([("DELETE", f"/groups/{MID}/episodes/{EP}")] if keeps
-                                  else [("POST", f"/groups/{MID}/episodes/{EP}/forget")])
+def _g() -> mg.Graphiti:
+    return mg.Graphiti("http://graphiti.test", "k")
 
 
-def test_an_erase_deletes_the_copy_even_on_an_old_server(monkeypatch):
-    calls = _engine(monkeypatch, keeps=False)
-    out = run(mg.Graphiti("http://graphiti.test", "k").erase(MID, [mg.NODE + U]))
-    assert out["erased"] == [mg.NODE + U]
+CHANGES = {"revise": lambda g: g.revise(MID, mg.NODE + U, _text("Quillon Freight renews its contract every April."), WRITER),
+           "forget": lambda g: g.forget(MID, mg.NODE + U, WRITER),
+           "erase a record": lambda g: g.erase(MID, [mg.NODE + U]),
+           "erase a conversation": lambda g: g.erase(MID, [mg.EPISODE + EP])}
+
+
+def test_a_revision_and_a_forgetting_drop_the_copy_and_keep_the_record(monkeypatch):
+    for change in ("revise", "forget"):
+        calls = _engine(monkeypatch)
+        out = run(CHANGES[change](_g()))
+        assert out["id"] == mg.NODE + U and (out["version"] == 2 if change == "revise" else out["status"] == "forgotten")
+        assert _copy_calls(calls) == [("DELETE", f"/groups/{MID}/episodes/{EP}")]           # what it taught goes with it
+        assert not any(m == "DELETE" and "/nodes/" in p for m, p in calls)
+
+
+@pytest.mark.parametrize("server", [mg.SERVER, mg.SERVER + 1])       # a newer one does what this version counts on too
+def test_an_erase_takes_the_record_and_its_copy(monkeypatch, server):
+    calls = _engine(monkeypatch, {"ok": True, "server": server})
+    assert run(CHANGES["erase a record"](_g()))["erased"] == [mg.NODE + U]
     assert ("DELETE", f"/groups/{MID}/episodes/{EP}") in calls and ("DELETE", f"/groups/{MID}/nodes/{U}") in calls
-    assert ("POST", f"/groups/{MID}/episodes/{EP}/forget") not in calls      # a forgotten copy keeps its words
 
 
-def test_what_a_server_says_is_read_once_in_a_while(monkeypatch):
-    calls = _engine(monkeypatch, keeps=True)
-    g = mg.Graphiti("http://graphiti.test", "k")
-    assert run(g._keeps_stated()) and run(g._keeps_stated())
-    assert sum(1 for _, p in calls if p.endswith("/healthz")) == 1
+# ── a server older than this version ───────────────────────────────────────────────────────────────────────────────
+OLDER = "This memory's server is older than this version. Rebuild its image, then try again."
+UNREACHED = "This memory's server couldn't be reached, so nothing was changed. Try again in a moment."
+RECONNECT = "Graphiti refused this workspace's key: reconnect it."
+
+
+@pytest.mark.parametrize("says, told", [*((x, OLDER) for x in OLD), *((x, UNREACHED) for x in UNREAD), (401, RECONNECT)], ids=str)
+@pytest.mark.parametrize("change", CHANGES)
+def test_a_change_that_deletes_is_refused_with_nothing_changed(monkeypatch, change, says, told):
+    calls = _engine(monkeypatch, says)
+    with pytest.raises(mg.mp.MemoryError) as e:
+        run(CHANGES[change](_g()))
+    assert (e.value.status, e.value.code) == (503, "memory_unavailable")
+    assert e.value.message == told
+    assert {m for m, _ in calls} == {"GET"}
+
+
+def test_what_deletes_nothing_still_works_on_an_older_server(monkeypatch):
+    calls = _engine(monkeypatch, {"ok": True})
+    g = _g()
+    assert run(g.get(MID, mg.NODE + U))["status"] == "active"
+    assert run(g.revise(MID, mg.NODE + U, {"attributes": {"team": "a"}}, WRITER))["version"] == 2
+    run(g.drop(MID))
+    assert [x for x in calls if x[0] == "DELETE"] == [("DELETE", f"/groups/{MID}")]
+
+
+def _asked(calls) -> int:
+    return sum(1 for _, p in calls if p == "/check")
+
+
+@pytest.mark.parametrize("change", CHANGES)
+def test_every_change_that_deletes_asks_and_one_put_back_to_an_older_image_is_refused_at_once(monkeypatch, change):
+    says = _Now([CURRENT])
+    calls = _engine(monkeypatch, says)
+    assert run(_g().server_notice()) == ""                                  # an answer the notice keeps is no answer for a change
+    says[0] = {"ok": True}
+    for n in (2, 3):
+        with pytest.raises(mg.mp.MemoryError) as e:
+            run(CHANGES[change](_g()))
+        assert e.value.message == OLDER and _asked(calls) == n
+    says[0] = CURRENT                                                       # and rebuilt again
+    run(CHANGES[change](_g()))
+    assert _asked(calls) == 4
+
+
+def test_a_server_that_goes_down_before_the_change_begins_is_said_to_be_unreached(monkeypatch):
+    for change in CHANGES:
+        monkeypatch.setattr(mg, "transport", httpx.MockTransport(lambda req: httpx.Response(502)))
+        with pytest.raises(mg.mp.MemoryError) as e:
+            run(CHANGES[change](_g()))
+        assert (e.value.status, e.value.message) == (503, UNREACHED)
+
+
+def test_the_notice_asks_once_in_a_while_and_sees_a_rebuilt_server_soon(monkeypatch):
+    now, says = [1000.0], _Now([{"ok": True}])
+    monkeypatch.setattr(mg.time, "monotonic", lambda: now[0])
+    calls = _engine(monkeypatch, says)
+    assert [run(_g().server_notice()) for _ in range(3)] == [OLDER] * 3 and _asked(calls) == 1
+    says[0] = CURRENT                                                       # its image is rebuilt
+    now[0] += mg.OLDER_S
+    assert [run(_g().server_notice()) for _ in range(3)] == [""] * 3 and _asked(calls) == 2
+    now[0] += mg.CURRENT_S - 1
+    assert run(_g().server_notice()) == "" and _asked(calls) == 2
+    says[0] = {"ok": True}                                                  # an older image is started again
+    now[0] += 1
+    assert run(_g().server_notice()) == OLDER and _asked(calls) == 3
+    assert run(mg.Graphiti("http://another.test").server_notice()) == OLDER and _asked(calls) == 4      # each server for itself
+
+
+def test_a_server_that_could_not_be_asked_is_asked_again_at_once(monkeypatch):
+    says = _Now(["no answer"])
+    calls = _engine(monkeypatch, says)
+    assert run(_g().server_notice()) == ""
+    says[0] = {"ok": True}
+    assert run(_g().server_notice()) == OLDER and _asked(calls) == 2
+
+
+@pytest.mark.parametrize("says, told", [(CURRENT, ""), ({"ok": True, "server": mg.SERVER + 1}, ""), ({"ok": True}, mg.OLDER),
+                                        (500, ""), (401, ""), ("no answer", "")], ids=str)
+def test_the_engines_list_says_it_before_anything_is_refused(monkeypatch, says, told):
+    """The memory's page and the choice of an engine show this `notice`. One that doesn't answer isn't called older."""
+    import memory_routes as routes
+    _engine(monkeypatch, says)
+
+    async def who(request):
+        return "org", None, "default", None
+
+    class Off(mg.mp.Provider):
+        id = "off"
+
+        async def bind(self, org, workspace):
+            raise mg.mp.MemoryError(503, "memory_unavailable", "not connected")
+
+    class On(mg.Graphiti):
+        async def bind(self, org, workspace):
+            return _g()
+
+    class Worded(mg.mp.Provider):
+        id, notice = "worded", "It matches words only."
+    monkeypatch.setattr(routes, "_who", who)
+    monkeypatch.setattr(mg.mp, "PROVIDERS", {"graphiti": On(), "off": Off(), "worded": Worded()})
+    got = {x["id"]: x.get("notice") for x in run(routes.providers(None))["data"]}
+    assert got == {"graphiti": told or None, "off": None, "worded": "It matches words only."}
 
 
 def test_our_server_cuts_a_stated_records_links_before_it_removes_an_episode():
@@ -116,9 +227,13 @@ def test_our_server_cuts_a_stated_records_links_before_it_removes_an_episode():
     tree = ast.parse(src)
     fns = {n.name: n for n in ast.walk(tree) if isinstance(n, ast.AsyncFunctionDef)}
     body = ast.get_source_segment(src, fns["del_episode"])
-    assert body.index("keep_stated(g, uid)") < body.index("remove_episode(uid)")
-    keep = ast.get_source_segment(src, fns["keep_stated"])
+    assert body.index("before_removal(g, uid)") < body.index("remove_episode(uid)")
+    keep = ast.get_source_segment(src, fns["before_removal"])
     assert "hr_stated" in keep and "MENTIONS" in keep and "DELETE r" in keep
+    # which server it is, where the gateway asks, and what a gateway from before that was answered reads
+    consts = {t.id: n.value.value for n in tree.body if isinstance(n, ast.Assign) and isinstance(n.value, ast.Constant) for t in n.targets}
+    assert consts["SERVER"] == mg.SERVER
+    assert all('"server": SERVER' in ast.get_source_segment(src, fns[x]) for x in ("check", "healthz"))
     assert '"keeps_stated_records": True' in ast.get_source_segment(src, fns["healthz"])
 
 
@@ -144,4 +259,4 @@ def test_our_server_never_extracts_into_one_of_our_fields_and_keeps_only_records
     tree = ast.parse(src)
     fns = {n.name: n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
     assert 'fname.lower().startswith("hr_")' in ast.get_source_segment(src, fns["models_of"])   # a schema stored before
-    assert '.get("hr_stated") == "1"' in ast.get_source_segment(src, fns["keep_stated"])
+    assert '.get("hr_stated") == "1"' in ast.get_source_segment(src, fns["before_removal"])

@@ -139,21 +139,25 @@ def w(monkeypatch):
     return World(monkeypatch)
 
 
+@pytest.fixture
+def plain_errors(monkeypatch):
+    """The module on its own: a refusal is a plain HTTPException, whether or not the run loaded app.py."""
+    monkeypatch.setattr(rp, "error", rp._plain_error)
+
+
 def _refused(fn) -> HTTPException:
     with pytest.raises(HTTPException) as e:
         fn()
     return e.value
 
 
-def test_calls_are_on_unless_the_instance_turns_them_off(monkeypatch):
+def test_calls_are_on_unless_the_instance_turns_them_off(monkeypatch, realtime_plane_put_back):
     monkeypatch.delenv("HR_REALTIME", raising=False)
     assert importlib.reload(rp).enabled() is True
     monkeypatch.setenv("HR_REALTIME", "1")
     assert importlib.reload(rp).enabled() is True
     monkeypatch.setenv("HR_REALTIME", "0")
     assert importlib.reload(rp).enabled() is False
-    monkeypatch.delenv("HR_REALTIME")
-    importlib.reload(rp)
 
 
 def test_a_call_is_minted_with_the_harness_prompt_its_tools_server_vad_and_transcription(w, capsys):
@@ -264,7 +268,7 @@ def test_an_end_whose_record_cannot_be_written_posts_nothing_and_can_be_asked_ag
     assert len(w.posted) == 1 and w.records[sid]["status"] == "done"
 
 
-def test_no_azure_connection_means_not_set_up(w):
+def test_no_azure_connection_means_not_set_up(w, plain_errors):
     w.connections = [w.connections[0]]
     e = _refused(w.create)
     assert e.status_code == 503 and str(e.detail) == rp.NOT_SET_UP
@@ -337,7 +341,7 @@ def test_a_sign_in_entra_refuses_stops_the_call_before_azure_is_asked(w):
     assert w.az.calls == []
 
 
-def test_an_entra_connection_with_nobody_to_sign_it_in_is_not_set_up(w):
+def test_an_entra_connection_with_nobody_to_sign_it_in_is_not_set_up(w, plain_errors):
     _entra(w, None)
     e = _refused(w.create)
     assert e.status_code == 503 and str(e.detail) == rp.NOT_SET_UP

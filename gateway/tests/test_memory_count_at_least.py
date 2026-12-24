@@ -120,7 +120,7 @@ def test_graphiti_counted_at_its_listing_most_says_at_least(wired, monkeypatch, 
 
 @pytest.mark.parametrize("files, exact", [(4, False), (3, True)])
 def test_reme_counted_at_its_listing_most_says_at_least(wired, monkeypatch, files, exact):
-    monkeypatch.setattr(memory_reme, "FILES_MOST", 4)
+    monkeypatch.setattr(memory_reme, "LISTED_MOST", 4)
 
     def answer(method, path, params):
         return {"success": True, "metadata": {"items": [f"digest/m/f{i}.md" for i in range(files - 1)] + [f"digest/m/{memory_reme.HISTORY}/old.md"]}}

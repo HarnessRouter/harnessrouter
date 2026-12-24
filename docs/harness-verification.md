@@ -349,7 +349,8 @@ and need no edit — they were hand-written lists once, and each silently missed
 18. `docker/entrypoint.sh`'s `INSTALL_UID_ORDER`: one install uid per base, and
     `install_as_uid` REFUSES a base that is not in the list, so a base missing from it cannot
     install at all. A uid is the base's PLACE in that list, so a new name goes on the END — an
-    insertion renumbers every base after it on a volume that already holds them.
+    insertion renumbers every base after it on a volume that already holds them, and a base that is
+    taken out leaves `-` in its place.
     `gateway/tests/test_install_uid.py` is what catches the omission, which is how this point was
     found: it was missing from this list while the list claimed to be complete.
 19. `docs/self-hosting-guide.md`'s "Connection `provider`" table: the row for every provider type
@@ -361,7 +362,7 @@ and need no edit — they were hand-written lists once, and each silently missed
 20. `README.md`'s "N harness bases today" sentence: the base's label among the names, and the count
     kept with them. Nothing fails when it is missing — the base installs, the console offers it, and
     the first page anyone reads says the product does not have it. Being opt-in is not a reason to
-    leave it out: Roder is opt-in and was added to this sentence in the pull request that added it
+    leave it out: one opt-in base was added to this sentence in the pull request that added it
     (#588), while the base added on 2026-11-18 was not, which is how this point was found — on the
     day its own pull request was opened. `_BASE_CATALOG` (point 9) is the source of truth, and
     `gateway/tests/test_readme_base_list.py` holds the sentence to it in both directions.

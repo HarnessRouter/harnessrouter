@@ -12,6 +12,7 @@ Set GRAPHITI_API_KEY to require a bearer. It listens on all interfaces, so keep 
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import re
 import sys
@@ -54,7 +55,7 @@ from graphiti_core.edges import EntityEdge  # noqa: E402
 from graphiti_core.search.search_utils import get_mentioned_nodes  # noqa: E402
 from graphiti_core.embedder import OpenAIEmbedder  # noqa: E402
 from graphiti_core.embedder.openai import OpenAIEmbedderConfig  # noqa: E402
-from graphiti_core.errors import GroupsEdgesNotFoundError, GroupsNodesNotFoundError  # noqa: E402
+from graphiti_core.errors import EdgeNotFoundError, GroupsEdgesNotFoundError, GroupsNodesNotFoundError, NodeNotFoundError  # noqa: E402
 from graphiti_core.graph_queries import get_fulltext_indices  # noqa: E402
 from graphiti_core.llm_client import LLMConfig, OpenAIClient  # noqa: E402
 from graphiti_core.llm_client.openai_generic_client import OpenAIGenericClient  # noqa: E402
@@ -471,15 +472,29 @@ async def forget_episode(group: str, uid: str, b: EpisodeForget) -> dict:
     return {"uuid": uid, "forgotten_at": b.at}
 
 
+# Which server this is, for the gateway: it asks before a change that deletes, and refuses one on an older server than it
+# counts on (memory_graphiti.SERVER). Raise both when a delete here comes to do something the gateway relies on.
+#   2: removing an episode never takes a saved record with it and never leaves its words in an entity's summary or attributes (before_removal), and a
+#      404 says it is not there and nothing else (one)
+SERVER = 2
+NAMED = {EntityNode: "node", EntityEdge: "edge", EpisodicNode: "episode"}
+
+
+async def one(g: Graphiti, kind: type, uid: str) -> Any:
+    """The node, edge or episode with this id. A 404 says it is not there and nothing else: an erase is proven by it, so
+    a store that fails stays an error (a 500)."""
+    try:
+        return await kind.get_by_uuid(g.driver, uid)
+    except (NodeNotFoundError, EdgeNotFoundError):
+        raise HTTPException(404, f"no such {NAMED[kind]}") from None
+
+
 @app.get("/groups/{group}/nodes/{uid}", dependencies=[Depends(auth)])
 async def node(group: str, uid: str) -> dict:
     if not exists(group):
         raise HTTPException(404, "no such node")
     g = await ready(group)
-    try:
-        return {**node_out(await EntityNode.get_by_uuid(g.driver, uid)), "episodes": (await mentioned_in(g, group)).get(uid, [])}
-    except Exception:  # noqa: BLE001 -- graphiti raises its own error for a miss
-        raise HTTPException(404, "no such node") from None
+    return {**node_out(await one(g, EntityNode, uid)), "episodes": (await mentioned_in(g, group)).get(uid, [])}
 
 
 @app.get("/groups/{group}/edges/{uid}", dependencies=[Depends(auth)])
@@ -487,10 +502,7 @@ async def edge(group: str, uid: str) -> dict:
     if not exists(group):
         raise HTTPException(404, "no such edge")
     g = await ready(group)
-    try:
-        return edge_out(await EntityEdge.get_by_uuid(g.driver, uid))
-    except Exception:  # noqa: BLE001
-        raise HTTPException(404, "no such edge") from None
+    return edge_out(await one(g, EntityEdge, uid))
 
 
 class Close(BaseModel):
@@ -507,7 +519,7 @@ class NodePut(BaseModel):
 @app.put("/groups/{group}/nodes/{uid}", dependencies=[Depends(auth)])
 async def put_node(group: str, uid: str, b: NodePut) -> dict:
     g = await ready(group)
-    n = await EntityNode.get_by_uuid(g.driver, uid)
+    n = await one(g, EntityNode, uid)
     n.summary, n.attributes = b.summary, b.attributes
     if b.name:
         n.name = b.name
@@ -523,7 +535,7 @@ class EdgePut(BaseModel):
 @app.put("/groups/{group}/edges/{uid}", dependencies=[Depends(auth)])
 async def put_edge(group: str, uid: str, b: EdgePut) -> dict:
     g = await ready(group)
-    e = await EntityEdge.get_by_uuid(g.driver, uid)
+    e = await one(g, EntityEdge, uid)
     e.fact = b.fact
     await e.generate_embedding(g.embedder)
     await e.save(g.driver)
@@ -533,7 +545,7 @@ async def put_edge(group: str, uid: str, b: EdgePut) -> dict:
 @app.post("/groups/{group}/edges/{uid}/close", dependencies=[Depends(auth)])
 async def close_edge(group: str, uid: str, b: Close) -> dict:
     g = await ready(group)
-    e = await EntityEdge.get_by_uuid(g.driver, uid)
+    e = await one(g, EntityEdge, uid)
     when = utc(b.at) if b.at else datetime.now(timezone.utc)
     e.invalid_at, e.expired_at = when, datetime.now(timezone.utc)
     if b.forgotten:
@@ -545,38 +557,46 @@ async def close_edge(group: str, uid: str, b: Close) -> dict:
 @app.delete("/groups/{group}/edges/{uid}", dependencies=[Depends(auth)])
 async def del_edge(group: str, uid: str) -> dict:
     g = await ready(group)
-    await (await EntityEdge.get_by_uuid(g.driver, uid)).delete(g.driver)
+    await (await one(g, EntityEdge, uid)).delete(g.driver)
     return {"deleted": uid}
 
 
 @app.delete("/groups/{group}/nodes/{uid}", dependencies=[Depends(auth)])
 async def del_node(group: str, uid: str) -> dict:
     g = await ready(group)
-    await (await EntityNode.get_by_uuid(g.driver, uid)).delete(g.driver)
+    await (await one(g, EntityNode, uid)).delete(g.driver)
     return {"deleted": uid}
 
 
-async def keep_stated(g: Graphiti, uid: str) -> None:
-    """A node HarnessRouter wrote itself (attribute hr_stated) is a record, not something an episode taught. Graphiti
+async def before_removal(g: Graphiti, uid: str) -> None:
+    """What has to happen to the entities an episode mentions before Graphiti removes it. All of it comes first, so a
+    removal that stops half way still has its episode and asking again does the rest. An error here ends the call.
+
+    A node HarnessRouter wrote itself (attribute hr_stated) is a record, not something an episode taught. Graphiti
     reads a copy of each record as an episode, and its extraction can link the record's own node to that copy
     (MENTIONS). remove_episode deletes a node that only the removed episode mentions and rewrites the summary of one
     that stays, so replacing a record's copy (a revision) or dropping it (forget) deleted the record. The links from
     this episode to stated nodes are cut first: the record keeps itself and its words, and what the episode taught
-    goes as before."""
-    try:
-        ep = await EpisodicNode.get_by_uuid(g.driver, uid)
-    except Exception:  # noqa: BLE001 -- graphiti raises its own error for a miss, and remove_episode says so next
-        return
-    for n in await get_mentioned_nodes(g.driver, [ep]):
+    goes as before.
+
+    Every other one loses what was drawn into it from all its episodes together: its summary and its type's attributes.
+    remove_episode has a model write a new summary, from the episodes that are left, only after the episode is gone, and
+    when that fails it keeps the old one, with the removed episode's words, and says nothing. Attributes it never looks
+    at: each reading lays its values over the ones before, so nothing tells whose a value is, and only a later reading
+    fills them again. The fields HarnessRouter keeps (hr_) stay."""
+    for n in await get_mentioned_nodes(g.driver, [await one(g, EpisodicNode, uid)]):
         if (n.attributes or {}).get("hr_stated") == "1":
             await g.driver.execute_query("MATCH (e:Episodic {uuid: $ep})-[r:MENTIONS]->(n:Entity {uuid: $n}) DELETE r",
                                          ep=uid, n=n.uuid)
+        else:
+            own = {k: v for k, v in (n.attributes or {}).items() if k.startswith("hr_")}
+            await g.driver.execute_query("MATCH (n:Entity {uuid: $n}) SET n.summary = '', n.attributes = $own", n=n.uuid, own=json.dumps(own))
 
 
 @app.delete("/groups/{group}/episodes/{uid}", dependencies=[Depends(auth)])
 async def del_episode(group: str, uid: str) -> dict:
     g = await ready(group)
-    await keep_stated(g, uid)
+    await before_removal(g, uid)
     await g.remove_episode(uid)
     return {"deleted": uid}
 
@@ -601,11 +621,10 @@ async def del_group(group: str) -> dict:
 @app.get("/check", dependencies=[Depends(auth)])
 async def check() -> dict:
     """A connection is tried here before it is kept, so a wrong key is refused then and not at the first write."""
-    return {"ok": True}
+    return {"ok": True, "server": SERVER}
 
 
 @app.get("/healthz")
 async def healthz() -> dict:
-    # keeps_stated_records: removing an episode never deletes or rewrites a record HarnessRouter stated (keep_stated);
-    # the gateway deletes a record's old copies only on a server that says so, and forgets them otherwise
-    return {"ok": True, "keeps_stated_records": True}
+    # keeps_stated_records: what a gateway from before `server` was answered reads here instead
+    return {"ok": True, "server": SERVER, "keeps_stated_records": True}

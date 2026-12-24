@@ -107,6 +107,16 @@ async function click(b: Element | null | undefined) {
 const editable = () => page().querySelector('.mm-doc [contenteditable="plaintext-only"]');
 const editorReadOnly = () => page().querySelector('.editor-stub')?.getAttribute('data-readonly');
 
+test('shows the records it was given when the answer says others could not be read', async () => {
+  const s = open({ provider: CAPS.reme, extra: { 'GET /v1/memories/hmem_1/records': {
+    data: [record({ id: 'a', title: 'Still here' })], next: null, degraded: ['read:unread:2'],
+    unread: { count: 2, record_ids: [`hrec_${'1'.repeat(32)}`], message: "2 records couldn't be read. 1 of them can be erased by id." },
+  } } });
+  await draw();
+  expect(page().textContent).toContain('Still here');
+  expect(s.sent('GET', '/v1/memories/hmem_1/records').length).toBeGreaterThan(0);
+});
+
 function open(o: { provider: Provider; memory?: Memory; records?: MemoryRecord[]; schema?: unknown; graph?: unknown; extra?: Record<string, unknown> }) {
   const m = o.memory || memory({ provider: o.provider.id });
   FakeSource.canWrite = !!m.privileges?.includes('write');
@@ -724,6 +734,15 @@ describe('the Settings tab', () => {
     await click(Array.from(sheet.querySelectorAll('button')).find((b) => b.textContent === 'Delete memory'));
     expect(page().textContent).toContain('Photo cut uses Brand kits.');
     expect(mockRouter.push).not.toHaveBeenCalled();
+  });
+  test('an engine that is connected and partly not working says what, and nothing once it works again', async () => {
+    open({ provider: { ...CAPS.mem0, notice: 'It matches words only.' }, memory: contract(), records: [record()] });
+    await draw();
+    expect(page().querySelector('.mm-failing')?.textContent).toBe('It matches words only.');
+    await act(async () => { root.unmount(); }); root = createRoot(el);
+    open({ provider: CAPS.mem0, memory: contract(), records: [record()] });
+    await draw();
+    expect(page().querySelector('.mm-failing')).toBeNull();
   });
   test('the last thing that failed is said until something works again', async () => {
     open({ provider: CAPS.mem0, memory: contract({ last_error: 'Mem0 could not pull facts out: it has no model key.', last_error_at: '2026-11-08T10:00:00Z', last_ok_at: '2026-11-08T09:00:00Z' }), records: [record()] });

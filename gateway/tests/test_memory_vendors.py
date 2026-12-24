@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import pathlib
 import sys
 
 import httpx
@@ -55,6 +56,8 @@ class Wire:
 def _connect_answers_alone(monkeypatch):
     """These stubs answer one route each, as the vendor's health route answered; the record a connection writes, reads
     back and deletes is held to real answers in test_memory_provisioning.py (the round trip)."""
+    memory_graphiti._SERVERS.clear()
+
     async def kept(engine, key, base, org):
         return ""
     monkeypatch.setattr(gw, "_memory_round_trip", kept)
@@ -245,6 +248,8 @@ def _reads_its_copy(monkeypatch):
              "nodes": {}, "deleted": [], "posted": []}
 
     def answer(method, path, params, body):
+        if path == "/check":
+            return {"ok": True, "server": memory_graphiti.SERVER}
         if method == "POST" and path == "/nodes":
             n = {"uuid": "n_s", "name": body["name"], "summary": body["summary"], "labels": body["labels"], "attributes": body["attributes"]}
             state["nodes"]["n_s"] = n
@@ -359,9 +364,10 @@ def test_mem0_gives_what_is_standing_and_nothing_else(wired, make):
     assert [x["id"] for x in out["records"]] == ["a"] and out["tokens"] > 0 and out["truncated"] is False
 
 
-def test_mem0_reads_a_copy_in_a_scope_of_its_own_and_its_facts_are_about_what_it_linked(wired):
+def test_mem0_reads_a_copy_in_a_scope_of_its_own_and_its_facts_are_about_what_it_linked(wired, monkeypatch):
     """What an agent states is kept as stated (infer off); Mem0 also reads a copy (infer on) as agent hr_read, so its
     merging never touches the stated record, and links each fact it draws to the names in it."""
+    monkeypatch.setattr(memory_mem0, "COPY_CHECKS_S", (0, 0))
     stated = {"id": "s1", "user_id": "m", "memory": "Caroline went to a support group.", "metadata": memory_mem0.Mem0._meta({"type": "note"}, WRITER)}
     drawn = {"id": "f1", "user_id": "m", "memory": "Caroline attended an LGBTQ support group",
              "metadata": memory_mem0.Mem0._meta({"type": "fact", "references": [{"rel": "derived_from", "memory_id": "m", "record_id": "s1"}]}, {"kind": "provider", "id": "mem0"})}
@@ -480,9 +486,9 @@ def test_a_search_of_one_memory_never_returns_anothers_file_or_a_kept_version(wi
             return {"success": True, "metadata": {"results": [{"path": theirs, "scores": {"keyword": 9}}, {"path": kept, "scores": {"keyword": 9}}, {"path": mine, "scores": {"keyword": 1}}]}}
         if path == "/stat":
             reads.append(body["path"])
-            return {"metadata": {"exists": True, "frontmatter": {"hr_type": "note"}}}
+            return {"success": True, "metadata": {"exists": True, "frontmatter": {"hr_type": "note"}}}
         if path == "/load":
-            return {"answer": "---\n---\nwords"}
+            return {"success": True, "answer": "---\n---\nwords"}
         return {"success": True}
     wired(memory_reme, answer)
     out = run(memory_reme.ReMe("http://vendor.test").recall("hmem_a", {"query": "", "text": "words"}))
@@ -509,6 +515,65 @@ def test_search_by_meaning_is_declared_from_what_this_server_says(wired, monkeyp
     assert bound.capabilities()["recall"]["signals"] == signals
     run(memory_reme.ReMe().bind(ORG, "default"))
     assert len(w.calls) == 1, "bind runs on every call, so the answer is kept for a minute"
+
+
+def _reme_says(wired, monkeypatch, health: list, base="http://vendor.test"):
+    """GET /v1/memories/providers' ReMe, against a server whose embedding store reports each of `health` in turn."""
+    async def creds(org, ws, pid):
+        return {"base_url": base}
+    monkeypatch.setattr(mp, "CREDENTIALS", creds)
+    monkeypatch.setattr(memory_reme, "_MEANING", {})
+    left = list(health)
+    wired(memory_reme, lambda *a: {"success": True, "metadata": {"health": {"components": {"embedding_store": {"default": {"is_started": True, **left.pop(0)}}}}}})
+
+    def ask():
+        for k, v in memory_reme._MEANING.items():
+            memory_reme._MEANING[k] = (0.0, *v[1:])           # a minute later
+        return run(memory_reme.ReMe().bind(ORG, "default"))
+    return ask
+
+
+def test_a_search_by_meaning_that_stopped_working_is_said_until_it_is_back(wired, monkeypatch, capsys):
+    """Its model refused it for six weeks: it answered, searched by words, and nothing here said so."""
+    ask = _reme_says(wired, monkeypatch, [{"is_healthy": False}, {"is_healthy": False}, {"is_healthy": True}, {}])
+    bound = ask()
+    assert "matching words only" in bound.notice and bound.capabilities()["recall"]["signals"] == ["text", "filters"]
+    assert ask().notice
+    bound = ask()
+    assert not bound.notice and "query" in bound.capabilities()["recall"]["signals"]
+    bound = ask()                                             # a server that doesn't report it is taken as working
+    assert not bound.notice and "query" in bound.capabilities()["recall"]["signals"]
+    assert [x for x in capsys.readouterr().out.splitlines() if "reme" in x] == [
+        "[memories] reme search_by_meaning=down", "[memories] reme search_by_meaning=back"], "one line at each change"
+
+
+@pytest.mark.parametrize("base,does,doesnt", [
+    ("http://reme:2333", "Run deploy/memories/up.sh again.", "your ReMe server"),
+    ("http://reme:2333/", "Run deploy/memories/up.sh again.", "your ReMe server"),
+    ("https://reme.example.com", "Check the embedding model on your ReMe server.", "up.sh"),
+    ("http://reme:9000", "Check the embedding model on your ReMe server.", "up.sh")])
+def test_what_to_do_about_it_follows_whose_server_it_is(wired, monkeypatch, base, does, doesnt):
+    said = _reme_says(wired, monkeypatch, [{"is_healthy": False}], base)().notice
+    assert said.endswith(does) and doesnt not in said
+
+
+def test_the_stacks_address_is_the_one_its_script_writes():
+    up = (pathlib.Path(__file__).resolve().parents[2] / "deploy/memories/up.sh").read_text()
+    assert f"reme) echo {memory_reme.STACK_URL} ;;" in up
+
+
+def test_the_list_of_engines_carries_what_is_wrong_with_one(wired, monkeypatch):
+    import memory_routes
+
+    async def who(request):
+        return ORG, "m", "default", None
+    monkeypatch.setattr(memory_routes, "_who", who)
+    monkeypatch.setattr(mp, "PROVIDERS", {"reme": memory_reme.ReMe()})
+    _reme_says(wired, monkeypatch, [{"is_healthy": False}, {"is_healthy": True}])
+    row = run(memory_routes.providers(None))["data"][0]
+    assert row["connected"] is True and "matching words only" in row["notice"]
+    memory_reme._MEANING.clear()
+    assert "notice" not in run(memory_routes.providers(None))["data"][0]
 
 
 @pytest.mark.parametrize("by_meaning,counts,said", [

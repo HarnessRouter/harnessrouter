@@ -18,6 +18,7 @@ import ast
 import asyncio
 import hmac
 import logging
+import itertools
 import json
 import posixpath
 import os
@@ -652,6 +653,23 @@ def _ws_tar_evict(sid: str) -> None:
         _WS_TAR_LOCKS.pop(sid, None)
 
 
+# sid -> which change of its workspace this process has seen last. What was read of the workspace before a change is
+# not kept for the readers after it (_ws_files, _ws_tar_download): a file deleted while the share page was being read
+# would be shown again until the cache ran out.
+_WS_CHANGED_AT: dict[str, int] = {}
+_ws_changes = itertools.count(1)
+
+
+def _ws_forget(sid: str) -> None:
+    """The session's workspace changed: drop its cached tar and file map, and what is being read for them now."""
+    _WS_CHANGED_AT.pop(sid, None)
+    while len(_WS_CHANGED_AT) >= 4096:
+        _WS_CHANGED_AT.pop(next(iter(_WS_CHANGED_AT)))
+    _WS_CHANGED_AT[sid] = next(_ws_changes)
+    _ws_tar_evict(sid)
+    _WS_FILES_CACHE.pop(sid, None)
+
+
 def _reap_spool_dir() -> None:
     """Best-effort sweep of _WS_TAR_DIR: remove spool files (>1h old) that are not live cache
     entries — covers ZIP temps whose BackgroundTask cleanup was skipped (replica kill mid-response)
@@ -778,8 +796,7 @@ def _bus_deliver(org: str, harness_id: str, member: str, sid: str, rid: str, ev)
     if isinstance(ev, dict) and ev.get("type") == "hr.ctrl.ws_invalidate":
         # control message: a checkpoint changed this session's workspace — EVERY replica must
         # drop its cached tar/files or it serves stale artifact bytes for the cache TTL.
-        _ws_tar_evict(sid)
-        _WS_FILES_CACHE.pop(sid, None)
+        _ws_forget(sid)
         return
     # buffer for mid-turn join: reset on turn start, accumulate this turn's events, and DROP it on a
     # terminal event. A completed turn loads via /v1/sessions/{sid}/turns; if we also replayed it from
@@ -1723,13 +1740,6 @@ _INTEGRATION_WIRING: dict[tuple[str, str], str] = {
     # sends no body with the 404). A gemini model reaches this base through an aggregator that
     # serves /responses instead — which the Vercel column did, on nine gemini ids.
     ("harnessrouter", "dcode"): "tokenrouter",
-    # Roder drives the same Responses endpoints through its custom provider, so its rows are
-    # dcode's: OpenRouter and a custom Responses endpoint on `openai-api`, the aggregators on
-    # `tokenrouter`. No Anthropic or Google row, for dcode's reason.
-    ("openai", "roder"): "openai",             ("azure-foundry", "roder"): "azure",
-    ("openrouter", "roder"): "openai-api",     ("custom", "roder"): "openai-api",
-    ("tokenrouter", "roder"): "tokenrouter",   ("vercel", "roder"): "tokenrouter",
-    ("llmtr", "roder"): "tokenrouter",         ("harnessrouter", "roder"): "tokenrouter",
     # vimax (ViMax) asks its model through an OpenAI chat-completions client pointed at a base address
     # (runner/vimax_backend.py), and the planning pipelines inside its tools use the same address. That
     # address is always the runner's relay, which reaches each connection on its own chat-completions
@@ -3191,8 +3201,7 @@ async def _checkpoint(sid: str, rec: dict, mid_turn: bool = False, *, response_i
     point = None
     if not mid_turn:
         await _step_checkpoint_settle(sid)
-    _ws_tar_evict(sid)             # workspace changed — next file open refetches
-    _WS_FILES_CACHE.pop(sid, None)
+    _ws_forget(sid)                # workspace changed — next file open refetches
     _bus_publish("_ctrl", "_ctrl", "", sid, "", {"type": "hr.ctrl.ws_invalidate"})  # all replicas
     try:
         # Work-loss guard (HR-INF-015 review): if hydrate FAILED while a checkpoint existed, this
@@ -3225,6 +3234,7 @@ async def _checkpoint(sid: str, rec: dict, mid_turn: bool = False, *, response_i
             # blob write is acknowledged — else the next turn's probe "skips hydrate" against a
             # checkpoint that was never stored (silent workspace loss).
             if ok:
+                _ws_changed(sid)      # again: what was read while this was being saved is the workspace from before it
                 rec["ws_sha"] = ws_sha
                 await _vertex_upsert(sid, {"checkpoint_bytes": str(nbytes), "git_head": git_head,
                                            "ws_sha": ws_sha,
@@ -3372,7 +3382,32 @@ async def _vertex_upsert(sid: str, props: dict) -> None:
 async def _vertex_get(sid: str) -> dict | None:
     """Read a HarnessSession vertex as a flat dict. This is the durable, replica-independent
     session state — any gateway replica can serve it."""
-    return await BACKING.graph.get(sid)
+    v = await BACKING.graph.get(sid)
+    if v and v.get("ws_app_write_at"):
+        _app_write_seen(sid, v["ws_app_write_at"])
+    return v
+
+
+# sid -> when an app last wrote a file into the session's live workspace (ws_app_write_at on its record), noted
+# whenever the record is read. Every route that serves workspace files reads that record first, so a session no app
+# ever wrote into is known here for nothing: its captures are not looked up (_app_writes_since).
+_APP_WRITE_AT: dict[str, float] = {}
+
+
+def _app_write_seen(sid: str, at) -> None:
+    _APP_WRITE_AT.pop(sid, None)
+    while len(_APP_WRITE_AT) >= 4096:       # the oldest: the next read of its record notes it again
+        _APP_WRITE_AT.pop(next(iter(_APP_WRITE_AT)))
+    _APP_WRITE_AT[sid] = float(at)
+
+
+async def _app_write_stamp(sid: str) -> None:
+    """Before an app's write into a live workspace: its record says when. A write that then fails leaves a stamp that
+    finds no capture. The hosted backing writes into the archive, so nothing has to be laid over it."""
+    if isinstance(BACKING.workspace, backing.RunnerWorkspaceFiles):
+        at = time.time()
+        await _vertex_upsert(sid, {"ws_app_write_at": str(at)})
+        _app_write_seen(sid, at)
 
 
 # ── reconcile orphaned "running" sessions ───────────────────────────────────────
@@ -3477,6 +3512,22 @@ _MEMORY_TOOL = re.compile(r"(?:^|__|\.|:|/)memory_[a-z_]+$")
 
 def _turn_tool_output(text) -> str:
     return _memory_redact(str(text or ""))
+
+
+def _output_as_read(output: list[dict]) -> list[dict]:
+    """A turn's output as a person reads it: the message that puts its question in words is written again, from the
+    question's own item after it, without the option ids. A message that isn't exactly those words is left as it is,
+    and the record is never touched."""
+    out = list(output or [])
+    for i, item in enumerate(out):
+        said = out[i - 1] if i and item.get("type") == "input_request" else {}
+        if said.get("type") != "message":
+            continue
+        asked = _input_request_text(item)
+        out[i - 1] = {**said, "content": [{**c, "text": _input_request_text(item, ids=False)}
+                                          if c.get("type") == "output_text" and c.get("text") == asked else c
+                                          for c in said.get("content") or []]}
+    return out
 
 
 def _output_to_turn_fields(output: list[dict], *, every_answer: bool = False) -> tuple[str, list[dict], list[dict]]:
@@ -4036,31 +4087,22 @@ async def _reconcile_response(rid: str, rec: dict) -> dict:
                 capped = True
     if not settled or settled == str(rec.get("status") or ""):
         return rec
-    # RE-READ before persisting: the owning replica may have written the FULL final record
-    # (output + usage) between our earlier read and now — persisting our stale snapshot with a
-    # settled status would permanently clobber that content (the 'response lost until refresh'
-    # bug). Settle the freshest copy; if it's already terminal, the owner won and we write
-    # nothing.
-    try:
-        b = await _blob_get(f"responses/{rid}.json", kb=RESP_BLOB_KB)
-        if b:
-            fresh = json.loads(b)
-            if str(fresh.get("status") or "") in _IDEM_TERMINAL:
-                return fresh
-            rec = fresh
-    except Exception:  # noqa: BLE001
-        pass
-    unsettled, rec = rec, {**rec, "status": settled}
-    if settled == "failed" and vs == "failed" and proven:
-        # the sweep proved why (a restart lost the turn, or the hard cap) and wrote it on the session
-        rec["error"] = (_interrupted_error(_interrupted_workspace(v)) if v["end_reason"] == "interrupted"
-                        else _cap_error())
-    elif settled == "failed" and capped and not rec.get("error"):
-        rec["error"] = _cap_error()                # the reconciler's own hard cap: never a bare failed
-    try:
-        return await _resp_settle(rid, rec)
-    except Exception:  # noqa: BLE001
-        return unsettled                 # nothing was stored: the next read settles it
+    def _settle(r: dict) -> None:
+        r["status"] = settled
+        if settled == "failed" and vs == "failed" and proven:
+            # the sweep proved why (a restart lost the turn, or the hard cap) and wrote it on the session
+            r["error"] = (_interrupted_error(_interrupted_workspace(v)) if v["end_reason"] == "interrupted"
+                          else _cap_error())
+        elif settled == "failed" and capped and not r.get("error"):
+            r["error"] = _cap_error()              # the reconciler's own hard cap: never a bare failed
+    # Settled on the record as it is now, not as it was read above: the owning replica may have written the FULL final
+    # record (output + usage) since, and writing over it would clobber that content for good (the 'response lost until
+    # refresh' bug). Already final, the owner won and its record is the answer. Not written now (its end is being
+    # written, or the store is away), nothing is claimed: the next read settles it.
+    fresh = None
+    with contextlib.suppress(Exception):
+        fresh = await _resp_end_if_live(rid, _settle)
+    return fresh or rec
 
 
 async def _reconcile_sweep() -> int:
@@ -4093,7 +4135,8 @@ async def _start_secrets_at_rest() -> None:
     bad = await unopenable() if unopenable else 0
     if bad:
         print(f"[secrets] {bad} record(s) cannot be opened with the current HR_SECRET_KEY: they were stored "
-              "under a different key. Set it back to that key, or enter those credentials again.", flush=True)
+              "under a different key. Set it back to that key. If it is lost, see \"A lost HR_SECRET_KEY\" in the "
+              "self-hosting guide.", flush=True)
 
 
 @app.on_event("startup")
@@ -4204,6 +4247,15 @@ def _turn_harness_check(harness_id: str, hv: dict | None) -> None:
         raise uhp_error(404, "harness_not_found", "No harness with that id.", "harness_id")
     if str(hv.get("deleted")) in ("1", "true", "True"):
         raise uhp_error(404, "harness_not_found", "No harness with that id.", "harness_id")
+
+
+def _turn_base_check(hv: dict | None) -> None:
+    """A turn on a harness whose base left the catalog in a later version is refused in words. Without this its
+    backend was guessed from the model's name, and the turn ran on another base nobody chose."""
+    if hv and hv.get("base") and not _backend_of_harness(hv):
+        raise uhp_error(422, "unsupported_base",
+                        f"{hv.get('base_label') or hv.get('base')} is no longer supported. Duplicate this harness and "
+                        "choose another agent harness for the copy.", "harness_id", {"base": hv.get("base")})
 
 
 async def _harness_vertex(harness_id: str) -> dict | None:
@@ -6220,6 +6272,21 @@ def _memory_relay_key() -> bytes:
     return hmac.new(base.encode(), b"harnessrouter memory relay v1", hashlib.sha256).digest()
 
 
+_MEMORY_RELAY_REFUSED: dict[str, list] = {}       # why -> [when it was last said, how many since]
+
+
+def _memory_relay_refused(why: str, vendor: str | None) -> None:
+    """A memory engine calling with a credential that isn't taken goes on without its model, and only its own log says
+    so. Said here too, with which of the three it is: another secret key signed it, the registry doesn't have it, or it
+    was withdrawn. A line at once, then one every ten minutes with the count; nothing of the credential."""
+    e = _MEMORY_RELAY_REFUSED.setdefault(why, [0.0, 0])
+    e[1] += 1
+    if time.time() - e[0] >= 600:
+        known = next((v for v in memory_relay.VENDORS if v == vendor), "-")
+        print(f"[memory-relay] refused credential why={why} vendor={known} calls={e[1]}", flush=True)
+        e[:] = [time.time(), 0]
+
+
 async def _memory_relay(tok: str, path: str, request: Request):
     """A memory service's call: its own models only, on the inference paths only, through the key that serves the
     model, which is named the way that key names it. The agents' turn credential plays no part, and neither does any
@@ -6227,6 +6294,7 @@ async def _memory_relay(tok: str, path: str, request: Request):
     sid = memory_relay.verify(_memory_relay_key(), tok)
     svc = (await _memory_services()).get(sid) if sid else None
     if not svc or svc.get("revoked"):
+        _memory_relay_refused("signature" if not sid else "unknown" if not svc else "withdrawn", (svc or {}).get("vendor"))
         raise HTTPException(401, "invalid memory service credential")
     suffix = path[3:] if path.startswith("v1/") else path
     kind = memory_relay.PATHS.get(suffix)
@@ -6732,7 +6800,7 @@ UHP_CONFORMANCE_CLASS = "full"
 _INPUT_REQUEST_BASES = {
     "agentzero", "aider", "cheetahclaws", "claude", "cline", "codex", "dcode", "docker-agent", "dsh", "fast-agent",
     "fx", "gemini", "goose", "grok", "hermes", "jcode", "kilo", "kimi", "mimo", "minimax", "nanobot", "omp",
-    "opencode", "openhands", "opensquilla", "pi", "realtime", "roder", "vibe", "vimax", "zcode", "zeroclaw"}
+    "opencode", "openhands", "opensquilla", "pi", "realtime", "vibe", "vimax", "zcode", "zeroclaw"}
 _CANNOT_ASK = {"qoder", "systemone", "jiuwenswarm", "qwen"}
 # How long a question's claim record lives (control_store.resp_set_pending_input): a question
 # stands until it is answered, voided by another turn, or expires by its own `expires_at`; a
@@ -7356,11 +7424,7 @@ async def _stop_session(org: str, sid: str, v: dict, rid_hint: str = "") -> tupl
     # even though the session card already said Cancelled.
     if rid:
         try:
-            rec = await _resp_get(rid)
-            if rec and str(rec.get("status") or "") in ("running", "in_progress", "queued", "starting"):
-                rec["status"] = "cancelled"
-                rec.setdefault("_completed_at", time.time())     # the turns feed's completed_at
-                await _resp_settle(rid, rec)
+            await _resp_end_if_live(rid, _resp_stopped)
         except Exception:  # noqa: BLE001
             pass
     _bus_publish(org, str(v.get("harness_id") or ""), str(v.get("member_id") or ""), sid, rid,
@@ -7658,10 +7722,7 @@ async def _session_purge(sid: str, v: dict | None, index: dict | None = None) ->
     # of a deleted session goes with the session.
     with contextlib.suppress(Exception):
         for rid in await _session_records("HarnessResponse", "session_id", sid, index):
-            _resp_cache_forget(rid)
-            await _blob_delete(f"responses/{rid}.json", kb=RESP_BLOB_KB)
-            await _blob_delete(_branch_point_key(rid), kb=RESP_BLOB_KB)
-            await BACKING.graph.delete(rid, "HarnessResponse")
+            await _resp_remove(rid)
     # 3) everything stored under its id: the checkpoint and the media scene (sessions/<sid>/ in
     # the session store), the change list (sessions/<sid>/ in the response store), the files its
     # tasks produced (containers/<sid>/), their rendered previews (previews/<sid>/), and the record of
@@ -8006,9 +8067,9 @@ _CUSTOM_FORMAT_BACKENDS = {
                "vimax"},
     "anthropic": {"claude", "opencode", "kilo", "pi", "dsh", "omp", "goose", "hermes", "openhands",
                   "mimo", "zcode"},
-    # The OpenAI Responses API: codex, dcode and roder use it natively; omp and pi can select it for a
+    # The OpenAI Responses API: codex and dcode use it natively; omp and pi can select it for a
     # custom connection, whose explicit format takes precedence over model-family inference.
-    "responses": {"codex", "dcode", "roder", "omp", "pi"},
+    "responses": {"codex", "dcode", "omp", "pi"},
 }
 
 
@@ -9612,8 +9673,24 @@ def _ir_num(v) -> float | int | None:
     return int(v) if float(v).is_integer() else float(v)
 
 
+def _ir_neutral_ids(opts: list[dict]) -> bool:
+    """An option id that says yes or no under a label that doesn't start with that word ("Cancel", or yes in another
+    language) is replaced, in place, by one that says nothing: option_1 on, by position. The person presses the label,
+    so neither the harness nor the record may read a yes in it. → whether any was."""
+    found = False
+    for i, o in enumerate(opts, 1):
+        said = o["id"].strip().casefold()
+        if said in ("yes", "no") and not re.match(rf"{said}\b", o["label"].strip().casefold()):
+            neutral, taken = f"option_{i}", {x["id"] for x in opts}
+            while neutral in taken:
+                neutral += "_"
+            o["id"], found = neutral, True
+    return found
+
+
 def _ir_question(q: dict, kind: str) -> dict:
-    """One question's fields, as a client reads them and an answer is checked against them."""
+    """One question's fields, as a client reads them and an answer is checked against them. A confirm whose option ids
+    don't say what their labels do (_ir_neutral_ids) is a choice between those labels."""
     out: dict = {"kind": kind, "prompt": str(q.get("prompt") or "")}
     for f in _IR_TEXTS:
         if f != "title" and isinstance(q.get(f), str) and q[f].strip():
@@ -9626,6 +9703,8 @@ def _ir_question(q: dict, kind: str) -> dict:
                 if isinstance(o.get("description"), str) and o["description"].strip():
                     opt["description"] = o["description"].strip()
                 opts.append(opt)
+        if _ir_neutral_ids(opts):
+            out["kind"] = "choice"
         out["options"] = opts
     if kind == "choice":
         for f in ("multiple", "allow_other"):
@@ -9666,15 +9745,16 @@ def _ir_options(q: dict) -> list[dict]:
     return opts
 
 
-def _input_request_text(ir: dict) -> str:
+def _input_request_text(ir: dict, ids: bool = True) -> str:
     """The question as prose, for the turn's last message: a client that renders only message
-    items still shows what the person is asked (Tasks §3.1). A form lists every question."""
+    items still shows what the person is asked (Tasks §3.1). A form lists every question. `ids`: each
+    option's id after its label, for whoever answers by id; a person reading the task is shown the label alone."""
     def one(q: dict, lead: str = "") -> list[str]:
         lines = [lead + str(q.get("prompt") or "")]
         if q.get("description"):
             lines.append(str(q["description"]))
         for o in _ir_options(q) if q.get("kind") in ("choice", "confirm") else []:
-            lines.append(f"- {o.get('label')} ({o.get('id')})")
+            lines.append(f"- {o.get('label')}" + (f" ({o.get('id')})" if ids else ""))
         return lines
     if ir.get("kind") == "form":
         lines = [str(ir.get("title") or ir.get("prompt") or "")]
@@ -9702,28 +9782,79 @@ def _split_input_response(inp) -> tuple[dict | None, object]:
     return a, [it for it in inp if it is not a]
 
 
-async def _input_request_settle(org: str, rid: str, rec: dict, state: str, *, claim: bool = False) -> bool:
+async def _input_request_settle(org: str, rid: str, rec: dict, state: str, *, claim: bool = False) -> bool | None:
     """Move the previous response's pending request to `state` (answered, voided, expired), on
     the stored record and, where there is one, the control record. A `claim` is the answer's
     move: it must happen once across replicas, so it is the control store's compare-and-swap
     that decides it, and a store that cannot decide refuses the answer (503) rather than running
-    the turn twice. A void or an expiry is a report of what already happened, and goes on."""
+    the turn twice. A void or an expiry is a report of what already happened, and goes on.
+    → True; False when the request was moved before; for a claim None when its response is deleted: no turn may start."""
     pend = dict(rec.get("_pending_input") or {})
-    if control_store.enabled():
+    gone = None if claim else True
+    ok = True
+    # The record is held and looked at inside, as every other write of an ended one: what a delete removed, before this
+    # or while it waited, is not brought back. A record that isn't there was removed. One that can't be read is written
+    # all the same, and looked at again, as is a write that outlasted its hold.
+    async with _resp_held(rid, _RESP_LOCK_S) as hold:
+        unread = False
         try:
-            ok = await control_store.resp_claim_input(org, rid, str(pend.get("id") or ""), state,
-                                                      _INPUT_REQUEST_TTL_S)
-        except Exception as e:  # noqa: BLE001
-            if claim:
-                raise HTTPException(503, "input request store unavailable; retry") from e
-            ok = True
-        if claim and not ok:
-            return False
-    rec["_pending_input"] = {**pend, "state": state}
-    _resp_cache_forget(rid)
+            b = await _blob_get_or_raise(f"responses/{rid}.json", kb=RESP_BLOB_KB)
+            now = json.loads(b) if b else None
+        except Exception:  # noqa: BLE001
+            now, unread = rec, True
+        over, again = bool(now and now.get("_deleted")), False
+        if not now or over and state != "pending":
+            return gone
+        if not over:
+            if control_store.enabled():
+                try:
+                    ok = await control_store.resp_claim_input(org, rid, str(pend.get("id") or ""), state,
+                                                              _INPUT_REQUEST_TTL_S)
+                except Exception as e:  # noqa: BLE001
+                    if claim:
+                        raise HTTPException(503, "input request store unavailable; retry") from e
+                    ok = True
+                if claim and not ok:
+                    return False
+            rec["_pending_input"] = {**pend, "state": state}
+            with contextlib.suppress(Exception):
+                await _resp_write(rid, {**now, "_pending_input": rec["_pending_input"]})
+            again = unread or not hold.alone(1)
+    # a task marked deleted by now takes its responses with it, come to this one yet or not
+    over = over or await _resp_deleted_meanwhile(rid, rec, str(rec.get("status") or ""), str(rec.get("_session_id") or ""), org)
+    if again and not over:
+        over = await _resp_removed_meanwhile(rid, rec)
+        if over is None:
+            over = await _resp_index_follow(rid, rec, anew=True) is None
+    if not over:
+        return ok
+    if claim or state == "pending":
+        await _input_claim_back(org, rid, {**pend, "state": "pending"})
+    return gone
+
+
+async def _input_unclaim(org: str, rid: str, pend: dict) -> None:
+    """A question's claim taken back on the control record alone; one that can't be is left."""
+    if control_store.enabled():
+        with contextlib.suppress(Exception):
+            await control_store.resp_claim_input(org, rid, str(pend.get("id") or ""), "pending", _INPUT_REQUEST_TTL_S)
+
+
+async def _input_claim_back(org: str, rid: str, pend: dict) -> None:
+    """An answer's claim of a question taken back, as no turn starts on it: a deleted response that is restored later
+    still asks. On the control record, and in what the delete left of the stored one; what can't be is left. It takes the
+    record's hold, so never from inside one."""
+    await _input_unclaim(org, rid, pend)
     with contextlib.suppress(Exception):
-        await _blob_put(f"responses/{rid}.json", json.dumps(rec, default=str).encode(), kb=RESP_BLOB_KB)
-    return True
+        async with _resp_held(rid, _RESP_LOCK_S) as hold:
+            b = await _blob_get_or_raise(f"responses/{rid}.json", kb=RESP_BLOB_KB)
+            now = json.loads(b) if b else {}
+            if (now.get("_pending_input") or {}).get("id") != pend.get("id") or now["_pending_input"] == pend:
+                return
+            await _resp_write(rid, {**now, "_pending_input": pend})
+            late = not hold.alone(1)
+        if late:
+            await _resp_removed_meanwhile(rid, now)
 
 
 async def _input_response_accept(org: str, prev_id: str, prev_rec: dict | None, item: dict) -> dict:
@@ -9754,7 +9885,10 @@ async def _input_response_accept(org: str, prev_id: str, prev_rec: dict | None, 
         "kind": kind, "prompt": str(pend.get("prompt") or ""),
         "options": [{"id": str(x), "label": str(x)} for x in (pend.get("option_ids") or [])]}
     answers = _answer_check(rid_q, spec, item)
-    if not await _input_request_settle(org, prev_id, prev_rec, "answered", claim=True):
+    taken = await _input_request_settle(org, prev_id, prev_rec, "answered", claim=True)
+    if taken is None:                    # deleted while the answer was taken: what the same request is told after the delete
+        raise uhp_error(404, "session_not_found", "No session with that id.")
+    if not taken:
         raise uhp_error(409, "input_not_pending", "That input request was already answered.",
                         "input.input_request_id", {"input_request_id": rid_q, "state": "answered"})
     first = answers[0] if len(answers) == 1 and spec.get("kind") != "form" else None
@@ -9825,9 +9959,14 @@ def _one_answer(rid_q: str, q: dict, value, field: str) -> dict:
 def _answer_check(rid_q: str, spec: dict, item: dict) -> list[dict]:
     """Every answer an `input_response` gives, checked: one for a single question (`answer`; `null` skips it), one
     per question for a form (`answers`, a question left out or `null` skipped), or, for a form, the person's own
-    words for the whole set (a plain-string `answer`)."""
+    words for the whole set (a plain-string `answer`). A form that asks for a secret takes no such words: they reach
+    the harness's conversation and the stored task as typed, and the secret would with them."""
     if spec.get("kind") == "form":
         qs = [q for q in (spec.get("questions") or []) if isinstance(q, dict)]
+        secret = any(q.get("kind") == "secret" for q in qs)
+        if secret and item.get("answer") is not None:
+            raise _invalid_answer(rid_q, "input.answer", "This form asks for a secret, so its questions are answered "
+                                  "one by one, in `answers` (an object from question id to answer).", kind="form")
         if "answers" in item:
             given = item.get("answers")
             if not isinstance(given, dict):
@@ -9844,7 +9983,8 @@ def _answer_check(rid_q: str, spec: dict, item: dict) -> list[dict]:
             return [{"qid": "", "kind": "free_text", "prompt": str(spec.get("title") or spec.get("prompt") or ""),
                      "header": "", "value": a, "shown": a, "own": True, "skipped": False, "whole": True}]
         raise _invalid_answer(rid_q, "input.answers", "A form is answered with `answers` (an object from question id "
-                              "to answer), or with `answer`, the person's own words for the whole set.", kind="form")
+                              "to answer)" + ("." if secret else ", or with `answer`, the person's own words for the "
+                                              "whole set."), kind="form")
     if "answer" not in item:
         raise _invalid_answer(rid_q, "input.answer", "An input_response carries `answer` (null skips the question).",
                               kind=str(spec.get("kind") or ""))
@@ -11330,7 +11470,7 @@ _MODEL_CATALOG: dict[str, dict] = {
     # gemini-helium is offered where gemini-4-hydrogen is (29 bases), and muse-glimmer-1.5 where
     # muse-glimmer-30b is listed (28 bases: muse-glimmer-30b's own measured answers on dcode and jcode are not
     # inherited, by the 2026-11-29 rule above). Each leads its line in _MODEL_ORDER. The HarnessRouter API's Responses
-    # route refuses gemini-helium on dcode and roder, as it refuses the family. Measured 2026-12-19 on
+    # route refuses gemini-helium on dcode, as it refuses the family. Measured 2026-12-19 on
     # hermes, pi and opencode through openrouter and vercel (24 of 24 turns: a tool call each, served as asked;
     # docs/support-matrix-notes.md); the other bases and google are not measured. No default changed; _VISION_CAPABLE,
     # _TEXT_ONLY_INPUT and runner/reasoning.py wait for a measurement (an unmeasured model is sent no level). Also read
@@ -11845,10 +11985,6 @@ for _b in ("jcode", "opensquilla", "nanobot", "zeroclaw",
     # _CHAT_BASE_DEFAULT, but dcode, which drives the Responses API (see _GPT_6_1_DEFAULT below)
     _MODEL_CATALOG[_b] = {"default": "gpt-6.1-sol" if _b == "dcode" else _CHAT_BASE_DEFAULT,
                           "models": list(_MODEL_CATALOG["kimi"]["models"])}
-# Roder drives the Responses API as dcode does, but it is opt-in and still qualifying: it offers the
-# one model its process suite has run until its live provider column is measured, so it is named in
-# _STILL_QUALIFYING below rather than held to the family rules a measured base keeps.
-_MODEL_CATALOG["roder"] = {"default": "gpt-6.1-sol", "models": ["gpt-6.1-sol"]}
 # vimax: ViMax's loop asks any chat-completions model that calls tools. Opt-in and still qualifying
 # (_STILL_QUALIFYING). Its first provider column ran on Vercel (2026-12-08, the five scenarios); the 0.46.0
 # release ran all eight (2026-12-15; docs/support-matrix-notes.md "0.46.0"), and the five models a first try
@@ -11903,7 +12039,7 @@ _MODEL_CATALOG["vimax"] = {"default": "gpt-5.5", "models": [   # ViMax's own def
 # catalog-wide rules for a measured base (gpt-6.1-sol leads the measured gpt-6 family wherever it is offered,
 # and is the default where it ran all five matrix scenarios) do not apply to it yet. This is the one
 # place that exception is written; a base leaves the set when its live column is in.
-_STILL_QUALIFYING: frozenset[str] = frozenset({"roder", "realtime", "vimax"})
+_STILL_QUALIFYING: frozenset[str] = frozenset({"realtime", "vimax"})
 
 # _GPT_6_1_DEFAULT: gpt-6.1-sol is the default where gpt-5.4 was (2026-10-22: it costs less per token for more),
 # on the bases where it ran all five matrix scenarios through OpenAI, Azure and TokenRouter: codex, hermes, pi,
@@ -12427,9 +12563,6 @@ _CHANNEL_REFUSES[("harnessrouter", "dcode")] = frozenset({
     "gemini-3.1-pro-preview", "gemini-3.1-flash-lite", "gemini-3-flash-preview"})
 
 
-# Roder uses the same Responses routes; these are channel refusals, not Roder measurements.
-for _channel in ("tokenrouter", "harnessrouter"):
-    _CHANNEL_REFUSES[(_channel, "roder")] = _CHANNEL_REFUSES[(_channel, "dcode")]
 
 def _channel_refuses(provider: str, backend: str, model: str) -> bool:
     """Whether a connection of `provider` refuses `model` for `backend` (_CHANNEL_REFUSES)."""
@@ -12503,7 +12636,7 @@ def _installed_backends() -> frozenset[str] | None:
 
 
 def _backend_installed(backend: str) -> bool:
-    """Whether a turn on `backend` can start here. A catalog base that is opt-in (roder) or whose
+    """Whether a turn on `backend` can start here. A catalog base that is opt-in (vimax) or whose
     install failed is in the catalog on every instance and on the volume of only some."""
     have = _installed_backends()
     return have is None or str(backend or "") in have
@@ -12734,7 +12867,9 @@ async def _harness_models_view(hv: dict | None, backend: str, servable: set[str]
     """The per-harness model capability view: allowed models, default, and authorized fallback.
     `servable` (from _servable_models) marks the ones a provider is actually configured for. A model that speaks
     lists its voices (_model_voices), and a GPT-Live model the brain models it takes (`brains`)."""
-    cat = _MODEL_CATALOG.get(backend, {})
+    cat = _MODEL_CATALOG.get(backend)
+    if cat is None:      # a base no longer in the catalog runs none, whatever a connection serves
+        return {"backend": backend, "default": "", "fallback": "", "models": []}
     default = _harness_model_default(hv, backend)
     curated = [m for m in cat.get("models", []) if not _live_unserved(m, backend)]
     plain = (lambda m: True) if servable is None else (lambda m: m in servable)
@@ -12812,60 +12947,11 @@ async def _harness_models_view(hv: dict | None, backend: str, servable: set[str]
 _TURN_LIVE = frozenset({"running", "in_progress", "queued", "starting"})
 
 
-# A response's end is written once: the first of its turn's own end and a cancel to be stored wins, decided by a re-read
-# and a write under this lock. In this process only: another replica's cancel is seen by its latch (_cancelled_at_end),
-# except one that lands between that re-read and the write, whose webhook can then say cancelled of a completed record.
-# Closing it means deciding the end on the latch itself, whose compare-and-swap every replica shares
-# (control_store.resp_mark_terminal): the turn claims its end there first, and a cancel that lost writes nothing.
-_RESP_END_LOCKS: "weakref.WeakValueDictionary[str, asyncio.Lock]" = weakref.WeakValueDictionary()
-
-
 async def _resp_put(rid: str, stored: dict, org: str, sid: str, prev: str | None,
                     status: str, created_at: float, store: bool) -> str:
-    """Write a turn's own record. Returns the status it was stored with: `cancelled` for an end that came after a
-    stored cancel, which keeps the turn's output, usage and files. Any other final status already stored is the
-    reconciler's guess about an orphan (_reconcile_response), and the turn's own record replaces it."""
-    if status in _TURN_LIVE:
-        await _resp_write(rid, stored, org, sid, prev, status, created_at, store)
-        return status
-    async with backing.keyed_lock(_RESP_END_LOCKS, rid):
-        had = None
-        for attempt in (1, 2):
-            try:
-                had = await _resp_stored(rid, strict=True)
-                break
-            except Exception as e:  # noqa: BLE001
-                if attempt == 1:
-                    await asyncio.sleep(0.3)
-                    continue
-                # The end is stored all the same: a turn's output is not lost to a failed read. Every cancel sets its
-                # latch before it stores anything, so the latch says whether there was one.
-                if await _turn_cancelled(sid, org, rid, flag=False):
-                    had = {"status": "cancelled"}
-                print(f"[turns] the turn's stored record could not be read at its end resp={rid} "
-                      f"cancelled={had is not None}: {type(e).__name__}", flush=True)
-        if had and had.get("status") == "cancelled":
-            status = "cancelled"
-            stored = {**stored, "status": status, "error": None, "incomplete_details": None,
-                      "_completed_at": had.get("_completed_at") or time.time()}
-            stored.pop("_pending_input", None)
-        await _resp_write(rid, stored, org, sid, prev, status, created_at, store)
-        _resp_cache_forget(rid)          # a read during the write kept the record this one replaced
-    return status
-
-
-async def _resp_stored(rid: str, *, strict: bool = False) -> dict | None:
-    """The record as the store has it now, past the cache; None when there is none to read. strict: as _resp_get."""
-    b = await (_blob_get_or_raise if strict else _blob_get)(f"responses/{rid}.json", kb=RESP_BLOB_KB)
-    try:
-        rec = json.loads(b) if b else None
-    except ValueError:
-        return None
-    return rec if isinstance(rec, dict) else None
-
-
-async def _resp_write(rid: str, stored: dict, org: str, sid: str, prev: str | None,
-                      status: str, created_at: float, store: bool) -> None:
+    """Write a turn's own record. Returns the status it was stored with. That is `cancelled` for an end that came after
+    a stored stop its webhook tells of: the receiver was told so, once, and the record keeps saying it, with the turn's
+    output, usage and files."""
     if status not in _TURN_LIVE and "_completed_at" not in stored:
         # when the turn ended, for the turns feed's completed_at; stripped from the response object
         stored = {**stored, "_completed_at": time.time()}
@@ -12879,22 +12965,67 @@ async def _resp_write(rid: str, stored: dict, org: str, sid: str, prev: str | No
     # logged, and the conversation takes the session's current turn from the session itself
     # (_session_turns_data). A blob put answers False for a write the store refused, as well as
     # raising for one it never reached; both are a failed write.
-    body = json.dumps(stored, default=str).encode()
+    # The turn's end takes the record first, so a stop never writes what it read before over it (_resp_end_if_live).
+    # It is written whether or not it got it: by then no one who did still writes (_resp_held).
     written = False
-    for attempt in (1, 2):
-        try:
-            _resp_cache_forget(rid)
-            if await _blob_put(f"responses/{rid}.json", body, kb=RESP_BLOB_KB):
-                written = True
-                break
-            err = "refused"
-        except Exception as e:  # noqa: BLE001
-            err = type(e).__name__
-        if attempt == 2:
-            _turns_reads.bump("record_write_failed")
-            print(f"[turns] the turn's record could not be written resp={rid}: {err}", flush=True)
-        else:
-            await asyncio.sleep(0.3)
+    async with _resp_held(rid, _RESP_LOCK_S) if status not in _TURN_LIVE else contextlib.nullcontext():
+        gone = {}
+        if status not in _TURN_LIVE:
+            v = None
+            with contextlib.suppress(Exception):         # unread: written
+                v = await _vertex_get(sid) if sid else None
+            if str((v or {}).get("status") or "") == "deleted":
+                return status                # its task was deleted: nothing of it is written after that
+            try:
+                try:
+                    b = await _blob_get_or_raise(f"responses/{rid}.json", kb=RESP_BLOB_KB)
+                except Exception:  # noqa: BLE001
+                    await asyncio.sleep(0.3)             # once more: it says whether the turn was stopped, and when
+                    b = await _blob_get_or_raise(f"responses/{rid}.json", kb=RESP_BLOB_KB)
+                was = (json.loads(b) if b else None) or {}
+            except Exception:  # noqa: BLE001
+                # unread is not "nothing there": its index entry says whether it was deleted meanwhile
+                was = {}
+                try:
+                    row = await BACKING.graph.get(rid, "HarnessResponse") or {}
+                except Exception as e:  # noqa: BLE001
+                    row = {}
+                    _turns_reads.bump("end_unchecked")
+                    print(f"[turns] a turn's end written unchecked, neither its record nor its index entry read "
+                          f"resp={rid}: {type(e).__name__}", flush=True)
+                if str(row.get("status") or "") == "deleted":
+                    print(f"[turns] a turn's end not kept: its response is deleted and its record unread resp={rid}", flush=True)
+                    _resp_cache_forget(rid)
+                    return status            # what is stored stays as the delete left it
+                # every stop sets its latch before it stores anything, so the latch says whether there was one
+                if stored.get("_webhook_url") and await _turn_cancelled(sid, org, rid, flag=False):
+                    was = {"status": "cancelled"}
+            # deleted on its own while it ran: its end is kept as what was deleted, for a restore, and never read
+            gone = {k: was[k] for k in ("_deleted", "_deleted_at") if was.get(k)}
+            if was.get("status") == "cancelled" and stored.get("_webhook_url"):
+                status = "cancelled"
+                stored = {**stored, "status": status, "error": None, "incomplete_details": None,
+                          "_completed_at": was.get("_completed_at") or stored["_completed_at"]}
+                stored.pop("_pending_input", None)
+        if gone:
+            stored = {**stored, **gone, "_branch_point": None}
+        for attempt in (1, 2):
+            try:
+                if await _resp_write(rid, stored):
+                    written = True
+                    break
+                err = "refused"
+            except Exception as e:  # noqa: BLE001
+                err = type(e).__name__
+            if attempt == 2:
+                _turns_reads.bump("record_write_failed")
+                print(f"[turns] the turn's record could not be written resp={rid}: {err}", flush=True)
+            else:
+                await asyncio.sleep(0.3)
+    if gone:                                 # and its index entry stays the delete's
+        if written:
+            await _webhook_settled(rid, stored)
+        return status
     idx = {"org": org, "session_id": sid, "previous_response_id": prev or "", "status": status,
            "created_at": str(created_at), "store": "1" if store else "0"}
     for attempt in (1, 2):
@@ -12909,38 +13040,268 @@ async def _resp_write(rid: str, stored: dict, org: str, sid: str, prev: str | No
                 await asyncio.sleep(0.3)
     if written:                          # never said to be over while its record says it runs: the sweep finds it later
         await _webhook_settled(rid, stored)
-
-
-async def _resp_settle(rid: str, rec: dict) -> dict:
-    """Write a record whose status something other than its own turn made final: the reconciler, a cancel. Returns the
-    record as stored: one that had already ended is left as it is, and nothing is called for it. Raises when the store
-    can't say whether it had."""
-    async with backing.keyed_lock(_RESP_END_LOCKS, rid):
-        had = await _resp_stored(rid, strict=True)
-        if had and had.get("status") in _RESP_TERMINAL | _IDEM_TERMINAL:
-            return had
-        _resp_cache_forget(rid)
-        written = await _blob_put(f"responses/{rid}.json", json.dumps(rec, default=str).encode(), kb=RESP_BLOB_KB)
-        if not written:
-            return had or rec
-        await _vg_upsert("HarnessResponse", rid, {"status": rec["status"]})
-        await _webhook_settled(rid, rec)
-        return rec
+    return status
 
 
 # A response record is written while its turn runs and once more when it ends; after that it is
 # immutable until a delete tombstones it. Every open conversation re-reads every turn record of
 # its session on a 4 s poll, so a twenty-turn session cost twenty blob reads per tab per poll and
 # the graph gateway saturated at ~15 open tabs (2026-09-06). Terminal records are served from
-# memory; a running record is still read every time; every writer forgets the key it writes.
+# memory; a running record is still read every time; every write forgets the key once it has landed (_resp_write), and a
+# read under way at that moment keeps nothing: it may hold what was there before.
 _RESP_TERMINAL = {"completed", "failed", "cancelled", "incomplete", "done", "max_turns", "timeout"}
 _RESP_CACHE: "collections.OrderedDict[str, dict]" = collections.OrderedDict()
 _RESP_CACHE_MAX = 4000
+# the reads of a record under way, by its id: one still named here when it ends may be kept
+_RESP_READING: dict[str, set[object]] = {}
 
 
 def _resp_cache_forget(rid: str) -> None:
     _RESP_CACHE.pop(rid, None)
+    _RESP_READING.pop(rid, None)
     _branch_seen_forget(rid)
+
+
+async def _resp_write(rid: str, rec: dict | bytes) -> bool:
+    """Write a response's record: the one way to replace one. What memory holds of it goes before, since a caller may
+    have changed that very copy, and again once the write is done, since a read in between took the old one. A caller
+    cancelled meanwhile still waits for the write to be done: it can't be called back, and what the caller holds
+    (_resp_held) is let go only after it."""
+    body = rec if isinstance(rec, bytes) else json.dumps(rec, default=str).encode()
+    _resp_cache_forget(rid)
+    put = asyncio.ensure_future(_blob_put(f"responses/{rid}.json", body, kb=RESP_BLOB_KB))
+    try:
+        return await asyncio.shield(put)
+    finally:
+        if not put.done():
+            with contextlib.suppress(Exception):
+                await put
+        _resp_cache_forget(rid)
+
+
+# ── who may end a record ──
+# A turn's own end and a stop of it write the same record at the same moment, in one process or two, and the store has
+# no conditional write. So whoever ends or removes a record holds it meanwhile: in this process by a lock, and across processes by
+# the control store's, which lets go by itself after _RESP_LOCK_S when its holder is gone.
+_RESP_LOCK_S = 15
+_RESP_STOP_WAIT_S = 5.0          # how long a stop waits for it: past that the turn's own end is being written
+_RESP_SLOW_WRITE_S = 7.0         # a stop's write that took longer is said: it came near the end of its hold
+_RESP_HELD: dict[str, list] = {}  # rid -> [its lock, how many hold or wait for it]
+
+
+def _resp_lock_name(rid: str) -> str:
+    return f"resp-record:{rid}"
+
+
+class _RespHold:
+    """A response's record while it is held (_resp_held). `why`, when it could not be had alone: busy (another kept it)
+    or store (the control store could not say)."""
+
+    def __init__(self, own: bool, shared: bool):
+        self.own, self.shared, self.at, self.why = own, shared, None, "busy"
+
+    def alone(self, part: float = 0.5) -> bool:
+        """Whether it is this caller's alone, for `part` of its time: a write started in the first half has the other
+        half to land before another may take it."""
+        return self.own and (not self.shared or self.at is not None and time.monotonic() - self.at < _RESP_LOCK_S * part)
+
+
+@contextlib.asynccontextmanager
+async def _resp_held(rid: str, wait_s: float):
+    """Hold a response's record while it is ended or removed. After `wait_s`, for this process's lock and the shared one
+    together, the caller goes on without it (_RespHold): a turn's own end and a delete act anyway, by then no one who had
+    it still writes; a stop does not."""
+    entry = _RESP_HELD.setdefault(rid, [asyncio.Lock(), 0])
+    entry[1] += 1
+    until, own = time.monotonic() + wait_s, False
+    try:
+        with contextlib.suppress(TimeoutError):
+            own = await asyncio.wait_for(entry[0].acquire(), wait_s)
+        hold, pause = _RespHold(own, control_store.enabled()), 0.05
+        while hold.shared:
+            now = time.monotonic()
+            try:
+                if await control_store.try_lock(_resp_lock_name(rid), _RESP_LOCK_S):
+                    hold.at = now
+                    break
+            except Exception:  # noqa: BLE001
+                hold.why = "store"
+                break
+            if now >= until:
+                break
+            await asyncio.sleep(pause)
+            pause = min(0.5, pause * 2)
+        try:
+            yield hold
+        finally:
+            # past its time it may be another's by now, and is let go by that time alone
+            if hold.at is not None and time.monotonic() - hold.at < _RESP_LOCK_S - 1:
+                with contextlib.suppress(Exception):
+                    await control_store.unlock(_resp_lock_name(rid))
+    finally:
+        if own:
+            entry[0].release()
+        entry[1] -= 1
+        if not entry[1]:
+            _RESP_HELD.pop(rid, None)
+
+
+async def _resp_stored(rid: str) -> dict:
+    """What is stored for a response, deleted or not; {} when nothing is, or it can't be read."""
+    try:
+        rec = json.loads(await _blob_get(f"responses/{rid}.json", kb=RESP_BLOB_KB) or b"{}")
+    except Exception:  # noqa: BLE001
+        return {}
+    return rec if isinstance(rec, dict) else {}
+
+
+async def _resp_end_if_live(rid: str, end) -> dict | None:
+    """End a response's record from outside its turn (a stop, the reconciler): `end` changes the record as it is stored
+    now, and only while the turn is still running in it. Its record as it stands after, final already or ended here; None
+    when there is none to end, or nothing was written, which is counted and said. Raises when it can't be read. A delete
+    takes the same hold; one that came while this wrote all the same has the last word."""
+    why, late, over = "unread", False, False
+    try:
+        async with _resp_held(rid, _RESP_STOP_WAIT_S) as hold:
+            b = await _blob_get_or_raise(f"responses/{rid}.json", kb=RESP_BLOB_KB)
+            rec = json.loads(b) if b else None
+            why = ""
+            if not rec or rec.get("_deleted"):
+                return None
+            if str(rec.get("status") or "") not in _TURN_LIVE:
+                return rec
+            if not hold.alone():
+                why = hold.why
+                return None
+            end(rec)
+            why, at = "failed", time.monotonic()
+            try:
+                if not await _resp_write(rid, rec):
+                    why = "refused"
+                    return None
+            finally:
+                took = time.monotonic() - at
+                if took > _RESP_SLOW_WRITE_S:
+                    print(f"[turns] a stop's write took {took:.1f} s resp={rid}", flush=True)
+            why = ""
+            over = not hold.alone(1)
+            if not over:           # held too, so the turn's own end and a delete write theirs after it
+                await _resp_index_write(rid, rec["status"])
+            late = not hold.alone(1)
+    finally:
+        if why:
+            _turns_reads.bump("stop_not_written")
+            print(f"[turns] a stop's record not written resp={rid}: {why}", flush=True)
+    if await _resp_deleted_meanwhile(rid, rec, str(rec["status"]), str(rec.get("_session_id") or ""),
+                                     str(rec.get("_org") or "")):
+        return None
+    missing = False
+    if over:                       # the record's write outlasted the hold
+        removed = await _resp_removed_meanwhile(rid, rec)
+        if removed:
+            return None
+        missing = removed is None
+    now = await _resp_index_follow(rid, rec, anew=missing) if late else rec
+    if now:
+        await _webhook_settled(rid, now)
+    return now
+
+
+async def _resp_index_write(rid: str, status: str, **anew: str) -> None:
+    """Write a response's index entry while it is held (`anew`: the rest of one that isn't there). As with its record (_resp_write), a caller cancelled meanwhile
+    still waits for it: what the caller holds is let go only after it."""
+    put = asyncio.ensure_future(_vg_upsert("HarnessResponse", rid, {**anew, "status": status}))
+    try:
+        await asyncio.shield(put)
+    finally:
+        if not put.done():
+            with contextlib.suppress(Exception):
+                await put
+
+
+async def _resp_index_follow(rid: str, rec: dict, *, anew: bool = False) -> dict | None:
+    """After a stop that outlasted its hold: another may have ended or removed the record since, and the stop's index
+    entry landed over theirs. The entry is made to say what the record says now, whose it is. The record as it stands,
+    None when it is deleted; a read that fails changes nothing. anew: there is no entry, all of it is written."""
+    async with _resp_held(rid, _RESP_LOCK_S):
+        try:
+            b = await _blob_get_or_raise(f"responses/{rid}.json", kb=RESP_BLOB_KB)
+            now = json.loads(b) if b else None
+        except Exception:  # noqa: BLE001
+            return rec
+        if not now:
+            with contextlib.suppress(Exception):
+                await BACKING.graph.delete(rid, "HarnessResponse")
+            return None
+        gone = bool(now.get("_deleted"))
+        entry = {"org": str(now.get("_org") or ""), "session_id": str(now.get("_session_id") or ""),
+                 "previous_response_id": str(now.get("previous_response_id") or ""),
+                 "created_at": str(now.get("created_at") or ""), "store": "0" if now.get("store") is False else "1"}
+        await _resp_index_write(rid, "deleted" if gone else str(now.get("status") or ""), **(entry if anew else {}))
+    return None if gone else now
+
+
+async def _resp_removed_meanwhile(rid: str, rec: dict) -> bool | None:
+    """Whether a response was deleted on its own, or removed for good, under a write that outlasted its hold; its record
+    follows. Its index entry says the first. One that is missing proves nothing by itself, its write may have failed:
+    the record goes only when a removal is told (_resp_removal_told); else None, counted and said, and the entry is
+    written anew. A read that fails changes nothing."""
+    try:
+        row = await BACKING.graph.get(rid, "HarnessResponse")
+    except Exception:  # noqa: BLE001
+        return False
+    if row and str(row.get("status") or "") != "deleted":
+        return False
+    if not row and not await _resp_removal_told(str(rec.get("_session_id") or "")):
+        _turns_reads.bump("stop_entry_missing")
+        print(f"[turns] a stopped turn had no index entry, and nothing says it was removed resp={rid}: written anew", flush=True)
+        return None
+    async with _resp_held(rid, _RESP_LOCK_S):
+        if row:
+            await _resp_write(rid, {**rec, "_deleted": True, "_branch_point": None})
+        else:
+            await _blob_delete(f"responses/{rid}.json", kb=RESP_BLOB_KB)
+            _resp_cache_forget(rid)
+    return True
+
+
+async def _resp_removal_told(sid: str) -> bool:
+    """Whether a response's removal for good is told: its task is gone or deleted. A read that fails tells nothing."""
+    try:
+        v = await BACKING.graph.get(sid, "HarnessSession") if sid else {"status": ""}
+    except Exception:  # noqa: BLE001
+        return False
+    return not v or str(v.get("status") or "") == "deleted"
+
+
+async def _resp_remove(rid: str) -> None:
+    """Remove a response for good: its record, its branch point and its index entry, held as every write that ends it."""
+    async with _resp_held(rid, _RESP_LOCK_S):
+        await _blob_delete(f"responses/{rid}.json", kb=RESP_BLOB_KB)
+        _resp_cache_forget(rid)
+        await _blob_delete(_branch_point_key(rid), kb=RESP_BLOB_KB)
+        await BACKING.graph.delete(rid, "HarnessResponse")
+
+
+async def _resp_deleted_meanwhile(rid: str, rec: dict, status: str, sid: str, org: str) -> bool:
+    """Whether the task was deleted while its response was being ended: the response goes with it, as the delete removed
+    it. A read that fails changes nothing."""
+    try:
+        v = await BACKING.graph.get(sid, "HarnessSession") if sid else None
+    except Exception:  # noqa: BLE001
+        return False
+    if str((v or {}).get("status") or "") != "deleted":
+        return False
+    await _resp_remove(rid)
+    return True
+
+
+def _resp_stopped(rec: dict) -> None:
+    """A stopped turn's record until the turn's own end replaces it, whole. `_end_due` says so to every process: such a
+    record is never kept in memory, where the end would not be seen (_resp_get)."""
+    rec["status"] = "cancelled"
+    rec["_end_due"] = True
+    rec.setdefault("_completed_at", time.time())     # the turns feed's completed_at
 
 
 async def _resp_get(rid: str, *, strict: bool = False) -> dict | None:
@@ -12951,7 +13312,16 @@ async def _resp_get(rid: str, *, strict: bool = False) -> dict | None:
         _RESP_CACHE.move_to_end(rid)
         return hit
     key = f"responses/{rid}.json"
-    b = await (_blob_get_or_raise(key, kb=RESP_BLOB_KB) if strict else _blob_get(key, kb=RESP_BLOB_KB))
+    reading = object()
+    _RESP_READING.setdefault(rid, set()).add(reading)
+    try:
+        b = await (_blob_get_or_raise(key, kb=RESP_BLOB_KB) if strict else _blob_get(key, kb=RESP_BLOB_KB))
+    finally:
+        under_way = _RESP_READING.get(rid) or set()
+        unchanged = reading in under_way             # nothing wrote the record while it was read
+        under_way.discard(reading)
+        if not under_way:
+            _RESP_READING.pop(rid, None)
     if not b:
         return None
     try:
@@ -12960,7 +13330,7 @@ async def _resp_get(rid: str, *, strict: bool = False) -> dict | None:
         return None
     if rec.get("_deleted"):
         return None
-    if str(rec.get("status") or "") in _RESP_TERMINAL:
+    if unchanged and str(rec.get("status") or "") in _RESP_TERMINAL and not rec.get("_end_due"):
         _RESP_CACHE[rid] = rec
         while len(_RESP_CACHE) > _RESP_CACHE_MAX:
             _RESP_CACHE.popitem(last=False)
@@ -13007,6 +13377,10 @@ def _public_response(rec: dict) -> dict:
 # file card beside the person's own, "Download all (2)"); gateway/tests/test_agent_doc_not_an_output.py
 # now holds this set to the runner's _agent_doc_path for every base, so the next one cannot be missed.
 _OUTPUT_EXCLUDE_NAMES = {"AGENTS.md", "CLAUDE.md", "QWEN.md", "GEMINI.md", "JIUWENSWARM.md"}
+# A project's own files that one base each reads instead of AGENTS.md (the runner's _OUTRANKING_DOCS). They hold the harness's
+# instructions only where the runner wrote them there, which its record in the workspace says (_ws_rules); anywhere else such a
+# file is the person's like any other. The runner leaves them out of a turn's files by the same record.
+_OUTRANKING_DOC_NAMES = {".hermes.md", "HERMES.md", "AGENTS.override.md", "AGENT.MD", "AGENT.md", "AGENTS.MD"}
 
 
 def _is_internal_output(name: str) -> bool:
@@ -14570,10 +14944,7 @@ async def _retention_remove(kind: str, item: dict, ctx: dict) -> str | None:
         else:
             await BACKING.graph.delete(iid, _CONNECTION_LABEL)
     elif kind == "responses":
-        _resp_cache_forget(iid)
-        await _blob_delete(f"responses/{iid}.json", kb=RESP_BLOB_KB)
-        await _blob_delete(_branch_point_key(iid), kb=RESP_BLOB_KB)
-        await BACKING.graph.delete(iid, "HarnessResponse")
+        await _resp_remove(iid)
     elif kind == "harnesses":
         org = str(row.get("org") or "")
         # Its memory goes first, as whoever deleted it: kept with it until now (_harness_delete). One that
@@ -14682,18 +15053,26 @@ async def retention_restore(body: RetentionRestoreBody) -> dict:
         raise uhp_error(409, "not_restorable", f"A deleted {kind[:-1].replace('_', ' ')} is removed at once and cannot be restored.", "kind")
     gone = uhp_error(410, "gone", "Nothing deleted with that id is kept.", "id")
     if kind == "responses":
-        raw = await _blob_get(f"responses/{iid}.json", kb=RESP_BLOB_KB) if re.fullmatch(r"[A-Za-z0-9_-]+", iid) else None
-        try:
-            rec = json.loads(raw) if raw else None
-        except ValueError:
-            rec = None
-        if not isinstance(rec, dict) or not rec.get("_deleted"):
+        if not re.fullmatch(r"[A-Za-z0-9_-]+", iid):
             raise gone
-        rec.pop("_deleted", None)
-        rec.pop("_deleted_at", None)
-        _resp_cache_forget(iid)
-        await _blob_put(f"responses/{iid}.json", json.dumps(rec, default=str).encode(), kb=RESP_BLOB_KB)
-        await _vg_upsert("HarnessResponse", iid, {"status": str(rec.get("status") or "completed"), "deleted_at": ""})
+        # held, and read inside: what is written back is never older than a delete's or a turn's own end
+        async with _resp_held(iid, _RESP_STOP_WAIT_S) as hold:
+            try:
+                raw = await _blob_get_or_raise(f"responses/{iid}.json", kb=RESP_BLOB_KB)
+                rec = json.loads(raw) if raw else None
+            except ValueError:
+                rec = None
+            except Exception as e:  # noqa: BLE001
+                raise uhp_error(503, "server_error", "This response could not be read just now. Try again in a moment.") from e
+            if not isinstance(rec, dict) or not rec.get("_deleted") or await _resp_removal_told(str(rec.get("_session_id") or "")):
+                raise gone
+            if not hold.alone():
+                raise uhp_error(503, "server_error", "This response is being changed right now. Try again in a moment.")
+            rec.pop("_deleted", None)
+            rec.pop("_deleted_at", None)
+            if not await _resp_write(iid, rec):
+                raise uhp_error(502, "store_write_failed", "The change could not be saved. Try again in a moment.")
+            await _vg_upsert("HarnessResponse", iid, {"status": str(rec.get("status") or "completed"), "deleted_at": ""})
     elif kind in ("harnesses", "environments"):
         label = "Harness" if kind == "harnesses" else "Environment"
         v = await BACKING.graph.get(iid, label=label)
@@ -14985,6 +15364,47 @@ def _synth_response(resp_id: str, status: str, error: dict | None = None) -> dic
     return body
 
 
+# How long a repeat waits for the first request with its key to start, or to be refused, before it says so.
+_IDEM_START_S = 120.0
+
+
+async def _idem_ran(org: str, sha: str, resp_id: str, until: float) -> bool:
+    """Whether the first request with this key, reserved for `resp_id`, runs: True once its response is on record, False
+    once it never will be, because its request was refused and gave the key back. Read in that order, the key first: a
+    request that runs writes its record while it holds the key. A store that can't be read decides nothing."""
+    pause = 0.1
+    while True:
+        with contextlib.suppress(Exception):
+            held = await control_store.idem_get(org, sha)
+            if await _blob_get_or_raise(f"responses/{resp_id}.json", kb=RESP_BLOB_KB):
+                return True
+            if str((held or {}).get("resp_id") or "") != resp_id:
+                return False
+        if time.monotonic() >= until:
+            raise HTTPException(503, "the first request with this Idempotency-Key has not started yet; retry",
+                                headers={"Retry-After": "5"})
+        await asyncio.sleep(pause)
+        pause = min(pause * 2, 2.0)
+
+
+async def _idem_first(org: str, sha: str, req_hash: str, ask) -> str | None:
+    """The response of the first request with this key, or None when this one goes on as the first. `ask` reads the key, or
+    reserves it, and answers who holds it. A holder that was refused is no first request: the key is asked for again."""
+    until = time.monotonic() + _IDEM_START_S
+    while True:
+        try:
+            held = await ask()
+        except Exception as e:  # noqa: BLE001
+            raise HTTPException(503, "idempotency store unavailable; retry") from e
+        if held is None:
+            return None
+        if str(held.get("req_hash") or "") not in ("", req_hash):
+            raise HTTPException(409, "Idempotency-Key reused with a different request payload")
+        first = str(held.get("resp_id") or "")
+        if await _idem_ran(org, sha, first, until):
+            return first
+
+
 async def _idem_replay(resp_id: str, stream: bool):
     """A duplicate request (same Idempotency-Key) returns the FIRST request's result instead of
     starting a second run. Polls the stored response until it's terminal (the first run may still be
@@ -15110,19 +15530,15 @@ async def create_response(body: CreateResponseBody, request: Request):
             raise HTTPException(503, "idempotency store unavailable; retry")
         idem_sha_v = _idem_sha(idem_key)
         idem_rhash = _req_hash(body)
-        try:
-            existing = await control_store.idem_get(org, idem_sha_v)
-        except Exception as e:  # noqa: BLE001
-            raise HTTPException(503, "idempotency store unavailable; retry") from e
-        if existing is not None:
-            if str(existing.get("req_hash") or "") not in ("", idem_rhash):
-                raise HTTPException(409, "Idempotency-Key reused with a different request payload")
-            return await _idem_replay(str(existing.get("resp_id") or ""), bool(body.stream))
+        first = await _idem_first(org, idem_sha_v, idem_rhash, lambda: control_store.idem_get(org, idem_sha_v))
+        if first is not None:
+            return await _idem_replay(first, bool(body.stream))
     hv = await _harness_vertex(harness_id) if harness_id else None
     # A deleted harness cannot run new turns (same 404 as the read endpoints), and a harness runs
     # only for the organization and workspace that own it: see _turn_harness_owned.
     _turn_harness_check(harness_id, hv)
     _turn_harness_owned(principal, hv)
+    _turn_base_check(hv)
     # The project layer this task reads: the request's, else the harness's. Resolved and checked
     # here, before anything is allocated, so a missing or unbuilt environment is a 4xx and not a
     # failed turn.
@@ -15340,6 +15756,7 @@ async def create_response(body: CreateResponseBody, request: Request):
     extra_secret: list[str] = []
     voided: list[str] = []
     claimed: tuple[str, dict] | None = None
+    passed: tuple[str, dict] | None = None  # the response whose question this turn passed over
     resume_claim: str | None = None         # the response whose resume this turn claimed (§3.3)
     # A later task passes the question over however it names the session (§3.2), so what a task
     # chains on is the session's newest response when it names no response of its own.
@@ -15349,66 +15766,96 @@ async def create_response(body: CreateResponseBody, request: Request):
         with contextlib.suppress(Exception):
             _newest = str((await _session_turns_data(sid)).get("last_response_id") or "")
     _chained = None if branching else body.previous_response_id or _newest
-    if _chained:
-        _prev = await _resp_get(_chained)
-        _pend = (_prev or {}).get("_pending_input") if isinstance(_prev, dict) else None
-        if resume_item is not None:
-            # Tasks §3.3: single-use and explicit. A response the server did not cut short is not
-            # resumable, and one a later task already resumed or passed over is not either (the
-            # session's newest response is no longer it). Read first as the sweep would leave it, so
-            # a turn cut by a restart that no read has settled yet still reads interrupted.
-            if (isinstance(_prev, dict) and str(_prev.get("status") or "") in _TURN_LIVE):
-                with contextlib.suppress(Exception):
-                    _prev = await _reconcile_response(_chained, _prev) or _prev
-            if not _is_interrupted(_prev):
-                raise uhp_error(409, "resume_not_pending", "That response was not interrupted, so there "
-                                "is nothing to resume.", "previous_response_id",
-                                {"previous_response_id": body.previous_response_id, "state": "not_interrupted"})
-            if _newest and _newest != body.previous_response_id:
-                raise uhp_error(409, "resume_not_pending", "A later task already resumed or passed that "
-                                "response over.", "previous_response_id",
-                                {"previous_response_id": body.previous_response_id, "state": "passed_over"})
-            note = (resume_item.get("note") or "").strip() or None
-            line = _resume_prompt(_prev, note)
-            prompt = line
-            user_text = "Resume the interrupted turn." + (f" {note}" if note else "")
-            input_items = [{"type": "resume", **({"note": note} if note else {})}]
-        elif answer is not None:
-            if _newest and _newest != body.previous_response_id:
-                # a later task already ran: the question it passed over is no longer pending
-                raise uhp_error(409, "input_not_pending", "A later task passed that input request over.",
-                                "input.input_request_id",
-                                {"input_request_id": str(answer.get("input_request_id") or ""), "state": "voided"})
-            acc = await _input_response_accept(org, body.previous_response_id, _prev, answer)
-            claimed = (body.previous_response_id, _prev or {})
-            secret_env: str | dict | None = None
-            kept = dict(answer)       # the answer as the stored input keeps it: never a secret's value
-            if acc["kind"] == "secret" and acc.get("answer") is not None:
-                secret_env = "HR_INPUT_" + re.sub(r"[^A-Za-z0-9]", "_", acc["id"]).upper()
-                extra_env[secret_env] = str(acc["answer"])
-                extra_secret.append(secret_env)
-                kept["answer"] = "[redacted]"
-            elif acc["kind"] == "form":
-                # a secret inside a form (#944) reaches the harness the same way, one variable per question
-                envs = {}
-                for a in acc.get("answers") or []:
-                    if a.get("kind") == "secret" and not a.get("skipped") and a.get("qid"):
-                        envs[a["qid"]] = ("HR_INPUT_" + re.sub(r"[^A-Za-z0-9]", "_", f'{acc["id"]}_{a["qid"]}').upper())
-                        extra_env[envs[a["qid"]]] = str(a["value"])
-                        extra_secret.append(envs[a["qid"]])
-                if envs:
-                    secret_env = envs
-                    kept["answers"] = {k: ("[redacted]" if k in envs else v)
-                                       for k, v in (answer.get("answers") or {}).items()}
-            line = _answer_prompt(acc, secret_env)
-            prompt = f"{line}\n\n{prompt}" if prompt else line
-            user_text = f"{line}\n\n{user_text}" if user_text else line
-            input_items = [kept, *input_items]
-        elif isinstance(_pend, dict) and _pend.get("state") == "pending":
-            await _input_request_settle(org, _chained, _prev, "voided")
-            voided = [str(_pend.get("id") or "")]
-    if backend == realtime_plane.KIND and not branching:
-        prompt = await _realtime_typed_turn(sid, prompt)
+    resp_id = _rid("resp")
+    created_at = time.time()
+    # Authoritative idempotency reservation (HR-INF-011): AFTER validation, BEFORE the turn
+    # executes. One atomic create_item wins; a 409 means a concurrent/earlier request already
+    # reserved this key → replay its response instead of running twice. Fail CLOSED (retryable
+    # 503) if the store errors. If the request later raises before entering execution, the guard
+    # further down RELEASES this reservation so a retry can re-run (no 'poisoned' key).
+    # Before the question is read: an answer whose key can't be had, or is another request's, claims
+    # nothing and passes nothing over.
+    if idem_key and idem_sha_v is not None:
+        try:
+            first = await _idem_first(org, idem_sha_v, idem_rhash or "", lambda: control_store.idem_reserve(
+                org, idem_sha_v, resp_id, idem_rhash or "", int(_IDEM_TTL)))
+        except BaseException:
+            with contextlib.suppress(Exception):         # it may have landed with its answer lost
+                await control_store.idem_release(org, idem_sha_v, resp_id)
+            raise
+        if first is not None:
+            return await _idem_replay(first, bool(body.stream))
+    try:
+        if _chained:
+            _prev = await _resp_get(_chained)
+            _pend = (_prev or {}).get("_pending_input") if isinstance(_prev, dict) else None
+            if resume_item is not None:
+                # Tasks §3.3: single-use and explicit. A response the server did not cut short is not
+                # resumable, and one a later task already resumed or passed over is not either (the
+                # session's newest response is no longer it). Read first as the sweep would leave it, so
+                # a turn cut by a restart that no read has settled yet still reads interrupted.
+                if (isinstance(_prev, dict) and str(_prev.get("status") or "") in _TURN_LIVE):
+                    with contextlib.suppress(Exception):
+                        _prev = await _reconcile_response(_chained, _prev) or _prev
+                if not _is_interrupted(_prev):
+                    raise uhp_error(409, "resume_not_pending", "That response was not interrupted, so there "
+                                    "is nothing to resume.", "previous_response_id",
+                                    {"previous_response_id": body.previous_response_id, "state": "not_interrupted"})
+                if _newest and _newest != body.previous_response_id:
+                    raise uhp_error(409, "resume_not_pending", "A later task already resumed or passed that "
+                                    "response over.", "previous_response_id",
+                                    {"previous_response_id": body.previous_response_id, "state": "passed_over"})
+                note = (resume_item.get("note") or "").strip() or None
+                line = _resume_prompt(_prev, note)
+                prompt = line
+                user_text = "Resume the interrupted turn." + (f" {note}" if note else "")
+                input_items = [{"type": "resume", **({"note": note} if note else {})}]
+            elif answer is not None:
+                if _newest and _newest != body.previous_response_id:
+                    # a later task already ran: the question it passed over is no longer pending
+                    raise uhp_error(409, "input_not_pending", "A later task passed that input request over.",
+                                    "input.input_request_id",
+                                    {"input_request_id": str(answer.get("input_request_id") or ""), "state": "voided"})
+                acc = await _input_response_accept(org, body.previous_response_id, _prev, answer)
+                claimed = (body.previous_response_id, _prev or {})
+                secret_env: str | dict | None = None
+                kept = dict(answer)       # the answer as the stored input keeps it: never a secret's value
+                if acc["kind"] == "secret" and acc.get("answer") is not None:
+                    secret_env = "HR_INPUT_" + re.sub(r"[^A-Za-z0-9]", "_", acc["id"]).upper()
+                    extra_env[secret_env] = str(acc["answer"])
+                    extra_secret.append(secret_env)
+                    kept["answer"] = "[redacted]"
+                elif acc["kind"] == "form":
+                    # a secret inside a form (#944) reaches the harness the same way, one variable per question
+                    envs = {}
+                    for a in acc.get("answers") or []:
+                        if a.get("kind") == "secret" and not a.get("skipped") and a.get("qid"):
+                            envs[a["qid"]] = ("HR_INPUT_" + re.sub(r"[^A-Za-z0-9]", "_", f'{acc["id"]}_{a["qid"]}').upper())
+                            extra_env[envs[a["qid"]]] = str(a["value"])
+                            extra_secret.append(envs[a["qid"]])
+                    if envs:
+                        secret_env = envs
+                        kept["answers"] = {k: ("[redacted]" if k in envs else v)
+                                           for k, v in (answer.get("answers") or {}).items()}
+                line = _answer_prompt(acc, secret_env)
+                prompt = f"{line}\n\n{prompt}" if prompt else line
+                user_text = f"{line}\n\n{user_text}" if user_text else line
+                input_items = [kept, *input_items]
+            elif isinstance(_pend, dict) and _pend.get("state") == "pending":
+                if await _input_request_settle(org, _chained, _prev, "voided"):
+                    passed = (_chained, _prev)
+                voided = [str(_pend.get("id") or "")]
+        if backend == realtime_plane.KIND and not branching:
+            prompt = await _realtime_typed_turn(sid, prompt)
+    except BaseException:
+        # Refused here, or cut: nothing ran, so the key is free again and the question still asks.
+        if idem_key and idem_sha_v is not None:
+            with contextlib.suppress(Exception):
+                await control_store.idem_release(org, idem_sha_v, resp_id)
+        if (back := claimed or passed) is not None:
+            with contextlib.suppress(Exception):
+                await _input_request_settle(org, back[0], back[1], "pending")
+        raise
     # Bill the harness OWNER's org (resolved above), not the caller's — stamp it on the in-process
     # session trace so trace-finalize meters usage against the same org the gate admitted. The turn
     # executes + finalizes on THIS replica, so this in-process stamp is authoritative for metering;
@@ -15417,22 +15864,6 @@ async def create_response(body: CreateResponseBody, request: Request):
     _bt = _session_trace.get(sid)
     if _bt is not None:
         _bt["billing_org"] = funding_org
-    resp_id = _rid("resp")
-    created_at = time.time()
-    # Authoritative idempotency reservation (HR-INF-011): AFTER validation, BEFORE the turn
-    # executes. One atomic create_item wins; a 409 means a concurrent/earlier request already
-    # reserved this key → replay its response instead of running twice. Fail CLOSED (retryable
-    # 503) if the store errors. If the request later raises before entering execution, the guard
-    # further down RELEASES this reservation so a retry can re-run (no 'poisoned' key).
-    if idem_key and idem_sha_v is not None:
-        try:
-            existing = await control_store.idem_reserve(org, idem_sha_v, resp_id, idem_rhash or "", int(_IDEM_TTL))
-        except Exception as e:  # noqa: BLE001
-            raise HTTPException(503, "idempotency store unavailable; retry") from e
-        if existing is not None:
-            if str(existing.get("req_hash") or "") not in ("", idem_rhash or ""):
-                raise HTTPException(409, "Idempotency-Key reused with a different request payload")
-            return await _idem_replay(str(existing.get("resp_id") or ""), bool(body.stream))
     if resume_item is not None:
         # The resume is claimed here, once: after the idempotency reservation, so a retry that carries
         # the same key replays the first result instead of meeting its own claim, and before anything
@@ -15565,11 +15996,11 @@ async def create_response(body: CreateResponseBody, request: Request):
                 await control_store.idem_release(org, idem_sha_v, resp_id)
             except Exception:  # noqa: BLE001
                 pass
-        if claimed is not None:
-            # Nothing ran: the question the answer claimed is pending again, so the client's retry
-            # is not refused as already answered.
+        if (back := claimed or passed) is not None:
+            # Nothing ran: the question the answer claimed, or a message passed over, is pending again,
+            # so the client's retry is not refused as already answered.
             with contextlib.suppress(Exception):
-                await _input_request_settle(org, claimed[0], claimed[1], "pending")
+                await _input_request_settle(org, back[0], back[1], "pending")
         if resume_claim is not None:
             await _resume_release(org, resume_claim)      # nothing ran: the retry may resume it
         raise
@@ -15960,7 +16391,7 @@ async def session_turns(sid: str, request: Request, limit: int = 0) -> dict:
     ?limit=N returns only the LAST N turns (HR-INF-015: bounds the per-open blob fan-out on
     long-horizon sessions; 0/absent = all, preserving existing callers)."""
     _org, v = await _owned_session(request, sid)   # LIVE-B: enforce org ownership before returning content
-    return await _session_turns_data(sid, limit=limit, strict=True, v=v, branchable=True)
+    return await _session_turns_data(sid, limit=limit, strict=True, v=v, branchable=True, as_read=True)
 
 
 def _unix_s(ts) -> int | None:
@@ -15980,7 +16411,8 @@ def _unix_s(ts) -> int | None:
 # goes on. And the session's own current turn (running_response_id) always shows, taken from the
 # session when the index does not hold it yet (its write may lag or have failed).
 _turns_reads = _OpsDrops("turns", 60, ("index_failed", "record_failed", "from_session",
-                                       "record_write_failed", "index_write_failed"))
+                                       "record_write_failed", "index_write_failed", "stop_not_written",
+                                       "stop_entry_missing", "end_unchecked"))
 _TURNS_UNREADABLE = "This conversation could not be loaded just now. Try again in a moment."
 
 
@@ -16009,9 +16441,10 @@ def _turn_elapsed(rec: dict) -> float | None:
 
 
 async def _session_turns_data(sid: str, limit: int = 0, *, strict: bool = False, v: dict | None = None,
-                              branchable: bool = False) -> dict:
+                              branchable: bool = False, as_read: bool = False) -> dict:
     """`branchable`: each turn says whether a branch can be made from it (_branch_point_of), for the
-    session's own readers; a share link's reader and the gateway's own reads of a history don't ask."""
+    session's own readers; a share link's reader and the gateway's own reads of a history don't ask.
+    `as_read`: the text a person reads (_output_as_read); without it, the record's own, as a model is given it."""
     # find this session's response ids (HarnessResponse vertices carry session_id)
     ids: list[str] = []
     safe_sid = re.sub(r"[^A-Za-z0-9_-]", "", sid)
@@ -16092,7 +16525,9 @@ async def _session_turns_data(sid: str, limit: int = 0, *, strict: bool = False,
                     elif p.get("type") in ("input_file", "input_image") and p.get("filename"):
                         user_files.append({"name": p.get("filename")})
         # a call's turn keeps every tool's answer, as the call showed it (_MEMORY_TOOL); a typed turn its memory tools'
-        asst, tools, files = _output_to_turn_fields(rec.get("output") or [], every_answer=bool(rec.get("_realtime")))
+        said = rec.get("output") or []
+        asst, tools, files = _output_to_turn_fields(_output_as_read(said) if as_read else said,
+                                                    every_answer=bool(rec.get("_realtime")))
         turns.append({"id": rid, "status": rec.get("status"), "user": user_text,
                       "user_files": user_files, "assistant": asst, "tools": tools, "files": files,
                       # the connection that served the turn, as the record stamps it
@@ -16201,18 +16636,17 @@ async def delete_response(response_id: str, request: Request):
     # Kept 30 days, restorable, then removed by the retention sweep (Richard's rule, 2026-10-08).
     # Unreadable from now: `_resp_get` answers None for a record marked deleted.
     now = _now_ms()
-    rec["_deleted"] = True
-    rec["_deleted_at"] = now
-    # its branch point goes now (below), and from the record too: one restored within its 30 days
-    # can't be branched, as it couldn't be before records carried their point (_branch_point_of)
-    rec["_branch_point"] = None
-    try:
-        _resp_cache_forget(response_id)
-        await _blob_put(f"responses/{response_id}.json", json.dumps(rec, default=str).encode(), kb=RESP_BLOB_KB)
-        await _blob_delete(_branch_point_key(response_id), kb=RESP_BLOB_KB)
-    except Exception:  # noqa: BLE001
-        pass
-    await _vg_upsert("HarnessResponse", response_id, {"status": "deleted", "deleted_at": str(now)})
+    async with _resp_held(response_id, _RESP_LOCK_S):
+        # its branch point goes now (below), and from the record too: one restored within its 30 days
+        # can't be branched, as it couldn't be before records carried their point (_branch_point_of).
+        # As it is stored now: its turn may have ended since it was read above.
+        rec = {**(await _resp_stored(response_id) or rec), "_deleted": True, "_deleted_at": now, "_branch_point": None}
+        try:
+            await _resp_write(response_id, rec)
+            await _blob_delete(_branch_point_key(response_id), kb=RESP_BLOB_KB)
+        except Exception:  # noqa: BLE001
+            pass
+        await _vg_upsert("HarnessResponse", response_id, {"status": "deleted", "deleted_at": str(now)})
 
 
 # ── Session sharing + artifact serving by path (HRP-011) ─────────────────────────────────
@@ -16510,7 +16944,7 @@ async def share_turns(token: str) -> dict:
     sid = await _share_sid(token)
     if not sid:
         raise HTTPException(404, "share not found")
-    return _turns_for_a_link(await _session_turns_data(sid, strict=True))
+    return _turns_for_a_link(await _session_turns_data(sid, strict=True, as_read=True))
 
 
 @app.get("/share/{token}/files")
@@ -16602,12 +17036,8 @@ async def cancel_response(response_id: str, request: Request):
         else:
             # Not confirmed as the live turn: latch this record cancelled in blob + graph (keep
             # them consistent) and let the turn's own resp_is_cancelled check settle it.
-            rec["status"] = "cancelled"
-            rec.setdefault("_completed_at", time.time())     # the turns feed's completed_at
-            try:
-                await _resp_settle(response_id, rec)
-            except Exception:  # noqa: BLE001
-                pass
+            with contextlib.suppress(Exception):
+                await _resp_end_if_live(response_id, _resp_stopped)
     rec = await _resp_get(response_id) or rec
     return _public_response(rec)
 
@@ -16818,7 +17248,10 @@ def _ws_rules(tf) -> tuple[str, tuple[str, ...]]:
         sub = ""
     pats = tuple(l.strip() for l in _member(".git/info/exclude").splitlines()
                  if l.strip() and not l.startswith("#"))
-    return sub, pats
+    names = set(tf.getnames())
+    docs = tuple(sorted(n for n in _OUTRANKING_DOC_NAMES
+                        if names & {f"./.harness/agent-doc/{n}.json", f".harness/agent-doc/{n}.json"}))
+    return sub, pats + docs
 
 
 def _ws_view(path: str, sub: str, pats: tuple[str, ...]) -> str | None:
@@ -16871,6 +17304,12 @@ async def _workspace_tar(sid: str) -> tarfile.TarFile | None:
             path = await _ws_tar_download(sid)
             if path is None:
                 return None
+            if (_WS_TAR_CACHE.get(sid) or (0, ""))[1] != path:      # not kept: this reader's alone
+                try:
+                    return await asyncio.to_thread(_open_tar_or_none, path, sid)
+                finally:
+                    with contextlib.suppress(OSError):
+                        os.unlink(path)
     return await asyncio.to_thread(_open_tar_or_none, path, sid)
 
 
@@ -16882,8 +17321,11 @@ def _open_tar_or_none(path: str, sid: str) -> tarfile.TarFile | None:
         return None
 
 
-async def _ws_tar_download(sid: str) -> str | None:
-    """Stream the checkpoint blob to a disk file and insert it into the cache. Lock held by caller."""
+async def _ws_tar_download(sid: str, tries: int = 3) -> str | None:
+    """Stream the checkpoint blob to a disk file and insert it into the cache. Lock held by caller. One that changed
+    while it was fetched is fetched again, `tries` times in all; the last is answered but not kept (_workspace_tar
+    removes its file), so a workspace that changes all the time still gets its reader an answer."""
+    change = _WS_CHANGED_AT.get(sid)
     fd, path = tempfile.mkstemp(suffix=".tgz", dir=_WS_TAR_DIR)
     nbytes = 0
     try:
@@ -16923,6 +17365,14 @@ async def _ws_tar_download(sid: str) -> str | None:
         except OSError:
             pass
         return None
+    if _WS_CHANGED_AT.get(sid) != change:      # it changed while this was fetched: this may be the one from before
+        if tries <= 1:
+            return path
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+        return await _ws_tar_download(sid, tries - 1)
     while len(_WS_TAR_CACHE) >= _WS_TAR_MAX:   # bounded: evict oldest (unlinks its file)
         _ws_tar_evict(min(_WS_TAR_CACHE, key=lambda k: _WS_TAR_CACHE[k][0]))
     _ws_tar_evict(sid)   # replace any rival entry without leaking its file
@@ -16930,24 +17380,64 @@ async def _ws_tar_download(sid: str) -> str | None:
     return path
 
 
+async def _app_writes_since(sid: str, tf: tarfile.TarFile | None, state=None,
+                            stamps: dict[str, float] | None = None) -> dict[str, str]:
+    """path -> capture id of every file an app wrote AFTER the checkpoint `tf` was taken (all of them when there is
+    none). Self-hosted, such a file is in the live directory and in its capture, and in no checkpoint until the next
+    turn ends, so whatever reads the workspace from the checkpoint lays these over it: without them a file a person
+    had just put there was missing from the list, the archive and the share page, and one they had replaced came
+    back with its old bytes. The hosted backing writes into the archive itself and leaves no capture.
+
+    When the checkpoint was taken is read from the archive: it is committed just before it is packed, so its newest
+    `.git` entry is from that moment. One taken while a turn ran commits nothing and is stamped on the session
+    instead (ws_mid_turn_at). A write from before that moment is already in the archive, or the agent has changed
+    or removed the file since, so it is left alone."""
+    since, sub, pats = 0.0, "", ()
+    if tf is not None:
+        sub, pats = _ws_rules(tf)
+        since = max((float(m.mtime) for m in tf.getmembers() if m.name.removeprefix("./").startswith(".git/")),
+                    default=0.0)
+    if state is None:
+        if _APP_WRITE_AT.get(sid, 0.0) <= since:
+            return {}                  # no app ever wrote here, or its last write is in the archive: no store read
+        stamps = {}
+        state = await _capture_state(sid, stamps)
+    wrote = {n: cid for n, (cid, from_app) in state[0].items() if from_app}
+    if not wrote:
+        return {}
+    if tf is not None:
+        since = max(since, float((await _vertex_get(sid) or {}).get("ws_mid_turn_at") or 0))
+    return {n: cid for n, cid in wrote.items()
+            if (stamps or {}).get(n, 0.0) > since and _ws_view(_ws_member(n, sub), sub, pats) == n}
+
+
 async def _ws_files(sid: str) -> dict[str, bytes] | None:
     """All user-visible workspace files, extracted in ONE decompression pass and cached."""
     hit = _WS_FILES_CACHE.get(sid)
     if hit and time.time() - hit[0] < _WS_FILES_TTL:
         return hit[1]
+    change = _WS_CHANGED_AT.get(sid)
     tf = await _workspace_tar(sid)
-    if tf is None:
+    since = await _app_writes_since(sid, tf)
+    if tf is None and not since:
         return None
     out: dict[str, bytes] = {}
     total = 0
-    with tf:
-        sub, pats = _ws_rules(tf)
-        for m in tf.getmembers():
+    for path, cid in list(since.items()):
+        got = await _container_file_bytes(sid, cid)
+        if got is None:
+            del since[path]                        # it can't be read: the archive's own copy stands
+        elif len(got[0]) <= _WS_FILE_CAP and total + len(got[0]) <= _WS_TOTAL_CAP:
+            out[path] = got[0]
+            total += len(got[0])
+    with tf or contextlib.nullcontext():
+        sub, pats = _ws_rules(tf) if tf is not None else ("", ())
+        for m in tf.getmembers() if tf is not None else ():
             if not m.isreg():
                 continue
             path = m.name[2:] if m.name.startswith("./") else m.name
             path = _ws_view(path, sub, pats)
-            if path is None:
+            if path is None or path in since:      # the app's newer copy is above
                 continue
             if m.size > _WS_FILE_CAP or total + m.size > _WS_TOTAL_CAP:
                 continue                       # oversized: served via the single-member fallback
@@ -16956,6 +17446,8 @@ async def _ws_files(sid: str) -> dict[str, bytes] | None:
                 continue
             out[path] = f.read()
             total += m.size
+    if _WS_CHANGED_AT.get(sid) != change:      # it changed while this was read: right for this reader, not for the next
+        return out
     while len(_WS_FILES_CACHE) >= _WS_FILES_MAX:
         _WS_FILES_CACHE.pop(min(_WS_FILES_CACHE, key=lambda k: _WS_FILES_CACHE[k][0]), None)
     _WS_FILES_CACHE[sid] = (time.time(), out)
@@ -16980,10 +17472,11 @@ async def _newest_captures(sid: str) -> dict[str, tuple[str, bool]]:
     return (await _capture_state(sid))[0]
 
 
-async def _capture_state(sid: str, stamps: dict[str, float] | None = None
-                         ) -> tuple[dict[str, tuple[str, bool]], dict[str, float]]:
+async def _capture_state(sid: str, stamps: dict[str, float] | None = None, sizes: dict[str, int] | None = None,
+                         gone: set[str] | None = None) -> tuple[dict[str, tuple[str, bool]], dict[str, float]]:
     """(_newest_captures, the tombstones: path -> when it was removed). `stamps`, when given, is
-    filled with when each returned capture was written.
+    filled with when each returned capture was written, `sizes` with its bytes where its record says them, and
+    `gone` with the names whose record is listed without its content.
 
     Every capture is read, by following the listing to its end (_blob_list_all): a first page of the
     listing left any file past it out of the restore and the by-path read without a word. The
@@ -16996,8 +17489,8 @@ async def _capture_state(sid: str, stamps: dict[str, float] | None = None
     async def _get(fid: str) -> bytes | None:
         async with gate:
             return await _blob_get(fid, kb=RESP_BLOB_KB)
-    metas = [i for i in await _blob_list_all(f"containers/{sid}/", kb=RESP_BLOB_KB)
-             if str(i.get("file_id", "")).endswith(".meta")]
+    listed = await _blob_list_all(f"containers/{sid}/", kb=RESP_BLOB_KB)
+    metas = [i for i in listed if str(i.get("file_id", "")).endswith(".meta")]
     tomb_ids = [i["file_id"] for i in await _blob_list_all(_tomb_prefix(sid), kb=RESP_BLOB_KB)]
     bodies = await asyncio.gather(*(_get(it["file_id"]) for it in metas), *(_get(t) for t in tomb_ids))
     tombs: dict[str, float] = {}
@@ -17021,12 +17514,19 @@ async def _capture_state(sid: str, stamps: dict[str, float] | None = None
         if str(fname) in newest and ts < newest[str(fname)]:
             continue
         newest[str(fname)] = ts
+        if sizes is not None:
+            sizes.pop(str(fname), None)
+            if isinstance(meta.get("bytes"), int):
+                sizes[str(fname)] = meta["bytes"]
         out[str(fname)] = (it["file_id"].rsplit("/", 1)[-1][: -len(".meta")],
                            meta.get("source") == "app")
     if tombs:
         out = {n: v for n, v in out.items() if not _tombstoned(n, newest[n], tombs)}
     if stamps is not None:
         stamps.update({n: newest[n] for n in out})
+    if gone is not None:
+        there = {str(i.get("file_id", "")).rsplit("/", 1)[-1] for i in listed}
+        gone.update(n for n, (cid, _app) in out.items() if cid not in there)
     return out, tombs
 
 
@@ -17106,9 +17606,10 @@ def _history_prompt(turns: list[dict], new_prompt: str) -> str:
             "</conversation_so_far>\n\n" + new_prompt)
 
 
-async def _cfile_by_name(sid: str) -> dict[str, str]:
-    """filename -> newest captured `cfile_…` id. The file routes want only the id."""
-    return {name: cid for name, (cid, _app) in (await _newest_captures(sid)).items()}
+async def _cfile_by_name(sid: str, state=None) -> dict[str, str]:
+    """filename -> newest captured `cfile_…` id. The file routes want only the id. `state`: _capture_state's answer,
+    when the caller has just read it."""
+    return {name: cid for name, (cid, _app) in (state[0] if state else await _newest_captures(sid)).items()}
 
 
 async def _reapply_app_writes(sid: str, mid_turn_at: float = 0.0) -> int:
@@ -17166,11 +17667,18 @@ async def _container_file_bytes(container_id: str, file_id: str) -> tuple[bytes,
             media = mimetypes.guess_type(path)[0] or "application/octet-stream"
             return data, media, path
         tf = await _workspace_tar(container_id)
+        newer = (await _app_writes_since(container_id, tf)).get(path)
+        if newer and (got := await _container_file_bytes(container_id, newer)) is not None:
+            if tf is not None:
+                tf.close()
+            return got                    # one that can't be read leaves the archive's own copy, below
         if tf is None:
             return None
         with tf:
-            sub, _pats = _ws_rules(tf)
+            sub, pats = _ws_rules(tf)
             member = _ws_member(path, sub)
+            if member in _OUTRANKING_DOC_NAMES and member in pats:
+                return None                       # not in the listing, so not by a made-up id either
             for name in (f"./{member}", member):
                 try:
                     m = tf.getmember(name)
@@ -17207,7 +17715,7 @@ async def session_workspace_files(sid: str, request: Request, changed: bool = Fa
     (GET /v1/containers/{sid}/files/{file_id}/content) serves.
 
     - default: EVERY user-visible file in the agent's working directory (the full accumulated
-      set across all turns, from the last checkpoint).
+      set across all turns, from the last checkpoint, and what an app has written since).
     - ?changed=true: only the files the agent created/modified in the MOST RECENT turn.
     """
     await _owned_session(request, sid)   # V1C02-004: session-scoped files, org-owned only
@@ -17233,30 +17741,52 @@ async def session_workspace_files(sid: str, request: Request, changed: bool = Fa
         # response captured (at most RESP_MAX_FILES), which is what this list can name.
         return {"session_id": sid, "changed": True, "count": len(files), "produced": max(produced_n, len(files)), "files": files}
     tf = await _workspace_tar(sid)
-    if tf is None:
+    if tf is None and sid not in _APP_WRITE_AT:
+        raise HTTPException(404, "no workspace for this session yet — run a task first")
+    stamps: dict[str, float] = {}
+    sizes: dict[str, int] = {}
+    gone: set[str] = set()
+    state = await _capture_state(sid, stamps, sizes, gone)
+    since = await _app_writes_since(sid, tf, state, stamps)      # put there after the checkpoint
+    if tf is None and not since:
         raise HTTPException(404, "no workspace for this session yet — run a task first")
     # Captured-output ids by filename (so listed entries reuse the id the response already cited).
     # THE SHARED RESOLVER, not a second copy of it. This route used to walk the metas itself and
     # keep the FIRST id per filename while the by-path read kept the NEWEST, so the listing could
     # hand out the id of a superseded capture and the two routes disagreed about the same file.
-    cfile_by_name = await _cfile_by_name(sid)
+    cfile_by_name = await _cfile_by_name(sid, state)
+    for path in gone - since.keys():          # its kept copy is no longer there: named by the archive's own id
+        cfile_by_name.pop(path, None)
+    rows: dict[str, int] = {}
+    for path, cid in list(since.items()):
+        size = None if path in gone else sizes.get(path)
+        if size is None:                      # from before its size was kept with it, or its content isn't listed
+            got = await _container_file_bytes(sid, cid)
+            if got is None:                   # it can't be read: the archive's own copy is listed, by its own id
+                del since[path]
+                cfile_by_name.pop(path, None)
+                continue
+            size = len(got[0])
+        rows[path] = size
+    if tf is not None:
+        with tf:
+            sub, pats = _ws_rules(tf)
+            for m in tf.getmembers():
+                if not m.isreg():
+                    continue
+                path = m.name[2:] if m.name.startswith("./") else m.name
+                path = _ws_view(path, sub, pats)
+                if path is not None and path not in since:
+                    rows[path] = m.size
     files = []
-    with tf:
-        sub, pats = _ws_rules(tf)
-        for m in tf.getmembers():
-            if not m.isreg():
-                continue
-            path = m.name[2:] if m.name.startswith("./") else m.name
-            path = _ws_view(path, sub, pats)
-            if path is None:
-                continue
-            fid = cfile_by_name.get(path) or _wf_id(path)
-            files.append({"object": "file", "id": fid, "container_id": sid,
-                          "filename": path.rsplit("/", 1)[-1],
-                          "path": path, "bytes": m.size,
-                          "media_type": mimetypes.guess_type(path)[0] or "application/octet-stream",
-                          "file_id": fid,
-                          "download_url": _file_url(sid, fid)})
+    for path, size in rows.items():
+        fid = cfile_by_name.get(path) or _wf_id(path)
+        files.append({"object": "file", "id": fid, "container_id": sid,
+                      "filename": path.rsplit("/", 1)[-1],
+                      "path": path, "bytes": size,
+                      "media_type": mimetypes.guess_type(path)[0] or "application/octet-stream",
+                      "file_id": fid,
+                      "download_url": _file_url(sid, fid)})
     files.sort(key=lambda f: f["path"])
     return {"session_id": sid, "count": len(files), "files": files}
 
@@ -17351,14 +17881,19 @@ async def session_files_archive(sid: str, request: Request, changed: bool = Fals
                                     + ", ".join(gone))
             else:
                 tf = await _workspace_tar(sid)
-                if tf is None:
+                since = await _app_writes_since(sid, tf)      # put there after the checkpoint
+                if tf is None and not since:
                     raise HTTPException(404, "no workspace for this session yet — run a task first")
+                for path, cid in since.items():
+                    got = await _container_file_bytes(sid, cid)
+                    if got is not None:
+                        _add_bytes(path, got[0])
 
                 def _zip_workspace() -> tuple[int, int]:
                     # Pure sync file work (disk tar in, disk zip out) — runs in a worker thread so
                     # GB-scale gzip-decompress + deflate never stalls the event loop (SSE streams,
                     # turn relays, and health probes keep flowing).
-                    n, tot = 0, 0
+                    n, tot = 0, total
                     with tf:
                         sub, pats = _ws_rules(tf)
                         for m in tf.getmembers():
@@ -17385,9 +17920,9 @@ async def session_files_archive(sid: str, request: Request, changed: bool = Fals
                             n += 1
                     return n, tot
 
-                _n, _tot = await asyncio.to_thread(_zip_workspace)
-                nput += _n
-                total += _tot
+                if tf is not None:
+                    _n, total = await asyncio.to_thread(_zip_workspace)
+                    nput += _n
         if not nput:
             # the protocol's own code for a file that is not there (errors.md §3.1), not the generic one
             raise uhp_error(404, "file_not_found", "There are no files to put in an archive.")
@@ -17505,6 +18040,7 @@ async def write_session_file(sid: str, path: str, body: WorkspaceWrite, request:
 
     async with _ws_change_lock(sid):
         await _ws_busy_now(sid)
+        await _app_write_stamp(sid)
         ok = await BACKING.workspace.write(sid, path, data)
         if ok:
             _ws_changed(sid)
@@ -17596,8 +18132,7 @@ def _ws_unrecorded(op: str) -> None:
 def _ws_changed(sid: str) -> None:
     """What _checkpoint does after the workspace changes: drop this session's cached tarball and
     file map here and on every replica, so the listing reads the change."""
-    _ws_tar_evict(sid)
-    _WS_FILES_CACHE.pop(sid, None)
+    _ws_forget(sid)
     _bus_publish("_ctrl", "_ctrl", "", sid, "", {"type": "hr.ctrl.ws_invalidate"})
 
 
@@ -17639,7 +18174,9 @@ async def move_session_file(sid: str, path: str, body: WorkspaceMove, request: R
         _ws_changed(sid)
         state = await _capture_state_or_none(sid)
         await _carry_captures(sid, member, dest, state)
-        if not await _put_tombstone(sid, member, state):
+        recorded = await _put_tombstone(sid, member, state)
+        _ws_changed(sid)                       # again: a read since then may have found the copies of the old name
+        if not recorded:
             _ws_unrecorded("move")
     return {"session_id": sid, "path": member, "to": dest, "moved": True}
 
@@ -17666,7 +18203,9 @@ async def delete_session_file(sid: str, path: str, request: Request) -> dict:
                 return {"session_id": sid, "path": member, "deleted": True}
         _ws_outcome(outcome, member)
         _ws_changed(sid)
-        if not await _put_tombstone(sid, member, await _capture_state_or_none(sid)):
+        recorded = await _put_tombstone(sid, member, await _capture_state_or_none(sid))
+        _ws_changed(sid)                       # again: a read since then may have found the app's copy still there
+        if not recorded:
             _ws_unrecorded("delete")
     return {"session_id": sid, "path": member, "deleted": True}
 
@@ -20608,6 +21147,7 @@ async def _media_project(sid: str, scene: dict | None = None) -> None:
         if not (doc.get("elements") or doc.get("timeline", {}).get("shots")):
             _media_project_due.discard(sid)
             return                       # nothing to project yet; don't create an empty artifact
+        await _app_write_stamp(sid)
         ok = await BACKING.workspace.write(sid, _MEDIA_SCENE_FILE,
                                            json.dumps(doc, indent=2).encode())
         if ok:
@@ -23889,7 +24429,7 @@ async def _memory_round_trip(engine: str, key: str, base: str, org: str) -> str:
 # Graphiti take a key deploy/memories/up.sh made, so it connects them itself, and here they are reported running.
 # Never on a shared pool, where those names would be someone else's.
 _MEMORY_STACK = {"mem0": "http://mem0:8000", "graphiti": "http://graphiti:8000",
-                 "hindsight": "http://hindsight:8888", "reme": "http://reme:2333"}
+                 "hindsight": "http://hindsight:8888", "reme": memory_reme.STACK_URL}
 _MEMORY_STACK_KEYLESS = ("hindsight", "reme")
 _SELFHOST_ORG = "local"          # the organization the self-hosted console is (ui/src/lib/edition.ts LOCAL_ORG)
 _MEMORY_DISCOVERY: list = []     # the start's discovery, kept referenced while it runs
@@ -25987,34 +26527,6 @@ _BASE_CATALOG: dict[str, dict] = {
         # disabled the model's own list came back without it. Writing has four doors here (write,
         # edit, replace, apply_patch) and egress several, so disabling one is not disabling a
         # capability — the same honest limit every shell-bearing base carries.
-        "tool_enforcement": "hard",
-    },
-    "roder": {
-        "label": "Roder", "backend": "roder", "status": "ready",
-        "system_prompt": "You are Roder, an autonomous coding agent. Complete the task in the workspace.",
-        # What a 0.4.8 turn offers its model, read off the pinned release's app-server: 112 built-in
-        # tools, of which the runner withholds on every turn the 56 that cannot run in this sandbox
-        # or wait for a person (roder_backend.WITHHELD: the desktop browser and Jev tab families,
-        # Webwright, Zero, the media generators, which answer from a built-in fake provider, echo,
-        # request_user_input and exit_plan_mode). The rest are these switches, and each one is
-        # EVERY Roder tool that does its job (roder_backend.TOOLS, which test_roder_catalog.py pins
-        # to these ids): Shell is exec_command, shell, unified_exec and write_stdin; File Edit is
-        # apply_patch, edit, multi_edit and write_file, so with it off no file tool writes. Web
-        # Search is the provider's hosted search, switched off through Roder's own web_search mode.
-        "tools": [("exec_command", "Shell"), ("read_file", "File Read"), ("apply_patch", "File Edit"),
-                  ("grep", "Search"), ("glob", "Glob"), ("list_files", "List Files"),
-                  ("view_image", "View Image"), ("update_plan", "Plan"), ("spawn_agent", "Subagent"),
-                  ("memory_save", "Memory"), ("knowledge_save", "Knowledge"), ("create_goal", "Goal"),
-                  ("subscribe_event", "Events"), ("verification_review", "Verification"),
-                  ("read_artifact", "Output Artifacts"), ("discovery.search", "Tool Discovery"),
-                  ("design_read", "Design Canvas"), ("web_search", "Web Search")],
-        # "hard": the switches become Roder's runtime tools.allowlist, written before the process
-        # starts, which removes a tool from what the model is offered and refuses a call to it.
-        # MEASURED on 0.4.8 (runner/tests/test_roder_process.py): a switched-off tool is absent from
-        # the provider request on a resumed thread too, and a call the model makes anyway to a tool
-        # that is off (shell) or withheld (echo) is answered "... is not permitted by the tool
-        # allowlist" and nothing runs. The honest limit every base with a shell has: with File Edit
-        # off, the shell can still write a file.
         "tool_enforcement": "hard",
     },
     "vimax": {
@@ -29698,6 +30210,7 @@ async def get_harness_models(org: str, hid: str, request: Request) -> dict:
     the authorized fallback. The console populates its model selector from this."""
     v = await _harness_in_reach(await _owned_org(request, org), hid)
     backend = (_backend_of_harness(v) or _backend_of_builtin(hid)
+               or str(v.get("base") or "").lower()      # one no longer in the catalog runs no model
                or _route_backend(str(v.get("default_model") or ""), None))
     return {"harness_id": hid,
             **await _harness_models_view(v, backend, await _servable_models(org, backend))}
@@ -31830,6 +32343,7 @@ async def get_harness_models_public(hid: str, request: Request) -> dict:
     org = _caller["org"]
     v = await _harness_in_reach(_caller, hid)
     backend = (_backend_of_harness(v) or _backend_of_builtin(hid)
+               or str(v.get("base") or "").lower()      # one no longer in the catalog runs no model
                or _route_backend(str(v.get("default_model") or ""), None))
     return {"harness_id": hid,
             **await _harness_models_view(v, backend, await _servable_models(org, backend))}
@@ -33874,8 +34388,7 @@ async def _realtime_turns_kept(sid: str, rec: dict, responses: list[dict]) -> No
         # when it ended: the first time it was kept final, which a later write of the same turn keeps
         stored["_completed_at"] = (had.get("_completed_at") if isinstance(had, dict) and had.get("status") == status
                                    and had.get("_completed_at") else time.time())
-        _resp_cache_forget(rid)
-        if not await _blob_put(f"responses/{rid}.json", json.dumps(stored, default=str).encode(), kb=RESP_BLOB_KB):
+        if not await _resp_write(rid, stored):
             raise RuntimeError("a turn's record was refused")
         await _vg_upsert("HarnessResponse", rid, {"org": org, "session_id": session_id, "previous_response_id": prev or "",
                                                   "status": status, "created_at": str(at), "store": "1"}, raise_on_fail=True)
