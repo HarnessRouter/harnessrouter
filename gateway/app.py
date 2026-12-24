@@ -9731,27 +9731,79 @@ def _split_input_response(inp) -> tuple[dict | None, object]:
     return a, [it for it in inp if it is not a]
 
 
-async def _input_request_settle(org: str, rid: str, rec: dict, state: str, *, claim: bool = False) -> bool:
+async def _input_request_settle(org: str, rid: str, rec: dict, state: str, *, claim: bool = False) -> bool | None:
     """Move the previous response's pending request to `state` (answered, voided, expired), on
     the stored record and, where there is one, the control record. A `claim` is the answer's
     move: it must happen once across replicas, so it is the control store's compare-and-swap
     that decides it, and a store that cannot decide refuses the answer (503) rather than running
-    the turn twice. A void or an expiry is a report of what already happened, and goes on."""
+    the turn twice. A void or an expiry is a report of what already happened, and goes on.
+    → True; False when the request was moved before; for a claim None when its response is deleted: no turn may start."""
     pend = dict(rec.get("_pending_input") or {})
-    if control_store.enabled():
+    gone = None if claim else True
+    ok = True
+    # The record is held and looked at inside, as every other write of an ended one: what a delete removed, before this
+    # or while it waited, is not brought back. A record that isn't there was removed. One that can't be read is written
+    # all the same, and looked at again, as is a write that outlasted its hold.
+    async with _resp_held(rid, _RESP_LOCK_S) as hold:
+        unread = False
         try:
-            ok = await control_store.resp_claim_input(org, rid, str(pend.get("id") or ""), state,
-                                                      _INPUT_REQUEST_TTL_S)
-        except Exception as e:  # noqa: BLE001
-            if claim:
-                raise HTTPException(503, "input request store unavailable; retry") from e
-            ok = True
-        if claim and not ok:
-            return False
-    rec["_pending_input"] = {**pend, "state": state}
+            b = await _blob_get_or_raise(f"responses/{rid}.json", kb=RESP_BLOB_KB)
+            now = json.loads(b) if b else None
+        except Exception:  # noqa: BLE001
+            now, unread = rec, True
+        over, again = bool(now and now.get("_deleted")), False
+        if not now or over and state != "pending":
+            return gone
+        if not over:
+            if control_store.enabled():
+                try:
+                    ok = await control_store.resp_claim_input(org, rid, str(pend.get("id") or ""), state,
+                                                              _INPUT_REQUEST_TTL_S)
+                except Exception as e:  # noqa: BLE001
+                    if claim:
+                        raise HTTPException(503, "input request store unavailable; retry") from e
+                    ok = True
+                if claim and not ok:
+                    return False
+            rec["_pending_input"] = {**pend, "state": state}
+            with contextlib.suppress(Exception):
+                await _resp_write(rid, {**now, "_pending_input": rec["_pending_input"]})
+            again = unread or not hold.alone(1)
+    # a task marked deleted by now takes its responses with it, come to this one yet or not
+    over = over or await _resp_deleted_meanwhile(rid, rec, str(rec.get("status") or ""), str(rec.get("_session_id") or ""), org)
+    if again and not over:
+        over = await _resp_removed_meanwhile(rid, rec)
+        if over is None:
+            over = await _resp_index_follow(rid, rec, anew=True) is None
+    if not over:
+        return ok
+    if claim or state == "pending":
+        await _input_claim_back(org, rid, {**pend, "state": "pending"})
+    return gone
+
+
+async def _input_unclaim(org: str, rid: str, pend: dict) -> None:
+    """A question's claim taken back on the control record alone; one that can't be is left."""
+    if control_store.enabled():
+        with contextlib.suppress(Exception):
+            await control_store.resp_claim_input(org, rid, str(pend.get("id") or ""), "pending", _INPUT_REQUEST_TTL_S)
+
+
+async def _input_claim_back(org: str, rid: str, pend: dict) -> None:
+    """An answer's claim of a question taken back, as no turn starts on it: a deleted response that is restored later
+    still asks. On the control record, and in what the delete left of the stored one; what can't be is left. It takes the
+    record's hold, so never from inside one."""
+    await _input_unclaim(org, rid, pend)
     with contextlib.suppress(Exception):
-        await _resp_write(rid, rec)
-    return True
+        async with _resp_held(rid, _RESP_LOCK_S) as hold:
+            b = await _blob_get_or_raise(f"responses/{rid}.json", kb=RESP_BLOB_KB)
+            now = json.loads(b) if b else {}
+            if (now.get("_pending_input") or {}).get("id") != pend.get("id") or now["_pending_input"] == pend:
+                return
+            await _resp_write(rid, {**now, "_pending_input": pend})
+            late = not hold.alone(1)
+        if late:
+            await _resp_removed_meanwhile(rid, now)
 
 
 async def _input_response_accept(org: str, prev_id: str, prev_rec: dict | None, item: dict) -> dict:
@@ -9782,7 +9834,10 @@ async def _input_response_accept(org: str, prev_id: str, prev_rec: dict | None, 
         "kind": kind, "prompt": str(pend.get("prompt") or ""),
         "options": [{"id": str(x), "label": str(x)} for x in (pend.get("option_ids") or [])]}
     answers = _answer_check(rid_q, spec, item)
-    if not await _input_request_settle(org, prev_id, prev_rec, "answered", claim=True):
+    taken = await _input_request_settle(org, prev_id, prev_rec, "answered", claim=True)
+    if taken is None:                    # deleted while the answer was taken: what the same request is told after the delete
+        raise uhp_error(404, "session_not_found", "No session with that id.")
+    if not taken:
         raise uhp_error(409, "input_not_pending", "That input request was already answered.",
                         "input.input_request_id", {"input_request_id": rid_q, "state": "answered"})
     first = answers[0] if len(answers) == 1 and spec.get("kind") != "form" else None
@@ -15209,6 +15264,47 @@ def _synth_response(resp_id: str, status: str, error: dict | None = None) -> dic
     return body
 
 
+# How long a repeat waits for the first request with its key to start, or to be refused, before it says so.
+_IDEM_START_S = 120.0
+
+
+async def _idem_ran(org: str, sha: str, resp_id: str, until: float) -> bool:
+    """Whether the first request with this key, reserved for `resp_id`, runs: True once its response is on record, False
+    once it never will be, because its request was refused and gave the key back. Read in that order, the key first: a
+    request that runs writes its record while it holds the key. A store that can't be read decides nothing."""
+    pause = 0.1
+    while True:
+        with contextlib.suppress(Exception):
+            held = await control_store.idem_get(org, sha)
+            if await _blob_get_or_raise(f"responses/{resp_id}.json", kb=RESP_BLOB_KB):
+                return True
+            if str((held or {}).get("resp_id") or "") != resp_id:
+                return False
+        if time.monotonic() >= until:
+            raise HTTPException(503, "the first request with this Idempotency-Key has not started yet; retry",
+                                headers={"Retry-After": "5"})
+        await asyncio.sleep(pause)
+        pause = min(pause * 2, 2.0)
+
+
+async def _idem_first(org: str, sha: str, req_hash: str, ask) -> str | None:
+    """The response of the first request with this key, or None when this one goes on as the first. `ask` reads the key, or
+    reserves it, and answers who holds it. A holder that was refused is no first request: the key is asked for again."""
+    until = time.monotonic() + _IDEM_START_S
+    while True:
+        try:
+            held = await ask()
+        except Exception as e:  # noqa: BLE001
+            raise HTTPException(503, "idempotency store unavailable; retry") from e
+        if held is None:
+            return None
+        if str(held.get("req_hash") or "") not in ("", req_hash):
+            raise HTTPException(409, "Idempotency-Key reused with a different request payload")
+        first = str(held.get("resp_id") or "")
+        if await _idem_ran(org, sha, first, until):
+            return first
+
+
 async def _idem_replay(resp_id: str, stream: bool):
     """A duplicate request (same Idempotency-Key) returns the FIRST request's result instead of
     starting a second run. Polls the stored response until it's terminal (the first run may still be
@@ -15334,14 +15430,9 @@ async def create_response(body: CreateResponseBody, request: Request):
             raise HTTPException(503, "idempotency store unavailable; retry")
         idem_sha_v = _idem_sha(idem_key)
         idem_rhash = _req_hash(body)
-        try:
-            existing = await control_store.idem_get(org, idem_sha_v)
-        except Exception as e:  # noqa: BLE001
-            raise HTTPException(503, "idempotency store unavailable; retry") from e
-        if existing is not None:
-            if str(existing.get("req_hash") or "") not in ("", idem_rhash):
-                raise HTTPException(409, "Idempotency-Key reused with a different request payload")
-            return await _idem_replay(str(existing.get("resp_id") or ""), bool(body.stream))
+        first = await _idem_first(org, idem_sha_v, idem_rhash, lambda: control_store.idem_get(org, idem_sha_v))
+        if first is not None:
+            return await _idem_replay(first, bool(body.stream))
     hv = await _harness_vertex(harness_id) if harness_id else None
     # A deleted harness cannot run new turns (same 404 as the read endpoints), and a harness runs
     # only for the organization and workspace that own it: see _turn_harness_owned.
@@ -15564,6 +15655,7 @@ async def create_response(body: CreateResponseBody, request: Request):
     extra_secret: list[str] = []
     voided: list[str] = []
     claimed: tuple[str, dict] | None = None
+    passed: tuple[str, dict] | None = None  # the response whose question this turn passed over
     resume_claim: str | None = None         # the response whose resume this turn claimed (§3.3)
     # A later task passes the question over however it names the session (§3.2), so what a task
     # chains on is the session's newest response when it names no response of its own.
@@ -15573,66 +15665,96 @@ async def create_response(body: CreateResponseBody, request: Request):
         with contextlib.suppress(Exception):
             _newest = str((await _session_turns_data(sid)).get("last_response_id") or "")
     _chained = None if branching else body.previous_response_id or _newest
-    if _chained:
-        _prev = await _resp_get(_chained)
-        _pend = (_prev or {}).get("_pending_input") if isinstance(_prev, dict) else None
-        if resume_item is not None:
-            # Tasks §3.3: single-use and explicit. A response the server did not cut short is not
-            # resumable, and one a later task already resumed or passed over is not either (the
-            # session's newest response is no longer it). Read first as the sweep would leave it, so
-            # a turn cut by a restart that no read has settled yet still reads interrupted.
-            if (isinstance(_prev, dict) and str(_prev.get("status") or "") in _TURN_LIVE):
-                with contextlib.suppress(Exception):
-                    _prev = await _reconcile_response(_chained, _prev) or _prev
-            if not _is_interrupted(_prev):
-                raise uhp_error(409, "resume_not_pending", "That response was not interrupted, so there "
-                                "is nothing to resume.", "previous_response_id",
-                                {"previous_response_id": body.previous_response_id, "state": "not_interrupted"})
-            if _newest and _newest != body.previous_response_id:
-                raise uhp_error(409, "resume_not_pending", "A later task already resumed or passed that "
-                                "response over.", "previous_response_id",
-                                {"previous_response_id": body.previous_response_id, "state": "passed_over"})
-            note = (resume_item.get("note") or "").strip() or None
-            line = _resume_prompt(_prev, note)
-            prompt = line
-            user_text = "Resume the interrupted turn." + (f" {note}" if note else "")
-            input_items = [{"type": "resume", **({"note": note} if note else {})}]
-        elif answer is not None:
-            if _newest and _newest != body.previous_response_id:
-                # a later task already ran: the question it passed over is no longer pending
-                raise uhp_error(409, "input_not_pending", "A later task passed that input request over.",
-                                "input.input_request_id",
-                                {"input_request_id": str(answer.get("input_request_id") or ""), "state": "voided"})
-            acc = await _input_response_accept(org, body.previous_response_id, _prev, answer)
-            claimed = (body.previous_response_id, _prev or {})
-            secret_env: str | dict | None = None
-            kept = dict(answer)       # the answer as the stored input keeps it: never a secret's value
-            if acc["kind"] == "secret" and acc.get("answer") is not None:
-                secret_env = "HR_INPUT_" + re.sub(r"[^A-Za-z0-9]", "_", acc["id"]).upper()
-                extra_env[secret_env] = str(acc["answer"])
-                extra_secret.append(secret_env)
-                kept["answer"] = "[redacted]"
-            elif acc["kind"] == "form":
-                # a secret inside a form (#944) reaches the harness the same way, one variable per question
-                envs = {}
-                for a in acc.get("answers") or []:
-                    if a.get("kind") == "secret" and not a.get("skipped") and a.get("qid"):
-                        envs[a["qid"]] = ("HR_INPUT_" + re.sub(r"[^A-Za-z0-9]", "_", f'{acc["id"]}_{a["qid"]}').upper())
-                        extra_env[envs[a["qid"]]] = str(a["value"])
-                        extra_secret.append(envs[a["qid"]])
-                if envs:
-                    secret_env = envs
-                    kept["answers"] = {k: ("[redacted]" if k in envs else v)
-                                       for k, v in (answer.get("answers") or {}).items()}
-            line = _answer_prompt(acc, secret_env)
-            prompt = f"{line}\n\n{prompt}" if prompt else line
-            user_text = f"{line}\n\n{user_text}" if user_text else line
-            input_items = [kept, *input_items]
-        elif isinstance(_pend, dict) and _pend.get("state") == "pending":
-            await _input_request_settle(org, _chained, _prev, "voided")
-            voided = [str(_pend.get("id") or "")]
-    if backend == realtime_plane.KIND and not branching:
-        prompt = await _realtime_typed_turn(sid, prompt)
+    resp_id = _rid("resp")
+    created_at = time.time()
+    # Authoritative idempotency reservation (HR-INF-011): AFTER validation, BEFORE the turn
+    # executes. One atomic create_item wins; a 409 means a concurrent/earlier request already
+    # reserved this key → replay its response instead of running twice. Fail CLOSED (retryable
+    # 503) if the store errors. If the request later raises before entering execution, the guard
+    # further down RELEASES this reservation so a retry can re-run (no 'poisoned' key).
+    # Before the question is read: an answer whose key can't be had, or is another request's, claims
+    # nothing and passes nothing over.
+    if idem_key and idem_sha_v is not None:
+        try:
+            first = await _idem_first(org, idem_sha_v, idem_rhash or "", lambda: control_store.idem_reserve(
+                org, idem_sha_v, resp_id, idem_rhash or "", int(_IDEM_TTL)))
+        except BaseException:
+            with contextlib.suppress(Exception):         # it may have landed with its answer lost
+                await control_store.idem_release(org, idem_sha_v, resp_id)
+            raise
+        if first is not None:
+            return await _idem_replay(first, bool(body.stream))
+    try:
+        if _chained:
+            _prev = await _resp_get(_chained)
+            _pend = (_prev or {}).get("_pending_input") if isinstance(_prev, dict) else None
+            if resume_item is not None:
+                # Tasks §3.3: single-use and explicit. A response the server did not cut short is not
+                # resumable, and one a later task already resumed or passed over is not either (the
+                # session's newest response is no longer it). Read first as the sweep would leave it, so
+                # a turn cut by a restart that no read has settled yet still reads interrupted.
+                if (isinstance(_prev, dict) and str(_prev.get("status") or "") in _TURN_LIVE):
+                    with contextlib.suppress(Exception):
+                        _prev = await _reconcile_response(_chained, _prev) or _prev
+                if not _is_interrupted(_prev):
+                    raise uhp_error(409, "resume_not_pending", "That response was not interrupted, so there "
+                                    "is nothing to resume.", "previous_response_id",
+                                    {"previous_response_id": body.previous_response_id, "state": "not_interrupted"})
+                if _newest and _newest != body.previous_response_id:
+                    raise uhp_error(409, "resume_not_pending", "A later task already resumed or passed that "
+                                    "response over.", "previous_response_id",
+                                    {"previous_response_id": body.previous_response_id, "state": "passed_over"})
+                note = (resume_item.get("note") or "").strip() or None
+                line = _resume_prompt(_prev, note)
+                prompt = line
+                user_text = "Resume the interrupted turn." + (f" {note}" if note else "")
+                input_items = [{"type": "resume", **({"note": note} if note else {})}]
+            elif answer is not None:
+                if _newest and _newest != body.previous_response_id:
+                    # a later task already ran: the question it passed over is no longer pending
+                    raise uhp_error(409, "input_not_pending", "A later task passed that input request over.",
+                                    "input.input_request_id",
+                                    {"input_request_id": str(answer.get("input_request_id") or ""), "state": "voided"})
+                acc = await _input_response_accept(org, body.previous_response_id, _prev, answer)
+                claimed = (body.previous_response_id, _prev or {})
+                secret_env: str | dict | None = None
+                kept = dict(answer)       # the answer as the stored input keeps it: never a secret's value
+                if acc["kind"] == "secret" and acc.get("answer") is not None:
+                    secret_env = "HR_INPUT_" + re.sub(r"[^A-Za-z0-9]", "_", acc["id"]).upper()
+                    extra_env[secret_env] = str(acc["answer"])
+                    extra_secret.append(secret_env)
+                    kept["answer"] = "[redacted]"
+                elif acc["kind"] == "form":
+                    # a secret inside a form (#944) reaches the harness the same way, one variable per question
+                    envs = {}
+                    for a in acc.get("answers") or []:
+                        if a.get("kind") == "secret" and not a.get("skipped") and a.get("qid"):
+                            envs[a["qid"]] = ("HR_INPUT_" + re.sub(r"[^A-Za-z0-9]", "_", f'{acc["id"]}_{a["qid"]}').upper())
+                            extra_env[envs[a["qid"]]] = str(a["value"])
+                            extra_secret.append(envs[a["qid"]])
+                    if envs:
+                        secret_env = envs
+                        kept["answers"] = {k: ("[redacted]" if k in envs else v)
+                                           for k, v in (answer.get("answers") or {}).items()}
+                line = _answer_prompt(acc, secret_env)
+                prompt = f"{line}\n\n{prompt}" if prompt else line
+                user_text = f"{line}\n\n{user_text}" if user_text else line
+                input_items = [kept, *input_items]
+            elif isinstance(_pend, dict) and _pend.get("state") == "pending":
+                if await _input_request_settle(org, _chained, _prev, "voided"):
+                    passed = (_chained, _prev)
+                voided = [str(_pend.get("id") or "")]
+        if backend == realtime_plane.KIND and not branching:
+            prompt = await _realtime_typed_turn(sid, prompt)
+    except BaseException:
+        # Refused here, or cut: nothing ran, so the key is free again and the question still asks.
+        if idem_key and idem_sha_v is not None:
+            with contextlib.suppress(Exception):
+                await control_store.idem_release(org, idem_sha_v, resp_id)
+        if (back := claimed or passed) is not None:
+            with contextlib.suppress(Exception):
+                await _input_request_settle(org, back[0], back[1], "pending")
+        raise
     # Bill the harness OWNER's org (resolved above), not the caller's — stamp it on the in-process
     # session trace so trace-finalize meters usage against the same org the gate admitted. The turn
     # executes + finalizes on THIS replica, so this in-process stamp is authoritative for metering;
@@ -15641,22 +15763,6 @@ async def create_response(body: CreateResponseBody, request: Request):
     _bt = _session_trace.get(sid)
     if _bt is not None:
         _bt["billing_org"] = funding_org
-    resp_id = _rid("resp")
-    created_at = time.time()
-    # Authoritative idempotency reservation (HR-INF-011): AFTER validation, BEFORE the turn
-    # executes. One atomic create_item wins; a 409 means a concurrent/earlier request already
-    # reserved this key → replay its response instead of running twice. Fail CLOSED (retryable
-    # 503) if the store errors. If the request later raises before entering execution, the guard
-    # further down RELEASES this reservation so a retry can re-run (no 'poisoned' key).
-    if idem_key and idem_sha_v is not None:
-        try:
-            existing = await control_store.idem_reserve(org, idem_sha_v, resp_id, idem_rhash or "", int(_IDEM_TTL))
-        except Exception as e:  # noqa: BLE001
-            raise HTTPException(503, "idempotency store unavailable; retry") from e
-        if existing is not None:
-            if str(existing.get("req_hash") or "") not in ("", idem_rhash or ""):
-                raise HTTPException(409, "Idempotency-Key reused with a different request payload")
-            return await _idem_replay(str(existing.get("resp_id") or ""), bool(body.stream))
     if resume_item is not None:
         # The resume is claimed here, once: after the idempotency reservation, so a retry that carries
         # the same key replays the first result instead of meeting its own claim, and before anything
@@ -15785,11 +15891,11 @@ async def create_response(body: CreateResponseBody, request: Request):
                 await control_store.idem_release(org, idem_sha_v, resp_id)
             except Exception:  # noqa: BLE001
                 pass
-        if claimed is not None:
-            # Nothing ran: the question the answer claimed is pending again, so the client's retry
-            # is not refused as already answered.
+        if (back := claimed or passed) is not None:
+            # Nothing ran: the question the answer claimed, or a message passed over, is pending again,
+            # so the client's retry is not refused as already answered.
             with contextlib.suppress(Exception):
-                await _input_request_settle(org, claimed[0], claimed[1], "pending")
+                await _input_request_settle(org, back[0], back[1], "pending")
         if resume_claim is not None:
             await _resume_release(org, resume_claim)      # nothing ran: the retry may resume it
         raise
@@ -17261,10 +17367,11 @@ async def _newest_captures(sid: str) -> dict[str, tuple[str, bool]]:
     return (await _capture_state(sid))[0]
 
 
-async def _capture_state(sid: str, stamps: dict[str, float] | None = None, sizes: dict[str, int] | None = None
-                         ) -> tuple[dict[str, tuple[str, bool]], dict[str, float]]:
+async def _capture_state(sid: str, stamps: dict[str, float] | None = None, sizes: dict[str, int] | None = None,
+                         gone: set[str] | None = None) -> tuple[dict[str, tuple[str, bool]], dict[str, float]]:
     """(_newest_captures, the tombstones: path -> when it was removed). `stamps`, when given, is
-    filled with when each returned capture was written, and `sizes` with its bytes where its record says them.
+    filled with when each returned capture was written, `sizes` with its bytes where its record says them, and
+    `gone` with the names whose record is listed without its content.
 
     Every capture is read, by following the listing to its end (_blob_list_all): a first page of the
     listing left any file past it out of the restore and the by-path read without a word. The
@@ -17277,8 +17384,8 @@ async def _capture_state(sid: str, stamps: dict[str, float] | None = None, sizes
     async def _get(fid: str) -> bytes | None:
         async with gate:
             return await _blob_get(fid, kb=RESP_BLOB_KB)
-    metas = [i for i in await _blob_list_all(f"containers/{sid}/", kb=RESP_BLOB_KB)
-             if str(i.get("file_id", "")).endswith(".meta")]
+    listed = await _blob_list_all(f"containers/{sid}/", kb=RESP_BLOB_KB)
+    metas = [i for i in listed if str(i.get("file_id", "")).endswith(".meta")]
     tomb_ids = [i["file_id"] for i in await _blob_list_all(_tomb_prefix(sid), kb=RESP_BLOB_KB)]
     bodies = await asyncio.gather(*(_get(it["file_id"]) for it in metas), *(_get(t) for t in tomb_ids))
     tombs: dict[str, float] = {}
@@ -17312,6 +17419,9 @@ async def _capture_state(sid: str, stamps: dict[str, float] | None = None, sizes
         out = {n: v for n, v in out.items() if not _tombstoned(n, newest[n], tombs)}
     if stamps is not None:
         stamps.update({n: newest[n] for n in out})
+    if gone is not None:
+        there = {str(i.get("file_id", "")).rsplit("/", 1)[-1] for i in listed}
+        gone.update(n for n, (cid, _app) in out.items() if cid not in there)
     return out, tombs
 
 
@@ -17530,7 +17640,8 @@ async def session_workspace_files(sid: str, request: Request, changed: bool = Fa
         raise HTTPException(404, "no workspace for this session yet — run a task first")
     stamps: dict[str, float] = {}
     sizes: dict[str, int] = {}
-    state = await _capture_state(sid, stamps, sizes)
+    gone: set[str] = set()
+    state = await _capture_state(sid, stamps, sizes, gone)
     since = await _app_writes_since(sid, tf, state, stamps)      # put there after the checkpoint
     if tf is None and not since:
         raise HTTPException(404, "no workspace for this session yet — run a task first")
@@ -17539,10 +17650,12 @@ async def session_workspace_files(sid: str, request: Request, changed: bool = Fa
     # keep the FIRST id per filename while the by-path read kept the NEWEST, so the listing could
     # hand out the id of a superseded capture and the two routes disagreed about the same file.
     cfile_by_name = await _cfile_by_name(sid, state)
+    for path in gone - since.keys():          # its kept copy is no longer there: named by the archive's own id
+        cfile_by_name.pop(path, None)
     rows: dict[str, int] = {}
     for path, cid in list(since.items()):
-        size = sizes.get(path)
-        if size is None:                      # a copy from before its size was kept with it
+        size = None if path in gone else sizes.get(path)
+        if size is None:                      # from before its size was kept with it, or its content isn't listed
             got = await _container_file_bytes(sid, cid)
             if got is None:                   # it can't be read: the archive's own copy is listed, by its own id
                 del since[path]

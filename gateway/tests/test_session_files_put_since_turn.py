@@ -167,18 +167,20 @@ async def test_a_copy_kept_without_its_size_is_measured(box):
     assert (await box.listed())["old.md"]["bytes"] == 5
 
 
+@pytest.mark.parametrize("sized", [True, False])
 @pytest.mark.parametrize("cached", [True, False])
-async def test_a_put_whose_copy_cannot_be_read_leaves_the_turns_file(box, monkeypatch, cached):
+async def test_a_put_whose_copy_cannot_be_read_leaves_the_turns_file(box, monkeypatch, cached, sized):
     if not cached:
         monkeypatch.setattr(gw, "_WS_FILE_CAP", 2)           # notes.md is past the cached pass: read on its own
     await box.turn_ended({"notes.md": b"old", "a.txt": b"a"})
     await box.put("notes.md", b"newer words")
     await box.put("only.md", b"never in a turn")
-    for path in ("notes.md", "only.md"):          # kept before its size was, and its bytes are gone
+    for path in ("notes.md", "only.md"):          # its bytes are gone; its record says their size, or is from before
         key = f"containers/{box.sid}/{backing.app_capture_id(path)}"
         meta = json.loads(await gw.BACKING.blob.get(gw.RESP_BLOB_KB, key + ".meta"))
-        del meta["bytes"]
-        await gw.BACKING.blob.put(gw.RESP_BLOB_KB, key + ".meta", json.dumps(meta).encode())
+        if not sized:
+            del meta["bytes"]
+            await gw.BACKING.blob.put(gw.RESP_BLOB_KB, key + ".meta", json.dumps(meta).encode())
         await gw.BACKING.blob.delete(gw.RESP_BLOB_KB, key)
     gw._ws_changed(box.sid)
     files = await box.listed()
@@ -189,6 +191,29 @@ async def test_a_put_whose_copy_cannot_be_read_leaves_the_turns_file(box, monkey
         assert await box.shared() == {"a.txt": 1, "notes.md": 3}
     gw._ws_changed(box.sid)
     assert await box.linked("notes.md") == b"old"
+
+
+async def test_a_file_whose_kept_copy_is_gone_is_listed_by_an_id_that_opens(box):
+    """The put is in the turn's workspace since; its old record must not name the file."""
+    await box.put("notes.md", b"words")
+    await box.turn_ended({"notes.md": b"words"}, time.time() + 5)
+    assert (await box.listed())["notes.md"]["file_id"] == backing.app_capture_id("notes.md")
+    await gw.BACKING.blob.delete(gw.RESP_BLOB_KB, f"containers/{box.sid}/{backing.app_capture_id('notes.md')}")
+    listed = (await box.listed())["notes.md"]
+    assert (await gw._container_file_bytes(box.sid, listed["file_id"]))[0] == b"words"
+
+
+async def test_a_put_whose_content_the_listing_missed_is_still_listed(box, monkeypatch):
+    """It was stored while the listing was read: the listing alone never drops a file."""
+    await box.turn_ended({"notes.md": b"old"})
+    await box.put("notes.md", b"newer words")
+    real, cid = gw._blob_list_all, backing.app_capture_id("notes.md")
+
+    async def missed(*a, **k):
+        return [i for i in await real(*a, **k) if not i["file_id"].endswith(cid)]
+    monkeypatch.setattr(gw, "_blob_list_all", missed)
+    listed = (await box.listed())["notes.md"]
+    assert (listed["bytes"], listed["file_id"]) == (11, cid)
 
 
 async def test_a_put_is_still_there_after_a_restart(box, monkeypatch):

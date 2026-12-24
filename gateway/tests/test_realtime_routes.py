@@ -1231,11 +1231,12 @@ def test_a_typed_turn_waits_for_the_call_and_then_hears_what_was_said_in_it(w):
     assert asyncio.run(gw._realtime_typed_turn(plain, "Hi")) == "Hi"
 
 
-def test_a_typed_turn_on_a_realtime_setup_is_checked_against_its_call_before_anything_is_reserved_or_run():
+def test_a_typed_turn_on_a_realtime_setup_is_checked_against_its_call_before_anything_is_run():
+    # the key it reserved first is given back: test_answer_and_delete.py, a typed turn beside a live call
     import inspect
     src = inspect.getsource(gw.create_response)
     at = src.index("_realtime_typed_turn(sid, prompt)")
-    assert at < src.index("control_store.idem_reserve(") and at < src.index("_resp_execute(")
+    assert at < src.index("_resp_execute(")
     assert "backend == realtime_plane.KIND and not branching" in src[at - 120:at]
 
 

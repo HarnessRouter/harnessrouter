@@ -902,3 +902,213 @@ def test_a_stop_that_writes_says_nothing(capsys, task):
     asyncio.run(_stop(task))                                      # and one of a turn already ended
     out = capsys.readouterr().out
     assert gw._turns_reads.counts["stop_not_written"] == before and "a stop's" not in out
+
+
+# ── a question that waits for the person ───────────────────────────────────────────────────────────
+# Its turn has ended (`incomplete`, for input): the record holds the question and is written once more when it is answered.
+
+QUESTION = {"id": "inreq_1", "kind": "choice", "prompt": "Which one?", "option_ids": ["a", "b"], "state": "pending"}
+
+
+async def _asks(rid: str) -> None:
+    """The turn ends with a question to the person."""
+    sid = "hsess" + rid[5:]
+    await gw._resp_put(rid, {**_end(rid, "incomplete"), "_input": WORDS, "_pending_input": dict(QUESTION)}, ORG, sid, None,
+                       "incomplete", 1.0, True)
+
+
+async def _answer(rid: str, m=gw) -> int:
+    """The answer as a request brings it, on the record as it is read then: 200, or the refusal's status."""
+    from fastapi import HTTPException
+    try:
+        rec = await m._resp_get(rid)
+        await m._input_response_accept(ORG, rid, rec, {"type": "input_response", "input_request_id": QUESTION["id"], "answer": "a"})
+    except HTTPException as e:
+        return e.status_code
+    return 200
+
+
+def _state(rec: dict | None) -> str:
+    """What the question's record says of it, once the rest of the turn's end is seen to be all there."""
+    assert _whole(rec, "incomplete"), rec
+    return rec["_pending_input"]["state"]
+
+
+@pytest.fixture
+def claims(monkeypatch):
+    """The control store's claim of a question, once across replicas."""
+    states: dict[str, str] = {}
+
+    async def claim(_org, rid, _id, state, _ttl):
+        if state != "pending" and states.get(rid, "pending") != "pending":
+            return False
+        states[rid] = state
+        return True
+    monkeypatch.setattr(control_store, "resp_claim_input", claim)
+    return states
+
+
+@pytest.mark.parametrize("way", list(WAYS))
+def test_a_stop_on_a_waiting_question_leaves_it_to_be_answered(monkeypatch, task, claims, way):
+    async def go():
+        await _asks(task)
+        gw._resp_cache_forget(task)
+        before = await _stored(task)
+        with monkeypatch.context() as m:
+            _read_while_it_ran(m, task)
+            await WAYS[way](task)
+        assert await _stored(task) == before and await _index(task) == "incomplete"
+        assert await _answer(task) == 200
+        assert _state(await _stored(task)) == "answered" and await _answer(task) == 409
+    asyncio.run(go())
+
+
+@pytest.mark.parametrize("where", ["here", "on another replica"])
+@pytest.mark.parametrize("way", list(WAYS))
+def test_an_answer_that_comes_while_a_stop_writes_is_taken_once_the_question_is_kept(monkeypatch, task, replica, claims, way, where):
+    """The question was asked as the stop came: the stop's write is under way, the turn's end with the question waits for it."""
+    m = gw if where == "here" else replica
+
+    async def go():
+        ended = []
+
+        async def write(real, kb, file_id, data):
+            ended.append(asyncio.create_task(_asks(task)))
+            await asyncio.sleep(0.2)
+            assert await _answer(task, m) == 409 and not claims   # not kept yet: refused, and nothing is used up
+            return await real(kb, file_id, data)
+        _at_the_store(monkeypatch, task, "put", write)
+        await WAYS[way](task)
+        assert ended
+        await asyncio.gather(*ended)
+        assert _state(await _stored(task)) == "pending"
+        assert await _answer(task, m) == 200
+        assert _state(await _stored(task)) == "answered" and _state(await gw._resp_get(task)) == "answered"
+    asyncio.run(go())
+
+
+@pytest.mark.parametrize("way", list(WAYS))
+def test_a_stop_that_comes_while_an_answer_is_written_changes_nothing(monkeypatch, task, claims, way):
+    async def go():
+        await _asks(task)
+
+        async def write(real, kb, file_id, data):
+            going = asyncio.create_task(WAYS[way](task))
+            await asyncio.sleep(0.2)
+            out = await real(kb, file_id, data)
+            stopping.append(going)
+            return out
+        stopping: list = []
+        _at_the_store(monkeypatch, task, "put", write)
+        assert await _answer(task) == 200
+        await asyncio.gather(*stopping)
+        assert stopping and _state(await _stored(task)) == "answered" and await _index(task) == "incomplete"
+    asyncio.run(go())
+
+
+@pytest.mark.parametrize("how", list(GOES))
+def test_a_question_whose_response_is_deleted_takes_no_answer(task, replica, claims, how):
+    async def go():
+        await _asks(task)
+        await GOES[how](replica, task)
+        assert await _answer(task) == 409 and not claims
+        await _gone(task, how, gw, replica)
+    asyncio.run(go())
+
+
+@pytest.mark.parametrize("where", ["here", "on another replica"])
+@pytest.mark.parametrize("state", ["answered", "voided", "pending"])
+@pytest.mark.parametrize("how", list(GOES))
+def test_a_delete_that_comes_while_a_question_is_settled_stands(monkeypatch, task, replica, claims, how, state, where):
+    """`pending`: an answer given back, its turn never ran."""
+    async def go():
+        m, going = gw if where == "here" else replica, []
+        await _asks(task)
+        rec = await gw._resp_get(task)
+
+        async def write(real, kb, file_id, data):
+            going.append(asyncio.create_task(GOES[how](m, task)))
+            await asyncio.sleep(0.3)                              # all the time the delete needs, were it let through
+            return await real(kb, file_id, data)
+        _at_the_store(monkeypatch, task, "put", write)
+        # an answer is told of a delete that has marked its task by then
+        told = None if state == "answered" and how == "task" else True
+        assert await gw._input_request_settle(ORG, task, rec, state, claim=state == "answered") is told
+        assert going
+        await asyncio.gather(*going)
+        await _gone(task, how, gw, replica)
+    asyncio.run(go())
+
+
+@pytest.mark.parametrize("state", ["pending", "voided"])
+@pytest.mark.parametrize("how", list(GOES))
+def test_a_question_settled_after_its_response_was_deleted_brings_nothing_back(task, claims, how, state):
+    """An answer given back when its turn never ran, or a question passed over, long after the record was read."""
+    async def go():
+        await _asks(task)
+        rec = await gw._resp_get(task)
+        await GOES[how](gw, task)
+        left = await gw._blob_get(f"responses/{task}.json", kb=gw.RESP_BLOB_KB)
+        assert await gw._input_request_settle(ORG, task, rec, state)
+        assert await gw._blob_get(f"responses/{task}.json", kb=gw.RESP_BLOB_KB) == left
+        await _gone(task, how, gw)
+    asyncio.run(go())
+
+
+# (not the 30 days' removal: it takes only what was deleted long before, which a settle leaves alone from its first look)
+@pytest.mark.parametrize("how", ["response", "task"])
+def test_a_delete_under_a_settle_s_write_that_outlasted_its_hold_stands(monkeypatch, task, replica, claims, how):
+    """The store kept the settle's write longer than a record is ever held: the delete went ahead, the write landed after."""
+    async def go():
+        await _asks(task)
+        rec = await gw._resp_get(task)
+
+        async def then():
+            await GOES[how](replica, task)
+        monkeypatch.setattr(replica, "_RESP_LOCK_S", 1)
+        _outlasts(monkeypatch, task, then)
+        assert await gw._input_request_settle(ORG, task, rec, "voided")
+        await _gone(task, how, gw, replica)
+    asyncio.run(go())
+
+
+@pytest.mark.parametrize("gone", [False, True])
+def test_a_settle_that_cannot_read_the_record_still_writes_it_and_brings_back_no_removed_one(monkeypatch, task, claims, gone):
+    async def go():
+        await _asks(task)
+        rec = await gw._resp_get(task)
+        if gone:
+            await _delete_task(gw, task)
+        with monkeypatch.context() as m:
+            _record_unread(m, task)
+            assert await gw._input_request_settle(ORG, task, rec, "answered", claim=True) is (None if gone else True)
+        if gone:
+            await _gone(task, "task", gw)
+        else:
+            assert _state(await _stored(task)) == "answered" and await _index(task) == "incomplete"
+    asyncio.run(go())
+
+
+def test_a_settle_changes_only_the_question_in_what_is_stored_now(task, claims):
+    async def go():
+        await _asks(task)
+        rec = dict(await gw._resp_get(task))
+        await gw._resp_write(task, {**await _stored(task), "_branch_point": "later"})
+        assert await gw._input_request_settle(ORG, task, rec, "voided")
+        now = await _stored(task)
+        assert _state(now) == "voided" and now["_branch_point"] == "later"
+    asyncio.run(go())
+
+
+def test_a_settle_of_a_question_with_no_index_entry_keeps_it_when_nothing_says_it_was_removed(monkeypatch, task, claims):
+    """The entry's write had failed, and the settle's own outlasted its hold: the record stays, its entry is written."""
+    async def go():
+        await _asks(task)
+        rec = await gw._resp_get(task)
+
+        async def then():
+            await gw.BACKING.graph.delete(task, "HarnessResponse")
+        _outlasts(monkeypatch, task, then)
+        assert await gw._input_request_settle(ORG, task, rec, "voided")
+        assert _state(await _stored(task)) == "voided" and await _index(task) == "incomplete"
+    asyncio.run(go())
