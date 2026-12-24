@@ -415,6 +415,14 @@ def test_a_damaged_version_costs_neither_the_record_nor_its_history(on, damaged)
     assert [said(v) for v in run(p.history(MID, rid))] == ["one", "two", "three"], "each once, none lost"
 
 
+def test_a_record_that_says_again_what_it_said_first_keeps_every_version(on):
+    s, p = on
+    rid = made(p, "one")
+    for words in ("two", "one"):
+        run(p.revise(MID, rid, {"content": text(words)}, ME))
+    assert [(v["version"], said(v)) for v in run(p.history(MID, rid))] == [(1, "one"), (2, "two"), (3, "one")]
+
+
 def test_a_damaged_version_in_the_history_file_is_still_shown(on):
     s, p = on
     rid = made(p, "one")
