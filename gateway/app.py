@@ -7554,7 +7554,7 @@ async def delete_trace(sid: str, request: Request) -> dict:
             await _stop_session(org, sid, v)
         except Exception:  # noqa: BLE001
             pass
-    await _session_purge(sid, v)
+    await _session_purge(sid, v, marks=True)
     await _session_strip(sid, v)
     # drop in-process state (the vertex was tombstoned first, above)
     _SHARE_TOKEN_CACHE.clear()
@@ -7639,12 +7639,13 @@ async def _remote_delete_body(sid: str, v: dict | None) -> dict | None:
     return {"backend": backend, "auth": auth}
 
 
-async def _session_purge(sid: str, v: dict | None, index: dict | None = None) -> None:
+async def _session_purge(sid: str, v: dict | None, index: dict | None = None, *, marks: bool = False) -> None:
     """Everything a session left, removed: its transcript and trace, its responses, the files its
     tasks produced, their previews and change list, its media, the record of every plugin call it
     made, its checkpoint and its live working folder. Richard's rule (2026-10-08, the same on the
     hosted service): deleting a task removes it at once and for good. Idempotent, so the retention
-    sweep runs it again for every marker before removing the marker."""
+    sweep runs it again for every marker before removing the marker. marks (a person's delete): each
+    response leaves a marker too, which goes with the task's (_resp_task_mark)."""
     base = _prefix_from_vertex(sid, v)
     # 1) trace manifest + event chunks (drives the Recents/Traces list)
     if base:
@@ -7669,9 +7670,9 @@ async def _session_purge(sid: str, v: dict | None, index: dict | None = None) ->
         await _deindex_manifest(base, manifest, _session_trace.get(sid) or {}, v or {})
     # 2) its responses. Response §7 keeps a response deleted on its own for 30 days; a response
     # of a deleted session goes with the session.
-    with contextlib.suppress(Exception):
-        for rid in await _session_records("HarnessResponse", "session_id", sid, index):
-            await _resp_remove(rid)
+    for rid in await _session_records("HarnessResponse", "session_id", sid, index):
+        with contextlib.suppress(Exception):
+            await (_resp_task_deleted(rid, sid, str((v or {}).get("tenant") or "")) if marks else _resp_remove(rid))
     # 3) everything stored under its id: the checkpoint and the media scene (sessions/<sid>/ in
     # the session store), the change list (sessions/<sid>/ in the response store), the files its
     # tasks produced (containers/<sid>/), their rendered previews (previews/<sid>/), and the record of
@@ -12938,6 +12939,8 @@ async def _resp_put(rid: str, stored: dict, org: str, sid: str, prev: str | None
                     print(f"[turns] a turn's end not kept: its response is deleted and its record unread resp={rid}", flush=True)
                     _resp_cache_forget(rid)
                     return                   # what is stored stays as the delete left it
+            if was.get("_task_deleted"):
+                return                       # deleted with its task: the same
             # deleted on its own while it ran: its end is kept as what was deleted, for a restore, and never read
             gone = {k: was[k] for k in ("_deleted", "_deleted_at") if was.get(k)}
         if gone:
@@ -13181,7 +13184,9 @@ async def _resp_removed_meanwhile(rid: str, rec: dict) -> bool | None:
         print(f"[turns] a stopped turn had no index entry, and nothing says it was removed resp={rid}: written anew", flush=True)
         return None
     async with _resp_held(rid, _RESP_LOCK_S):
-        if row:
+        if row and row.get("task_deleted"):
+            await _resp_task_mark(rid, str(rec.get("_session_id") or ""), str(rec.get("_org") or ""))
+        elif row:
             await _resp_write(rid, {**rec, "_deleted": True, "_branch_point": None})
         else:
             await _blob_delete(f"responses/{rid}.json", kb=RESP_BLOB_KB)
@@ -13207,8 +13212,36 @@ async def _resp_remove(rid: str) -> None:
         await BACKING.graph.delete(rid, "HarnessResponse")
 
 
+async def _resp_task_deleted(rid: str, sid: str, org: str) -> None:
+    """Remove what a deleted task's response held, and leave its marker, held as every write that ends a record."""
+    async with _resp_held(rid, _RESP_LOCK_S):
+        await _resp_task_mark(rid, sid, org)
+
+
+async def _resp_task_mark(rid: str, sid: str, org: str) -> None:
+    """Replace a response with its marker: its id, that it is deleted and when, nothing it held. It reads as no response
+    everywhere; a repeat of its request learns from it that the first one ran (_idem_ran). A marker that can't be written
+    leaves nothing of the response either: its index entry alone says it then. By that entry the sweep that removes the
+    task's own marker finds it. For a caller that holds the record."""
+    was: dict = {}
+    with contextlib.suppress(Exception):
+        was = json.loads(await _blob_get_or_raise(f"responses/{rid}.json", kb=RESP_BLOB_KB) or b"{}")
+    at = (was.get("_deleted_at") if was.get("_task_deleted") else 0) or _now_ms()     # a delete sent again keeps the first's
+    ok = False
+    with contextlib.suppress(Exception):
+        ok = await _resp_write(rid, {"id": rid, "_deleted": True, "_task_deleted": True, "_deleted_at": at})
+    if not ok:
+        await _blob_delete(f"responses/{rid}.json", kb=RESP_BLOB_KB)
+        _resp_cache_forget(rid)
+    await _blob_delete(_branch_point_key(rid), kb=RESP_BLOB_KB)
+    row = await BACKING.graph.get(rid, "HarnessResponse") or {}          # a write keeps what it doesn't name: blanked
+    await _vg_upsert("HarnessResponse", rid, {**{k: "" for k in row if k != "id"}, "org": org, "session_id": sid,
+                                              "status": "deleted", "task_deleted": "1", "deleted_at": str(at)},
+                     raise_on_fail=True)
+
+
 async def _resp_deleted_meanwhile(rid: str, rec: dict, status: str, sid: str, org: str) -> bool:
-    """Whether the task was deleted while its response was being ended: the response goes with it, as the delete removed
+    """Whether the task was deleted while its response was being ended: the response goes with it, as the delete left
     it. A read that fails changes nothing."""
     try:
         v = await BACKING.graph.get(sid, "HarnessSession") if sid else None
@@ -13216,7 +13249,7 @@ async def _resp_deleted_meanwhile(rid: str, rec: dict, status: str, sid: str, or
         return False
     if str((v or {}).get("status") or "") != "deleted":
         return False
-    await _resp_remove(rid)
+    await _resp_task_deleted(rid, sid, org)
     return True
 
 
@@ -14968,7 +15001,7 @@ async def retention_restore(body: RetentionRestoreBody) -> dict:
                 rec = None
             except Exception as e:  # noqa: BLE001
                 raise uhp_error(503, "server_error", "This response could not be read just now. Try again in a moment.") from e
-            if not isinstance(rec, dict) or not rec.get("_deleted") or await _resp_removal_told(str(rec.get("_session_id") or "")):
+            if not isinstance(rec, dict) or not rec.get("_deleted") or rec.get("_task_deleted") or await _resp_removal_told(str(rec.get("_session_id") or "")):
                 raise gone
             if not hold.alone():
                 raise uhp_error(503, "server_error", "This response is being changed right now. Try again in a moment.")
@@ -15269,7 +15302,8 @@ _IDEM_START_S = 120.0
 
 
 async def _idem_ran(org: str, sha: str, resp_id: str, until: float) -> bool:
-    """Whether the first request with this key, reserved for `resp_id`, runs: True once its response is on record, False
+    """Whether the first request with this key, reserved for `resp_id`, ran: True once its response is on record, or its
+    index entry says it was and is deleted (a deleted task's marker may not have been written, _resp_task_mark), False
     once it never will be, because its request was refused and gave the key back. Read in that order, the key first: a
     request that runs writes its record while it holds the key. A store that can't be read decides nothing."""
     pause = 0.1
@@ -15277,6 +15311,8 @@ async def _idem_ran(org: str, sha: str, resp_id: str, until: float) -> bool:
         with contextlib.suppress(Exception):
             held = await control_store.idem_get(org, sha)
             if await _blob_get_or_raise(f"responses/{resp_id}.json", kb=RESP_BLOB_KB):
+                return True
+            if str((await BACKING.graph.get(resp_id, "HarnessResponse") or {}).get("status") or "") == "deleted":
                 return True
             if str((held or {}).get("resp_id") or "") != resp_id:
                 return False
@@ -16384,6 +16420,7 @@ async def _session_turns_data(sid: str, limit: int = 0, *, strict: bool = False,
         if strict:
             raise uhp_error(503, "server_error", _TURNS_UNREADABLE) from e
         rows = []
+    rows = [x for x in rows if not x.get("task_deleted")]      # a deleted task's markers are no turns (_resp_task_mark)
     rows.sort(key=lambda x: str(x.get("created_at") or ""))
     ids = [str(x.get("id")) for x in rows if x.get("id")]
     # each row's birth as the index holds it: a turn's time when its record carries none

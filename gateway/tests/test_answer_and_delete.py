@@ -31,7 +31,7 @@ async def _task(first: dict) -> None:
     """As the task's delete goes: marked first, then what it left removed."""
     sid = first["metadata"]["session_id"]
     await gw.BACKING.graph.upsert("HarnessSession", sid, {"status": "deleted"})
-    await gw._session_purge(sid, await gw._vertex_get(sid))
+    await gw._session_purge(sid, await gw._vertex_get(sid), marks=True)
 
 
 GOES = {"response": _response, "task": _task}
@@ -872,3 +872,80 @@ def test_a_repeat_waits_for_a_first_request_that_has_no_record_yet(api, seen, he
     assert early is None, (early.status_code, early.text)
     assert r.status_code == 200 and rid in r.text and "response_not_found" not in r.text
     assert len(seen.turns.calls) == 1
+
+
+# ── a repeat, and every other reader, once the whole task was deleted ────────────────────────────
+
+def _run_once(api, s, **more):  # noqa: F811
+    """One task of its own, its turn done, asked for with the key "one"."""
+    body = {"input": "and then?", "metadata": {"harness_id": s.hid}, **more}
+    r = api.post("/v1/responses", headers={"Idempotency-Key": "one"}, json=body)
+    assert r.status_code == 200, r.text
+    return body
+
+
+@pytest.mark.parametrize("stream", [False, True])
+@pytest.mark.parametrize("marker", ["written", "refused", "failed"])
+def test_a_repeat_after_its_task_was_deleted_is_told_so_at_once(api, seen, held, monkeypatch, stream, marker):  # noqa: F811
+    """Also when the marker can't be written: nothing of the response stays then, and its index entry says it."""
+    body = _run_once(api, seen, stream=stream)
+    rid = held[gw._idem_sha("one")]["resp_id"]
+    sid = asyncio.run(gw._resp_stored(rid))["_session_id"]
+    if marker != "written":
+        async def no(_rid, _rec):
+            if marker == "failed":
+                raise gw.backing.BlobUnavailable("down")
+            return False
+        monkeypatch.setattr(gw, "_resp_write", no)
+    assert api.delete(f"/v1/sessions/{sid}").status_code == 200
+    assert bool(asyncio.run(gw._resp_stored(rid))) is (marker == "written")
+    monkeypatch.setattr(gw, "_IDEM_START_S", 1.0)
+    at = time.monotonic()
+    again = api.post("/v1/responses", headers={"Idempotency-Key": "one"}, json=body)
+    assert time.monotonic() - at < 3 and len(seen.turns.calls) == 2
+    if stream:
+        last = json.loads([x for x in again.text.splitlines() if x.startswith("data: ")][-1][6:])
+        assert last["type"] == "response.failed" and last["response"]["error"]["code"] == "response_not_found"
+    else:
+        assert again.status_code == 404 and again.json()["error"]["code"] == "response_not_found", again.text
+
+
+def test_a_marker_reads_as_nothing_everywhere(api, seen, held, monkeypatch):  # noqa: F811
+    """Every reader answers with the marker there as it does with nothing there, and no list shows its task."""
+    _run_once(api, seen)
+    rid = held[gw._idem_sha("one")]["resp_id"]
+    sid = asyncio.run(gw._resp_stored(rid))["_session_id"]
+
+    async def shared(_token):
+        return sid
+    monkeypatch.setattr(gw, "_share_sid", shared)
+    ask = {"input": "go on", "metadata": {"harness_id": seen.hid}, "previous_response_id": rid}
+
+    monkeypatch.setattr(gw, "INTERNAL_KEY", "k", raising=False)
+    inside = {"X-Harness-Internal": "k"}
+
+    def reads() -> list:
+        return [(how, url, r.status_code, r.text) for how, url, r in ((how, url, api.request(how, url, json=body, headers=inside)) for how, url, body in (
+            ("GET", f"/v1/responses/{rid}", None), ("GET", f"/v1/responses/{rid}/input_items", None),
+            ("POST", f"/v1/responses/{rid}/cancel", None), ("DELETE", f"/v1/responses/{rid}", None),
+            ("GET", f"/v1/sessions/{sid}", None), ("GET", f"/v1/sessions/{sid}/turns", None),
+            ("GET", f"/v1/sessions/{sid}/files", None), ("GET", f"/v1/sessions/{sid}/files/archive", None),
+            ("GET", f"/v1/traces/{sid}", None), ("GET", "/v1/sessions", None), ("GET", f"/v1/traces?org={ORG}", None),
+            ("GET", "/internal/storage-usage", None), ("GET", "/share/tok/turns", None), ("GET", "/share/tok/files", None),
+            ("POST", "/v1/responses", ask),
+            ("POST", "/v1/responses", {**ask, "input": [{"type": "input_response", "input_request_id": "x", "answer": "y"}]}),
+            ("POST", "/v1/responses", {**ask, "branch": True}),
+            ("POST", "/v1/responses", {"input": "go on", "metadata": {"harness_id": seen.hid, "session_id": sid}})))]
+    assert api.get(f"/v1/responses/{rid}").status_code == 200 and len(api.get("/share/tok/turns").json()["turns"]) == 1
+    assert api.delete(f"/v1/sessions/{sid}").status_code == 200
+    marker = asyncio.run(gw._resp_stored(rid))
+    assert marker.get("_task_deleted") is True
+    marked = reads()
+    assert asyncio.run(gw._resp_stored(rid)) == marker           # and none of them changed it
+    asyncio.run(gw._resp_remove(rid))
+    assert {code for _, url, code, _ in marked} == {200, 404}, marked     # each one reached its reader
+    assert marked == reads()
+    told = {(how, url): (code, text) for how, url, code, text in marked}
+    assert told["GET", f"/v1/responses/{rid}"][0] == 404 and json.loads(told["GET", "/share/tok/turns"][1])["turns"] == []
+    assert sid not in told["GET", "/v1/sessions"][1] and sid not in told["GET", f"/v1/traces?org={ORG}"][1]
+    assert len(seen.turns.calls) == 2                            # and no turn ran on it
