@@ -417,7 +417,7 @@ def result_text(result: dict) -> str:
         text = json.dumps(result["structuredContent"], ensure_ascii=False, default=str)
     if len(text) > MAX_RESULT_CHARS:
         text = text[:MAX_RESULT_CHARS] + f"\n[cut: the answer was {len(text)} characters]"
-    return text
+    return text.encode("utf-8", "replace").decode("utf-8")      # half of a surrogate pair is in no encoding
 
 
 def server_name(s: dict, i: int) -> str:

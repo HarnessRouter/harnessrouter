@@ -944,3 +944,8 @@ def test_a_form_is_kept_in_the_history_question_by_question():
                                   "- Training (training)", "q2. How long, in seconds?"]
     one = ask_user_mcp.validate_request({"prompt": "Which ending?", "options": ["Happy", "Sad"]})[0]
     assert drv.asked_words(one) == "Which ending?\n- Happy (happy)\n- Sad (sad)"
+
+
+def test_a_tools_answer_with_half_a_surrogate_pair_can_be_written():
+    assert vt.result_text({"content": [{"type": "text", "text": "caf\u00e9 \ud83d"}]}) == "caf\u00e9 ?"
+    assert vt.result_text({"structuredContent": {"a": "\ud83d"}}) == '{"a": "?"}'

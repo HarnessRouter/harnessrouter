@@ -52,7 +52,6 @@ import asyncio
 import base64
 import hashlib
 import json
-import math
 import os
 import pathlib
 import re
@@ -302,8 +301,11 @@ class Film:
     """One turn's dealings with the media server: the ledger of what is already there, the one-at-a-time
     rule, the stop, and what the turn shows of it."""
 
-    def __init__(self, server: MediaServer, ledger_path: pathlib.Path, notice=None, sleep=asyncio.sleep, trace=None):
+    def __init__(self, server: MediaServer, ledger_path: pathlib.Path, notice=None, sleep=asyncio.sleep, trace=None,
+                 root=None):
         self.server, self.ledger_path = server, pathlib.Path(ledger_path)
+        # the session's folder, which a joined film is reached from
+        self.root = pathlib.Path(root) if root else self.ledger_path.parent
         self.notice = notice or (lambda text: None)
         self.trace = trace or (lambda event: None)
         self._rows = 0
@@ -315,6 +317,8 @@ class Film:
         self.unpriced = 0               # those it gave no estimate for
         self.sleep = sleep
         self.stopped = ""               # why, once the film was stopped
+        # the turn's: what is left of it, as a call, and how long it may be in all. None: it has no end (vimax_join)
+        self.time_left, self.turn_seconds = None, None
         self.shots: int | None = None   # clips still to render, as ViMax's pipeline counted them
         self.made = {"images": 0, "clips": 0, "transitions": 0}
         self.started_clips = 0          # clips asked of the media server in this turn, landed or not
@@ -813,7 +817,7 @@ def _video_wait() -> float:
 # 1270x724, Veo 1280x720 and Grok 720x416 (measured 2026-12-17). ViMax joins its clips with moviepy's
 # "chain", which hands each frame on as it is to one encoder set to one size, so a film cut from two
 # models came out as noise from the first clip of the other size. Every clip is brought to the film's
-# size before they are joined.
+# size as they are joined (vimax_join.py, which takes the size and the limit from here).
 _CROP_WITHIN = 0.06         # a shape this close to the film's is cropped to it; a farther one is put on black
 
 
@@ -824,49 +828,6 @@ def film_size(sizes: list[tuple[int, int]]) -> tuple[int, int]:
         seen[(int(w), int(h))] = seen.get((int(w), int(h)), 0) + 1
     w, h = max(seen, key=lambda s: (seen[s], s[0] * s[1]))
     return max(2, w - w % 2), max(2, h - h % 2)
-
-
-def to_size(clip, w: int, h: int):
-    """A moviepy clip at exactly w x h: never stretched."""
-    cw, ch = (int(v) for v in clip.size)
-    if (cw, ch) == (w, h):
-        return clip
-    near = abs((cw / ch) / (w / h) - 1) <= _CROP_WITHIN
-    k = (max if near else min)(w / cw, h / ch)
-    grow = math.ceil if near else math.floor
-    nw, nh = max(1, grow(round(cw * k, 3))), max(1, grow(round(ch * k, 3)))
-    out = clip.resized(new_size=(nw, nh))
-    if near:
-        x, y = (nw - w) // 2, (nh - h) // 2
-        return out if (nw, nh) == (w, h) else out.cropped(x1=x, y1=y, width=w, height=h)
-    return out.with_background_color(size=(w, h), color=(0, 0, 0), pos="center")
-
-
-def in_one_size(concatenate):
-    """moviepy's concatenate_videoclips, given clips of one size."""
-    def joined(clips, *args, **kwargs):
-        clips = list(clips)
-        if len({tuple(c.size) for c in clips}) > 1:
-            w, h = film_size([tuple(c.size) for c in clips])
-            clips = [to_size(c, w, h) for c in clips]
-        return concatenate(clips, *args, **kwargs)
-    joined.one_size = True
-    return joined
-
-
-# where ViMax joins clips: a scene from its shots, and a film from its scenes
-JOINS = ("pipelines.script2video_pipeline", "utils.video")
-
-
-def join_in_one_size() -> None:
-    import importlib
-    for name in JOINS:
-        module = importlib.import_module(name)
-        known = getattr(module, "concatenate_videoclips", None)
-        if not callable(known):
-            raise RuntimeError(f"ViMax's {name} has no concatenate_videoclips: this driver was written for another version")
-        if not getattr(known, "one_size", False):
-            module.concatenate_videoclips = in_one_size(known)
 
 
 def connect(adapters, film: Film, image_output, video_output) -> None:
@@ -893,6 +854,7 @@ def connect(adapters, film: Film, image_output, video_output) -> None:
         setattr(adapters, name, lambda made=made: made())
     # Put in place when a render builds its clip generator, and not on every turn: it loads moviepy.
     def video_generator():
-        join_in_one_size()
+        import vimax_join
+        vimax_join.connect(film.root, film)
         return VideoGenerator()
     adapters._build_video_generator = video_generator

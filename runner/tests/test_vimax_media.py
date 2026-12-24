@@ -1460,26 +1460,8 @@ def test_a_server_that_cannot_say_is_taken_to_have_one(tmp_path, answer):
 
 
 # ── the clips of a film, in one size ─────────────────────────────────────────────────────────
-class Clip:
-    """What to_size asks of a moviepy clip, and the size that came of it."""
-
-    def __init__(self, size, did=()):
-        self.size, self.did = tuple(size), list(did)
-
-    def resized(self, new_size):
-        return Clip(new_size, [*self.did, ("resized", tuple(new_size))])
-
-    def cropped(self, x1, y1, width, height):
-        assert x1 >= 0 and y1 >= 0 and x1 + width <= self.size[0] and y1 + height <= self.size[1]
-        return Clip((width, height), [*self.did, ("cropped", (width, height))])
-
-    def with_background_color(self, size, color, pos):
-        assert self.size[0] <= size[0] and self.size[1] <= size[1] and color == (0, 0, 0) and pos == "center"
-        return Clip(size, [*self.did, ("on black", tuple(size))])
-
-
-# what each model gave for one 16:9 picture (2026-12-17)
-KLING, WAN, VEO, GROK, SEEDANCE = (1268, 724), (1270, 724), (1280, 720), (720, 416), (854, 480)
+# what each model gave for one 16:9 picture (how they are joined: test_vimax_join.py)
+KLING, WAN, VEO, GROK = (1268, 724), (1270, 724), (1280, 720), (720, 416)
 
 
 @pytest.mark.parametrize("sizes,size", [
@@ -1487,68 +1469,3 @@ KLING, WAN, VEO, GROK, SEEDANCE = (1268, 724), (1270, 724), (1280, 720), (720, 4
     ([(721, 405)], (720, 404))])
 def test_a_film_has_the_size_most_of_its_clips_have(sizes, size):
     assert vm.film_size(sizes) == size
-
-
-@pytest.mark.parametrize("a", [KLING, WAN, VEO, GROK, SEEDANCE])
-@pytest.mark.parametrize("b", [KLING, WAN, VEO, GROK, SEEDANCE])
-def test_a_clip_of_nearly_the_films_shape_fills_it_with_no_bars(a, b):
-    out = vm.to_size(Clip(a), *b)
-    assert out.size == b and not any(d[0] == "on black" for d in out.did)
-    if a == b:
-        assert out.did == []
-
-
-@pytest.mark.parametrize("size", [(720, 1280), (1080, 1080), (1216, 768)])
-def test_a_clip_of_another_shape_is_put_whole_on_black_never_stretched(size):
-    out = vm.to_size(Clip(size), *VEO)
-    assert out.size == VEO and [d[0] for d in out.did] == ["resized", "on black"]
-    w, h = out.did[0][1]
-    assert abs((w / h) / (size[0] / size[1]) - 1) < 0.01
-
-
-def test_clips_are_joined_in_one_size_and_clips_of_one_size_are_left_alone():
-    got: list = []
-    join = vm.in_one_size(lambda clips, *a, **k: got.append((clips, a, k)) or "film")
-    same = [Clip(VEO), Clip(VEO)]
-    assert join(same, method="chain") == "film" and got[0] == (same, (), {"method": "chain"})
-    assert got[0][0][0] is same[0]
-    join([Clip(KLING), Clip(GROK), Clip(KLING)])
-    assert {c.size for c in got[1][0]} == {KLING}
-
-
-def test_both_places_where_vimax_joins_clips_are_given_the_one_size_join(monkeypatch):
-    import types
-    for name in vm.JOINS:
-        parent, _, _leaf = name.partition(".")
-        if parent not in sys.modules:
-            monkeypatch.setitem(sys.modules, parent, types.ModuleType(parent))
-        mod = types.ModuleType(name)
-        mod.concatenate_videoclips = lambda clips: clips
-        monkeypatch.setitem(sys.modules, name, mod)
-    vm.join_in_one_size()
-    first = [sys.modules[n].concatenate_videoclips for n in vm.JOINS]
-    assert all(f.one_size for f in first)
-    vm.join_in_one_size()
-    assert [sys.modules[n].concatenate_videoclips for n in vm.JOINS] == first, "put in place once"
-    del sys.modules[vm.JOINS[1]].concatenate_videoclips
-    with pytest.raises(RuntimeError):
-        vm.join_in_one_size()
-
-
-def test_a_film_cut_from_clips_of_two_sizes_shows_each_clip_as_it_is(tmp_path):
-    """moviepy itself: a red clip of one size, then a blue one of another. Joined as they come, the second is noise."""
-    mp = pytest.importorskip("moviepy", reason="moviepy is installed in ViMax's venv, not here")
-    paths = []
-    for i, (size, color) in enumerate((((320, 180), (220, 20, 20)), ((200, 116), (20, 20, 220)), ((320, 180), (220, 20, 20)))):
-        paths.append(str(tmp_path / f"{i}.mp4"))
-        mp.ColorClip(size, color=color, duration=0.5).write_videofile(paths[-1], fps=24, logger=None)
-    clips = [mp.VideoFileClip(p) for p in paths]
-    out = str(tmp_path / "film.mp4")
-    vm.in_one_size(mp.concatenate_videoclips)(clips).write_videofile(out, logger=None)
-    with mp.VideoFileClip(out) as made:
-        assert tuple(made.size) == (320, 180) and abs(made.duration - 1.5) < 0.1
-        for at, blue in ((0.25, False), (0.75, True), (1.25, False)):
-            frame = made.get_frame(at)
-            for y, x in ((4, 4), (90, 160), (175, 315)):
-                r, _g, b = (int(v) for v in frame[y][x])
-                assert (b > 150 and r < 80) if blue else (r > 150 and b < 80), (at, y, x, r, b)
