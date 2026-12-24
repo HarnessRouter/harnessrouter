@@ -483,3 +483,123 @@ def test_only_a_sweep_that_saw_everything_end_says_so(tmp_path, monkeypatch):
     monkeypatch.setattr(rs, "_GIT_RUNNING", {"w": 0})
     monkeypatch.setattr(rs, "_sweep_uid", lambda ws: None)
     assert not rs._held_ended("w", clean, "s", "t1")
+
+
+# ── the runner's own empty .qwen/.env ────────────────────────────────────────────────────────────────────────────────
+
+@pytest.fixture
+def bare(tmp_path, monkeypatch):
+    monkeypatch.setattr(rs, "_SESSION_UIDS", False)
+    git(tmp_path, "init", "-q", "-b", "main")
+    (tmp_path / "a.txt").write_text("one\n")
+    git(tmp_path, "add", "a.txt")
+    git(tmp_path, "commit", "-qm", "base")
+    rs._git_ensure(str(tmp_path))
+    git(tmp_path, "add", "-A")
+    git(tmp_path, "commit", "-qm", "ignore list")
+    return tmp_path
+
+
+def qwen(ws):
+    rs._hold_project_config(str(ws), "qwen")
+    rs._qwen_workspace_inert(str(ws))
+    assert (ws / ".qwen/.env").read_bytes() == b""
+
+
+def test_a_qwen_turn_leaves_nothing_in_a_workspace_that_had_nothing(bare):
+    qwen(bare)
+    rs._restore_held(str(bare))
+    assert not (bare / ".qwen").exists() and git(bare, "status", "--porcelain") == ""
+    assert os.listdir(bare / ".harness/held") == []
+
+
+@pytest.mark.parametrize("tar", [False, True])
+def test_after_a_stop_the_next_start_removes_it(bare, tar):
+    qwen(bare)
+    if tar:                                        # the workspace came back from an archive, on another machine
+        env = bare / ".qwen/.env"
+        second = int(env.stat().st_mtime)
+        env.unlink()
+        env.write_text("")
+        os.utime(env, (second, second))
+    rs._restore_held(str(bare))
+    assert not (bare / ".qwen").exists()
+
+
+def test_a_stop_before_the_file_is_made_leaves_nothing_either(bare, monkeypatch):
+    def stop(*a, **k):
+        raise KeyboardInterrupt
+    real = rs._writable_dir
+    monkeypatch.setattr(rs, "_writable_dir", lambda p: stop() if p.endswith(".qwen") else real(p))
+    with pytest.raises(KeyboardInterrupt):
+        rs._qwen_workspace_inert(str(bare))
+    monkeypatch.setattr(rs, "_writable_dir", real)
+    (bare / ".qwen").mkdir()
+    (bare / ".qwen/.env").write_text("")           # made by someone else since
+    rs._restore_held(str(bare))
+    assert (bare / ".qwen/.env").exists()
+
+
+@pytest.mark.parametrize("what", ["written", "same time", "touched", "replaced", "link", "folder", "committed"])
+def test_a_file_the_turn_made_its_own_stays(bare, what):
+    env = bare / ".qwen/.env"
+    qwen(bare)
+    if what == "written":
+        env.write_text("KEY=1\n")
+    elif what == "same time":
+        made = env.stat().st_mtime_ns
+        env.write_text("KEY=1\n")
+        os.utime(env, ns=(made, made))
+    elif what == "touched":
+        os.utime(env)
+    elif what in ("replaced", "link", "folder"):
+        env.unlink()
+        {"replaced": lambda: env.write_text(""), "link": lambda: env.symlink_to("../a.txt"), "folder": env.mkdir}[what]()
+        os.utime(env, follow_symlinks=False)
+    else:
+        git(bare, "add", "-f", ".qwen/.env")
+        git(bare, "commit", "-qm", "it")
+    before = os.lstat(env)
+    rs._restore_held(str(bare))
+    assert os.lstat(env) == before and (bare / "a.txt").read_text() == "one\n"
+    assert os.listdir(bare / ".harness/held") == []
+
+
+def test_the_folder_stays_when_it_was_there_or_has_something_in_it(bare):
+    (bare / ".qwen").mkdir()
+    qwen(bare)
+    rs._restore_held(str(bare))
+    assert os.listdir(bare / ".qwen") == []
+    (bare / ".qwen").rmdir()
+    qwen(bare)
+    (bare / ".qwen/commands.md").write_text("the turn's")
+    rs._restore_held(str(bare))
+    assert os.listdir(bare / ".qwen") == ["commands.md"]
+
+
+@pytest.mark.parametrize("theirs", ["", "KEY=1\n"])
+def test_the_person_s_own_env_file_is_back_even_an_empty_one(bare, theirs):
+    (bare / ".qwen").mkdir()
+    (bare / ".qwen/.env").write_text(theirs)
+    qwen(bare)
+    assert not (bare / ".harness/held/made").exists()
+    rs._restore_held(str(bare))
+    assert (bare / ".qwen/.env").read_text() == theirs
+
+
+def test_without_the_note_nothing_is_removed(bare):
+    qwen(bare)
+    (bare / ".harness/held/made").write_text("anything")
+    rs._restore_held(str(bare))
+    assert (bare / ".qwen/.env").exists()
+
+
+def test_when_git_cannot_say_the_next_restore_removes_it(bare):
+    qwen(bare)
+    index = (bare / ".git/index").read_bytes()
+    (bare / ".git/index").write_text("not an index")
+    rs._restore_held(str(bare))
+    assert (bare / ".qwen/.env").exists()
+    (bare / ".git/index").write_bytes(index)
+    rs._restore_held(str(bare))
+    assert not (bare / ".qwen").exists()

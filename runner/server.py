@@ -1183,6 +1183,8 @@ _HELD_NAMES = {n.replace("/", ":"): n for names in _HELD_PER_BASE.values() for f
 _HELD_DIR = "held"  # under HARNESS_STATE: never a produced file
 # In the holding directory: what git knows of the held entries (_held_note).
 _HELD_TRACKED = "tracked"
+# In the holding directory too: that the turn's empty .qwen/.env is the runner's own (_qwen_workspace_inert).
+_HELD_MADE = "made"
 _HELD_NOTE_MAX = 4 * 1024 * 1024
 _HELD_NOTE_LINE = re.compile(r"[=!][A-Z] [0-7]{6} [0-9a-f]{40,64} [0-3]\t.+")
 _HELD_MODES = ("100644", "100755")  # a regular file, as git writes its mode
@@ -1300,15 +1302,15 @@ def _held_note(cwd: str, names: list[str]) -> tuple[str, list[str]]:
     return "\n".join(lines) + "\n", marked
 
 
-def _held_note_open(cwd: str, flags: int) -> int | None:
-    """The note's descriptor: only a regular file in real folders, and never one that makes the runner wait (the folder is
+def _held_note_open(cwd: str, flags: int, name: str = _HELD_TRACKED) -> int | None:
+    """A note's descriptor: only a regular file in real folders, and never one that makes the runner wait (the folder is
     the session's own). None when there is no such file. As the session (the caller's _fs_as)."""
     held = os.path.join(cwd, HARNESS_STATE, _HELD_DIR)
     for d in (os.path.dirname(held), held):
         if not os.path.lexists(d) or not stat.S_ISDIR(os.lstat(d).st_mode):
             return None
     try:
-        fd = os.open(os.path.join(held, _HELD_TRACKED), flags | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0), 0o600)
+        fd = os.open(os.path.join(held, name), flags | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0), 0o600)
     except FileNotFoundError:
         return None
     if not stat.S_ISREG(os.fstat(fd).st_mode):
@@ -1456,6 +1458,35 @@ def _held_ended(cwd: str, swept: dict, identifier: str, turn_id: str = "") -> fl
     return 0.0 if others else now
 
 
+def _held_made_remove(cwd: str) -> None:
+    """Remove the empty .qwen/.env the runner put in place for a turn (_qwen_workspace_inert), and .qwen when the runner made
+    it and nothing else is in it. Only on the runner's note, and only while the file is the very one: regular, empty and not
+    written since. One that is in the repository by now stays."""
+    env = ".qwen/.env"
+    with _fs_as(_session_uid(cwd)):
+        fd = _held_note_open(cwd, os.O_RDONLY, _HELD_MADE)
+        if fd is None:
+            return
+        with open(fd, "rb") as fh:
+            note = re.fullmatch(rb"(file|folder) (\d{1,20})", fh.read(64))
+        file = _held_plain(cwd, env)
+        st = os.lstat(file) if file else None
+    if note:
+        made, second = int(note[2]), 10 ** 9
+        # An archive keeps the time of a file in whole seconds.
+        same = st is not None and st.st_size == 0 and st.st_mtime_ns in (made, made // second * second)
+        same = same and not _held_index(cwd, [env])
+        with _fs_as(_session_uid(cwd)):
+            if same:
+                os.unlink(file)
+            folder = os.path.join(cwd, ".qwen")
+            if note[1] == b"folder" and os.path.lexists(folder) and stat.S_ISDIR(os.lstat(folder).st_mode) \
+                    and not os.listdir(folder):
+                os.rmdir(folder)
+    with _fs_as(_session_uid(cwd)):
+        _remove_entry(os.path.join(cwd, HARNESS_STATE, _HELD_DIR, _HELD_MADE))
+
+
 def _held_unmark(cwd: str, marked: set[str], since: float, ended: float) -> None:
     """Take the marks of the hold off, and only those: a file git was told to skip before that stays so. While a mark stays,
     git shows no change to its file, so a repository that is locked is tried again for some seconds. A lock made after
@@ -1490,6 +1521,10 @@ def _restore_held(cwd: str, ended: float = 0.0) -> int:
     (_held_follow_git), or the next commit would undo what git did. Nothing else stays in the holding directory. Runs when a
     turn ends, when a start fails, and at every start before anything is set aside. `ended`: see _held_ended. As the
     session."""
+    try:
+        _held_made_remove(cwd)
+    except Exception as e:  # noqa: BLE001 (an empty file more is no reason to keep the person's own from going back)
+        print(f"[held] the runner's own .qwen/.env stays: {type(e).__name__}: {str(e)[:160]}", flush=True)
     note = None
     try:
         note = _held_note_read(cwd)
@@ -1533,8 +1568,8 @@ def _restore_held_entries(cwd: str) -> int:
         back = 0
         for name in sorted(os.listdir(held)):
             src = os.path.join(held, name)
-            if name == _HELD_TRACKED and stat.S_ISREG(os.lstat(src).st_mode):
-                continue                   # _restore_held reads it once the entries are back
+            if name in (_HELD_TRACKED, _HELD_MADE) and stat.S_ISREG(os.lstat(src).st_mode):
+                continue                   # _restore_held's own, which removes it when it is done
             if name not in _HELD_NAMES:
                 _remove_entry(src)
                 continue
@@ -11582,11 +11617,24 @@ def _qwen_settings(home: pathlib.Path, mcp_servers: list[dict] | None,
 # included, and has no shell, write or edit tool. The workspace's commands, agents and skills stay in place.
 def _qwen_workspace_inert(cwd: str) -> None:
     """Before the qwen CLI starts, after _hold_project_config: an empty .qwen/.env of the runner's own is put in place. The
-    workspace's own .env stays where it is. As the session."""
-    qdir = os.path.join(cwd, ".qwen")
+    workspace's own .env stays where it is. When nothing stood there, a note in the holding directory says so, and the file
+    goes with the turn (_held_made_remove). As the session."""
+    qdir, held = os.path.join(cwd, ".qwen"), os.path.join(cwd, HARNESS_STATE, _HELD_DIR)
+    now = time.time_ns()
+    if not any(os.path.lexists(os.path.join(held, name)) for name in (".qwen", ".qwen:.env")):
+        kind = "file" if os.path.lexists(qdir) else "folder"
+        for d in (os.path.dirname(held), held):
+            _writable_dir(d)
+        fd = _held_note_open(cwd, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, _HELD_MADE)
+        if fd is not None:
+            with open(fd, "w") as fh:
+                fh.write(f"{kind} {now}")
     _writable_dir(qdir)
-    os.close(os.open(os.path.join(qdir, ".env"), os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0),
-                     0o600))
+    fd = os.open(os.path.join(qdir, ".env"), os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    try:
+        os.utime(fd, ns=(now, now))
+    finally:
+        os.close(fd)
 
 
 def _qwen_entry(env: dict) -> str:
