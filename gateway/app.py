@@ -13203,7 +13203,9 @@ def _public_response(rec: dict) -> dict:
 # JIUWENSWARM.md was the one missed (0.44.0-rc.3, 2026-12-07: every JiuwenSwarm turn handed it back as a
 # file card beside the person's own, "Download all (2)"); gateway/tests/test_agent_doc_not_an_output.py
 # now holds this set to the runner's _agent_doc_path for every base, so the next one cannot be missed.
-_OUTPUT_EXCLUDE_NAMES = {"AGENTS.md", "CLAUDE.md", "QWEN.md", "GEMINI.md", "JIUWENSWARM.md"}
+_OUTPUT_EXCLUDE_NAMES = {"AGENTS.md", "CLAUDE.md", "QWEN.md", "GEMINI.md", "JIUWENSWARM.md",
+                         # read by one base instead of AGENTS.md where a project has it (the runner's _OUTRANKING_DOCS)
+                         "HERMES.md", ".hermes.md", "AGENTS.override.md", "AGENT.md", "AGENT.MD", "AGENTS.MD"}
 
 
 def _is_internal_output(name: str) -> bool:

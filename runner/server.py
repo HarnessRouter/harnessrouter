@@ -3547,8 +3547,39 @@ _HERMES_CHECK_SECTION = [
     "asked about them. If something still does not work, say what, in terms of their work.", ""]
 
 
+# Files a person's project may have that a base reads INSTEAD of the AGENTS.md beside them, first one first. Read in the
+# pinned packages: Hermes loads one project file only (agent/prompt_builder.py), Pi takes the first name it finds in a folder
+# (resource-loader.js), OpenHands keeps the first of the files it calls "agents", in name order (skills/utils.py).
+_OUTRANKING_DOCS = {
+    "hermes": (".hermes.md", "HERMES.md"),
+    "pi": ("AGENTS.override.md",),
+    "openhands": ("AGENT.MD", "AGENT.md", "AGENTS.MD"),
+}
+# omp takes one file per folder, and each of these before the folder's AGENTS.md. Its own home's AGENTS.md is read beside
+# whichever it takes, so that is where the harness's instructions go when one of these is there.
+_OMP_OUTRANKING = (".omp/AGENTS.md", ".claude/CLAUDE.md", ".agent/AGENTS.md", ".agents/AGENTS.md", ".gemini/GEMINI.md",
+                   ".github/copilot-instructions.md")
+
+
+def _omp_home_doc(cwd: str) -> pathlib.Path:
+    return pathlib.Path(cwd) / ".harness" / "home" / ".omp" / "agent" / "AGENTS.md"
+
+
+def _outranking_doc(cwd: str, backend: str) -> str:
+    """The workspace's own file that this base reads instead of AGENTS.md, by its exact name, or ""."""
+    names = _OUTRANKING_DOCS.get(backend)
+    if not names:
+        return ""
+    try:
+        there = set(os.listdir(cwd))
+    except OSError:
+        return ""
+    return next((n for n in names if n in there and os.path.isfile(os.path.join(cwd, n))), "")
+
+
 def _agent_doc_path(cwd: str, backend: str) -> pathlib.Path:
-    """The agent's instruction file: AGENTS.md for Codex, Hermes, Pi, dsh and opencode (all read
+    """Where the workspace has a file of its own that the base reads instead (_OUTRANKING_DOCS), that one; for omp its home's
+    AGENTS.md then (_OMP_OUTRANKING). Otherwise the agent's instruction file: AGENTS.md for Codex, Hermes, Pi, dsh and opencode (all read
     AGENTS.md from the cwd — pi as a context file before its trust gate, dsh via its
     dsh-agent-instructions workspace loader, opencode via instruction-context.ts, whose discovery
     targets are literally ["AGENTS.md"]), CLAUDE.md for Claude Code.
@@ -3587,7 +3618,9 @@ def _agent_doc_path(cwd: str, backend: str) -> pathlib.Path:
         # vibe's user-level instructions, $VIBE_HOME/AGENTS.md, which it reads in any folder. In the workspace it reads none
         # (_build_vibe).
         return _vibe_home(cwd) / "AGENTS.md"
-    return pathlib.Path(cwd) / (
+    if backend == "omp" and any(os.path.isfile(os.path.join(cwd, n)) for n in _OMP_OUTRANKING):
+        return _omp_home_doc(cwd)
+    return pathlib.Path(cwd) / (_outranking_doc(cwd, backend) or (
         # goose reads AGENTS.md natively and first: its default context-file list is
         # ["AGENTS.md", ".goosehints"], overridable only via CONTEXT_FILE_NAMES.
         # kimi reads AGENTS.md and nothing else (no KIMI.md, no CLAUDE.md - grepped the whole
@@ -3660,7 +3693,7 @@ def _agent_doc_path(cwd: str, backend: str) -> pathlib.Path:
         # DESCRIPTION, not in that tuple. Measured from a turn's own request bytes: a token written
         # in this file was in the system prompt.
         else "JIUWENSWARM.md" if backend == "jiuwenswarm"
-        else "CLAUDE.md")
+        else "CLAUDE.md"))
 
 
 # The largest instruction file a changed-instructions note carries. The note rides in the CLI's argv
@@ -3986,6 +4019,20 @@ def _write_doc_record(at: pathlib.Path, text: str) -> None:
         _doc_put(at, text)
 
 
+_HERMES_DOC_LEAD = "<!-- The harness's instructions -->\n"
+
+
+def _outranking_gone(cwd: str, backend: str) -> bool:
+    """Whether a file this base read instead of AGENTS.md is no longer there. Said once: what the runner remembers of it goes."""
+    gone = False
+    for n in _OUTRANKING_DOCS.get(backend, ()):
+        if not os.path.lexists(os.path.join(cwd, n)):
+            with contextlib.suppress(OSError):
+                os.unlink(_doc_record_path(cwd, n))
+                gone = True
+    return gone
+
+
 def _write_root_doc(cwd: str, p: pathlib.Path, body: str, told: dict, backend: str) -> str | None:
     """The instruction file at the top of the workspace, whose name a person's own file may have: the harness's instructions
     first, then the person's text as it is. → the harness's instructions that were there, None when there were none."""
@@ -3996,9 +4043,11 @@ def _write_root_doc(cwd: str, p: pathlib.Path, body: str, told: dict, backend: s
     if before is not None and before in (rec.get("ours") or []):
         before = rec["body"]
     own = _own_text_to_carry(p.with_name(name), own, backend, told)
-    ours = body + (_ws_agents_head(name) if own else "")
+    # Hermes leaves out what stands between two "---" lines at the start of its own file, as settings.
+    lead = _HERMES_DOC_LEAD if name in _OUTRANKING_DOCS["hermes"] and body.lstrip("\ufeff \t\r\n").startswith("---") else ""
+    ours = lead + body + (_ws_agents_head(name) if own else "")
     sha = hashlib.sha256(own.encode("utf-8", "surrogateescape")).hexdigest() if own else ""
-    told.update(own=bool(own), own_changed=sha != rec.get("own", ""))
+    told.update(own=bool(own), own_changed=_outranking_gone(cwd, backend) or sha != rec.get("own", ""))
     # Both, before the file: a write that stops between the two still finds what stands there.
     earlier = [x for x in (rec.get("ours") or [])[:2] if x != ours]
     _write_doc_record(_doc_record_path(cwd, name), json.dumps({"ours": [ours, *earlier], "body": body, "own": sha}))
@@ -4006,9 +4055,9 @@ def _write_root_doc(cwd: str, p: pathlib.Path, body: str, told: dict, backend: s
     return before
 
 
-def _shared_doc_size(cwd: str) -> int:
-    """How large the workspace's AGENTS.md is when it has text of its own under the harness's instructions, else 0."""
-    p = os.path.join(cwd, "AGENTS.md")
+def _shared_doc_size(cwd: str, backend: str) -> int:
+    """How large the workspace's instruction file is when it has text of its own under the harness's instructions, else 0."""
+    p = _agent_doc_path(cwd, backend)
     if not _doc_record(cwd, os.path.basename(os.path.realpath(p))).get("own"):
         return 0
     try:
@@ -4074,6 +4123,9 @@ def _write_agent_doc(cwd: str, backend: str, agent_doc: str | None, skills_meta:
     try:
         # As the session: a link it planted at the doc's name leads nowhere it could not write itself.
         with _fs_as(_session_uid(cwd)):
+            if backend == "omp" and p != _omp_home_doc(cwd):
+                with contextlib.suppress(OSError):
+                    os.unlink(_omp_home_doc(cwd))          # written while another file outranked this one
             # minimax's file lives in the CLI's home, which does not exist before its first turn.
             p.parent.mkdir(parents=True, exist_ok=True)
             try:
@@ -10975,7 +11027,7 @@ def _hermes_prepare_env(provider: str | None, auth: Auth, cwd: str, env: dict,
     # hosted image does the same): everything the shipped features need is baked into the image.
     env["HERMES_DISABLE_LAZY_INSTALLS"] = "1"
     cfg: dict = {"model": {"provider": p, "default": model}}
-    size = _shared_doc_size(cwd)
+    size = _shared_doc_size(cwd, "hermes")
     if size:
         # Hermes keeps the start and the end of a long AGENTS.md and drops the middle, which with the workspace's own text
         # in the file can be the harness's: it takes the file whole.
@@ -23326,7 +23378,8 @@ def _start_turn(req: TurnReq, identifier: str = "") -> dict:
     changed_doc = (doc_body or None) if (
         doc_changed and req.resume_session_id and backend in _PINNED_INSTRUCTIONS) else None
     if changed_doc and own_doc.get("own"):
-        changed_doc += _OWN_TEXT_POINTER       # where the workspace's own text is, never what it says
+        # where the workspace's own text is, never what it says
+        changed_doc += _OWN_TEXT_POINTER.replace("AGENTS.md", _agent_doc_path(cwd, backend).name)
     if changed_doc and len(changed_doc.encode()) > _NOTE_INLINE_MAX:
         print(f"[instructions] {backend} session {identifier}: the edited instructions ({len(changed_doc.encode())} "
               f"bytes) are too large to hand to a continued turn, so this task keeps the instructions it started "

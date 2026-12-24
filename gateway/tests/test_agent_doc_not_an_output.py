@@ -14,7 +14,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "runner"))
 os.environ.setdefault("HR_BACKING", "local")
 import app as A  # noqa: E402
-from server import _agent_doc_path  # noqa: E402
+from server import _OUTRANKING_DOCS, _agent_doc_path  # noqa: E402
 
 # Bases whose instructions travel in the job rather than as a workspace file (see
 # test_instruction_file_label.py): nothing is written for them to hide.
@@ -29,7 +29,8 @@ def test_every_base_s_instruction_file_is_hidden_from_outputs_and_the_workspace_
             continue
         names[backend] = _agent_doc_path(str(tmp_path), backend).name
     assert "jiuwenswarm" in names and names["jiuwenswarm"] == "JIUWENSWARM.md"
-    for backend, name in names.items():
+    pairs = [*names.items(), *((b, n) for b, more in _OUTRANKING_DOCS.items() for n in more)]
+    for backend, name in pairs:
         assert A._is_internal_output(name), (backend, name)
         assert name in A._WS_HIDE_NAMES, (backend, name)
 
