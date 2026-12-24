@@ -677,7 +677,8 @@ async def prime(mid: str, request: Request, budget: int = 4000, depth: int = 0) 
     got = await mp.prime(org, reach, budget)
     seen: dict = {}
     recs = [await mp.present(org, str(r["memory_id"]), r, pr, seen) for r in got["records"]]
-    return {"object": "memory.prime", "records": recs, "tokens": got["tokens"], "truncated": got["truncated"]}
+    return {"object": "memory.prime", "records": recs, "tokens": got["tokens"], "truncated": got["truncated"],
+            **({"partial": got["partial"]} if got.get("partial") else {})}
 
 
 @router.post("/v1/memories/{mid}/graph")
@@ -701,6 +702,13 @@ async def graph(mid: str, request: Request) -> dict:
                                                        types=types or None, limit=b.get("limit") or 200)}
 
 
+def _unread_said(unread: dict) -> str:
+    n, named = unread["count"], len(unread["record_ids"])
+    said = "One record couldn't be read." if n == 1 else f"{n} records couldn't be read."
+    return said + ("" if not named else " It can be erased by its id." if n == 1 else " They can be erased by their ids."
+                   if named == n else f" {named} of them can be erased by id.")
+
+
 @router.get("/v1/memories/{mid}/records")
 @guarded
 async def list_records(mid: str, request: Request, type: str = "", as_of: str = "", include: str = "active",
@@ -711,7 +719,8 @@ async def list_records(mid: str, request: Request, type: str = "", as_of: str = 
                                              "include": include, "limit": max(1, min(limit, 200)), "cursor": cursor})
     return {"object": "list", "data": await _records_out(org, mid, [r for r in res.get("records") or [] if not mp.is_probe(r)], pr),
             "next": res.get("next"), **await mp.neighbours(org, m, pr),
-            **({"degraded": res["degraded"]} if res.get("degraded") else {})}
+            **({"degraded": res["degraded"]} if res.get("degraded") else {}),
+            **({"unread": {**res["unread"], "message": _unread_said(res["unread"])}} if res.get("unread") else {})}
 
 
 @router.get("/v1/memories/{mid}/records/{rid}")

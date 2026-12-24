@@ -300,7 +300,7 @@ def test_the_instance_serves_no_call_until_its_operator_turns_them_on(w):
     assert w.azure == [] and w.rth.requests == [] and w.plugs == [] and w.calls() == {}
 
 
-def test_calls_are_on_as_shipped_and_off_when_the_operator_says_so():
+def test_calls_are_on_as_shipped_and_off_when_the_operator_says_so(realtime_plane_put_back):
     import importlib
     saved = os.environ.pop("HR_REALTIME", None)
     try:
@@ -312,8 +312,6 @@ def test_calls_are_on_as_shipped_and_off_when_the_operator_says_so():
     finally:
         if saved is not None:
             os.environ["HR_REALTIME"] = saved
-        importlib.reload(rp)
-        rp.error = lambda *a, **k: gw.uhp_error(*a, **k)       # what app.py installed at import
 
 
 def test_the_sweep_runs_whatever_the_switch_says(w):

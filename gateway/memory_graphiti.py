@@ -50,12 +50,14 @@ SETTLE_S = 120.0     # HR_GRAPHITI_SETTLE_S sets another, for a server that read
 SETTLE_NAP = 1.0
 # The most of a memory's nodes, and of its edges, one count lists. A count that reaches it says it is a lower bound.
 COUNT_MOST = 1000
+EPISODES_MOST = 1000     # a memory's episodes one read of them asks for
 BUSY = "It is still being read just now, so nothing was changed. Ask again in a moment."
 ERASE_LEFT = "It couldn't all be erased just now. Erase it again."
 # A server that can't say how much it has still to read (built before /groups/{group}/pending) is never taken for one
 # with nothing to read: the change is refused until the server is rebuilt.
 REBUILD = ("Your Graphiti server can't say whether it is still reading this memory, so nothing was changed. "
            "Rebuild it with deploy/memories/up.sh, then ask again.")
+_unread = 0          # copies of stated records no server took to read since this process started: a count for the log
 # Tests set an httpx transport here so every call is exercised without a server.
 transport: httpx.BaseTransport | None = None
 # Every other call opens its connections through the gateway's checked network (app.py sets this), so an address
@@ -174,7 +176,7 @@ class Graphiti(mp.Provider):
                 return json.loads(d)
         label = next((x for x in n.get("labels") or [] if x != "Entity"), "")
         status = str(a.get("hr_status") or "active")
-        version = int(a.get("hr_version") or 1)
+        version = mp.version_of(a.get("hr_version"))
         plain = {k: v for k, v in a.items() if not str(k).startswith("hr_")}
         attrs = js("hr_attributes", "{}") if stated else {**plain, **({"entity_type": label} if label else {})}
         rtype = str(a.get("hr_type") or "entity")
@@ -231,9 +233,19 @@ class Graphiti(mp.Provider):
                 "time": {"valid_from": x.get("valid_at"), "valid_to": None, "written_at": x.get("created_at"), "invalidated_at": closed},
                 "written_by": {"kind": "provider", "id": self.id}}
 
-    async def _episodes(self, mid: str) -> list[dict]:
-        r = await self._call("GET", f"/groups/{mid}/episodes", params={"limit": 1000})
-        return r.json() if r.status_code == 200 else []
+    async def _episodes(self, mid: str, every: bool = False) -> list[dict]:
+        """The memory's episodes, copies among them: at most EPISODES_MOST, or `every` one of them (asked again for twice as
+        many while an answer comes back at what was asked for). `every` is asked by a change, to drop what was read of its
+        record: a list not answered is an error then, never a memory with no copies."""
+        most = EPISODES_MOST
+        while True:
+            r = await self._call("GET", f"/groups/{mid}/episodes", params={"limit": most})
+            if every and r.status_code != 200:
+                raise GraphitiUnavailable("the memory's episodes were not listed")
+            rows = r.json() if r.status_code == 200 else []
+            if not every or len(rows) < most:
+                return rows
+            most *= 2
 
     async def _copies(self, mid: str, need=(), episodes: list[dict] | None = None) -> dict[str, str]:
         """Each copy Graphiti read of a stated record, as that record: episode uuid -> `node_<uuid>`. Read again when
@@ -264,16 +276,21 @@ class Graphiti(mp.Provider):
 
     async def _read_copy(self, mid: str, node: str, title: str, said: str, when: str | None, writer: dict) -> None:
         """Graphiti reads what was stated, as it reads anything it is given, in the background. A copy not taken
-        costs what Graphiti would have found in it, never the record."""
+        costs what Graphiti would have found in it, never the record: it is logged and counted, without a word of it."""
         text = f"{title}\n\n{said}".strip() if title and title not in said else said
         if not text.strip():
             return
+        global _unread
         try:
-            await self._call("POST", "/episodes", body={"group_id": mid, "content": text, "name": READ + node, "background": True,
+            r = await self._call("POST", "/episodes", body={"group_id": mid, "content": text, "name": READ + node, "background": True,
                                                         "source_description": f"{writer.get('kind')}:{writer.get('id')}",
                                                         **({"reference_time": str(when)} if when else {}), **await self._extraction(mid)})
-        except mp.MemoryError:
-            pass
+            why = "" if r.status_code == 200 else f"HTTP {r.status_code}"
+        except mp.MemoryError as e:
+            why = e.code
+        if why:
+            _unread += 1
+            print(f"[memories] graphiti took no copy of a stated record to read ({why}): {_unread} since start", flush=True)
         self._copies_at.pop(mid, None)
 
     async def _keeps_stated(self) -> bool:
@@ -295,7 +312,7 @@ class Graphiti(mp.Provider):
         is rebuilt. An erase deletes the copies either way: the record goes too, and a forgotten copy keeps the
         words beside it."""
         delete = not keep_record or await self._keeps_stated()
-        for ep, rid in (await self._copies(mid, episodes=await self._episodes(mid))).items():
+        for ep, rid in (await self._copies(mid, episodes=await self._episodes(mid, every=True))).items():
             if rid == NODE + node:
                 if delete:
                     await self._call("DELETE", f"/groups/{mid}/episodes/{ep}")
@@ -418,6 +435,8 @@ class Graphiti(mp.Provider):
         if not rid.startswith(NODE):
             raise mp.MemoryError(422, "memory_unsupported", "An episode is what happened: it isn't revised.")
         r0 = await self._call("GET", f"/groups/{mid}/nodes/{rid[len(NODE):]}")
+        if r0.status_code != 200:
+            raise GraphitiUnavailable("the record was not read")
         a = dict((r0.json() or {}).get("attributes") or {})
         try:
             kept = json.loads(a.get("hr_versions") or "[]")
@@ -437,11 +456,15 @@ class Graphiti(mp.Provider):
         if title:
             a["hr_title"] = title
         a["hr_text"] = said
+        reread = said != mp.text_of(cur["content"]) or title != cur["title"]
+        if reread:
+            # what was read from the old words goes first: a step that fails leaves the old words in force, so asking again
+            # still sees a change of words and starts over
+            await self._drop_copies(mid, rid[len(NODE):])
         r = await self._call("PUT", f"/groups/{mid}/nodes/{rid[len(NODE):]}", body={"name": title or said[:120], "summary": said, "attributes": a})
         if r.status_code != 200:
             raise GraphitiUnavailable("the revision was not stored")
-        if said != mp.text_of(cur["content"]) or title != cur["title"]:
-            await self._drop_copies(mid, rid[len(NODE):])
+        if reread:
             await self._read_copy(mid, rid[len(NODE):], title, said, a.get("hr_valid_from"), writer)
         return {**self._node_out(mid, r.json()), "supersedes": cur["version"]}
 
@@ -452,6 +475,8 @@ class Graphiti(mp.Provider):
             raise mp.MemoryError(404, "memory_record_not_found", "No such record in this memory.", "record_id")
         if rid.startswith(EDGE):
             r = await self._call("POST", f"/groups/{mid}/edges/{rid[len(EDGE):]}/close", body={"forgotten": True})
+            if r.status_code != 200:
+                raise GraphitiUnavailable("the connection was not closed")
             return self._edge_out(mid, r.json())
         if rid.startswith(EPISODE):
             at = _now()
@@ -461,11 +486,16 @@ class Graphiti(mp.Provider):
                 raise GraphitiUnavailable("the episode was not closed")
             return {**cur, "status": "forgotten", "time": {**cur["time"], "invalidated_at": at}}
         r0 = await self._call("GET", f"/groups/{mid}/nodes/{rid[len(NODE):]}")
+        if r0.status_code != 200:
+            raise GraphitiUnavailable("the record was not read")
         n = r0.json()
         a = {**(n.get("attributes") or {}), "hr_status": "forgotten", "hr_written_at": _now(), "hr_forgotten_by": f"{writer.get('kind')}:{writer.get('id')}"}
-        r = await self._call("PUT", f"/groups/{mid}/nodes/{rid[len(NODE):]}", body={"name": n.get("name"), "summary": n.get("summary"), "attributes": a})
-        # what Graphiti learned only from it leaves with it, so a search can't bring it back
+        # what Graphiti learned only from it leaves with it, so a search can't bring it back. That goes first and the record
+        # last: a step that fails leaves the record in force, so asking again finds it and ends it
         await self._drop_copies(mid, rid[len(NODE):])
+        r = await self._call("PUT", f"/groups/{mid}/nodes/{rid[len(NODE):]}", body={"name": n.get("name"), "summary": n.get("summary"), "attributes": a})
+        if r.status_code != 200:
+            raise GraphitiUnavailable("the record was not closed")
         return self._node_out(mid, r.json())
 
     async def erase(self, mid, rids):

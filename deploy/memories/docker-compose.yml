@@ -50,6 +50,15 @@ services:
       HINDSIGHT_API_DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD:-}@postgres:5432/hindsight
       HINDSIGHT_ENABLE_UI: "false"
       HINDSIGHT_ENABLE_CP: "false"
+      # It would keep every model call, prompt and answer, for a day. None is recorded here: every scope is left out.
+      # ENABLED stays "true" because the sweep that deletes the rows of an earlier setup runs only while it is, and
+      # erasing a record takes the rows that quote it at once.
+      HINDSIGHT_API_LLM_TRACE_ENABLED: "true"
+      HINDSIGHT_API_LLM_TRACE_EXCLUDE_SCOPES: "*"
+      HINDSIGHT_API_LLM_TRACE_RETENTION_DAYS: "1"
+      HINDSIGHT_API_LLM_TRACE_DELETE_WITH_DOCUMENT: "true"
+      # A finished background request keeps the words it was given, for good unless this is set. Days, so 1 is the least.
+      HINDSIGHT_API_OPERATION_RETENTION_DAYS: "1"
     volumes: [hindsight-cache:/home/hindsight/.cache]
     depends_on:
       postgres: {condition: service_healthy}

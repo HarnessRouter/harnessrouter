@@ -221,7 +221,7 @@ class Mem0(mp.Provider):
                 "content": [{"type": "text", "text": body}] if body else [],
                 "attributes": attrs,
                 "references": refs if isinstance(refs, list) else [],
-                "version": int(meta.get(_RESERVED + "version") or 1), "status": "forgotten" if gone else "active",
+                "version": mp.version_of(meta.get(_RESERVED + "version")), "status": "forgotten" if gone else "active",
                 "supersedes": None,
                 "time": {"valid_from": meta.get(_RESERVED + "valid_from"), "valid_to": meta.get(_RESERVED + "valid_to"),
                          "written_at": _utc(item.get("updated_at") or item.get("created_at")),

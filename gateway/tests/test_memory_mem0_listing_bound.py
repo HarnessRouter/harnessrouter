@@ -227,3 +227,10 @@ def test_what_observe_draws_is_in_no_records_scope(on):
     out = run(p.observe("m", [{"content": [{"type": "text", "role": "user", "text": "hello"}]}], ME))
     made = [f for k, f in s.facts.items() if k != uid(0)]
     assert len(made) == len(out["records"]) == 1 and "agent_id" not in made[0] and out["records"][0]["references"] == []
+
+
+def test_our_image_installs_the_one_library_version_this_was_read_in():
+    """The server's requirements.txt takes any newer mem0ai; how it lists, scopes and updates was read in this one."""
+    root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    with open(os.path.join(root, "deploy", "memories", "mem0", "Dockerfile")) as f:
+        assert '-r requirements.txt "mem0ai==2.2.1"\n' in f.read()
