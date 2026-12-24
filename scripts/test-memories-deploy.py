@@ -9,6 +9,7 @@
 The whole flow, with Docker, is run by hand: see the Memories section of docs/self-hosting-guide.md."""
 import os
 import re
+import shutil
 import stat
 import subprocess
 import sys
@@ -95,7 +96,23 @@ hindsight = compose.partition("\n  hindsight:\n")[2].partition("\n  # Address: h
 for name, value in (("LLM_TRACE_ENABLED", "true"), ("LLM_TRACE_EXCLUDE_SCOPES", "*"), ("LLM_TRACE_RETENTION_DAYS", "1"),
                     ("LLM_TRACE_DELETE_WITH_DOCUMENT", "true"), ("OPERATION_RETENTION_DAYS", "1")):
     check(re.findall(rf"^      HINDSIGHT_API_{name}: (.*)$", hindsight, re.M) == [f'"{value}"'], f"hindsight runs with {name}={value}")
-check(bool(re.search(r"^compose \$PROFILES up -d --build ", src, re.M)), "up.sh rebuilds an engine built from an older copy of the folder")
+build = src.find("    compose $PROFILES build || die ")
+check(0 < build < src.find('( umask 077') < src.find("\ncompose $PROFILES up -d "), "up.sh builds the engines made here before it changes anything")
+with tempfile.TemporaryDirectory() as tmp:
+    # a docker that answers for a HarnessRouter container and fails every build: up.sh stops there, having changed nothing
+    here = os.path.join(tmp, "memories")
+    shutil.copytree(os.path.join(ROOT, "deploy", "memories"), here, ignore=shutil.ignore_patterns(".env"))
+    docker = os.path.join(tmp, "docker")
+    with open(docker, "w") as f:
+        f.write('#!/bin/sh\necho "$*" >> "$ASKED"\ncase "$*" in *" build") exit 17 ;; *State.Running*) echo true ;; esac\n')
+    os.chmod(docker, 0o755)
+    asked = os.path.join(tmp, "asked")
+    got = subprocess.run(["bash", os.path.join(here, "up.sh"), "graphiti"], capture_output=True, text=True,
+                         env={**os.environ, "PATH": tmp + os.pathsep + os.environ["PATH"], "ASKED": asked, "HR_CONTAINER": "hr"})
+    calls = open(asked).read().splitlines()
+    check(got.returncode == 1 and "nothing was changed: the engines that were running still run" in got.stderr, "a build that fails is said, with what still runs")
+    check(calls[-1].endswith(" build") and not any(" up " in c or "network create" in c for c in calls)
+          and not os.path.exists(os.path.join(here, ".env")), "and nothing was started, written or made after it")
 for eng, port in (("mem0", 8000), ("graphiti", 8000), ("hindsight", 8888), ("reme", 2333)):
     check(f"{eng}) echo http://{eng}:{port}" in src, f"up.sh's address for {eng} is :{port}")
 

@@ -58,8 +58,9 @@ ERASE_LEFT = "It couldn't all be erased just now. Erase it again."
 # read. So on an older one, or one that doesn't say, such a change is refused before anything is touched.
 SERVER = 2
 OLDER = "This memory's server is older than this version. Rebuild its image, then try again."
-# How long an answer is kept, per address: a current one so that not every change asks again, an older one only so long that a
-# rebuilt server is seen soon.
+UNREACHED = "This memory's server couldn't be reached, so nothing was changed. Try again in a moment."
+# How long an answer is kept for the notice, per address (a change that deletes asks each time): a current one so that not every
+# look at the memories asks again, an older one only so long that a rebuilt server is seen soon.
 CURRENT_S, OLDER_S = 60.0, 5.0
 _SERVERS: dict[str, tuple[float, int]] = {}
 _unread = 0          # copies of stated records no server took to read since this process started: a count for the log
@@ -291,35 +292,41 @@ class Graphiti(mp.Provider):
         self._copies_at.pop(mid, None)
 
     async def _server(self) -> int | None:
-        """Which server this is: 0 for one from before it said so, None when it couldn't be asked (never kept)."""
-        hit = _SERVERS.get(self.base)
-        if hit and time.monotonic() - hit[0] < (CURRENT_S if hit[1] >= SERVER else OLDER_S):
-            return hit[1]
+        """Which server this is, asked now: 0 for one from before it said so, None when it couldn't be asked."""
         try:
             r = await self._call("GET", "/check", timeout=10)
             said = (r.json() or {}).get("server") if r.status_code == 200 else 0
-        except (mp.MemoryError, ValueError, AttributeError):
+        except (GraphitiUnavailable, ValueError, AttributeError):
             return None
         n = said if type(said) is int else 0
         _SERVERS[self.base] = (time.monotonic(), n)
         return n
 
     async def _may_delete(self) -> None:
-        """Before the first delete of a change: a server older than this version counts on, or one that can't be asked, is
-        refused with nothing changed."""
-        if (await self._server() or 0) < SERVER:
+        """Before the first delete of every change, and asked each time: a server can be put back to an older image at any
+        moment. One older than this version counts on, or one that can't be asked, is refused with nothing changed."""
+        n = await self._server()
+        if n is None:
+            raise mp.MemoryError(503, "memory_unavailable", UNREACHED)
+        if n < SERVER:
             raise mp.MemoryError(503, "memory_unavailable", OLDER)
 
     async def server_notice(self) -> str:
         """The same words where the memory is opened and an engine is chosen, before anybody is refused. A server that
         doesn't answer now isn't called older."""
-        n = await self._server()
+        hit = _SERVERS.get(self.base)
+        if hit and time.monotonic() - hit[0] < (CURRENT_S if hit[1] >= SERVER else OLDER_S):
+            n = hit[1]
+        else:
+            try:
+                n = await self._server()
+            except mp.MemoryError:          # it refuses the key: said where the connection is tried
+                n = None
         return OLDER if n is not None and n < SERVER else ""
 
     async def _drop_copies(self, mid: str, node: str) -> None:
         """What Graphiti read from a record leaves with its copies. The record itself stays: the server cuts its links to
-        them first (keep_stated)."""
-        await self._may_delete()
+        them first (keep_stated), which is why every caller has asked `_may_delete` before its first delete."""
         for ep, rid in (await self._copies(mid, episodes=await self._episodes(mid, every=True))).items():
             if rid == NODE + node:
                 await self._call("DELETE", f"/groups/{mid}/episodes/{ep}")
@@ -331,7 +338,12 @@ class Graphiti(mp.Provider):
         then: 503 in `left`'s words. A count that can't be read, or a server without it (404), is a 503 too, never
         taken for none."""
         while True:
-            r = await self._call("GET", f"/groups/{mid}/pending")
+            try:
+                r = await self._call("GET", f"/groups/{mid}/pending")
+            except GraphitiUnavailable:
+                if left != BUSY:
+                    raise
+                raise mp.MemoryError(503, code, UNREACHED)       # BUSY: nothing has been changed yet
             if r.status_code == 404:
                 raise mp.MemoryError(503, code, OLDER)
             try:
@@ -465,6 +477,7 @@ class Graphiti(mp.Provider):
         if reread:
             # what was read from the old words goes first: a step that fails leaves the old words in force, so asking again
             # still sees a change of words and starts over
+            await self._may_delete()
             await self._drop_copies(mid, rid[len(NODE):])
         r = await self._call("PUT", f"/groups/{mid}/nodes/{rid[len(NODE):]}", body={"name": title or said[:120], "summary": said, "attributes": a})
         if r.status_code != 200:
@@ -497,6 +510,7 @@ class Graphiti(mp.Provider):
         a = {**(n.get("attributes") or {}), "hr_status": "forgotten", "hr_written_at": _now(), "hr_forgotten_by": f"{writer.get('kind')}:{writer.get('id')}"}
         # what Graphiti learned only from it leaves with it, so a search can't bring it back. That goes first and the record
         # last: a step that fails leaves the record in force, so asking again finds it and ends it
+        await self._may_delete()
         await self._drop_copies(mid, rid[len(NODE):])
         r = await self._call("PUT", f"/groups/{mid}/nodes/{rid[len(NODE):]}", body={"name": n.get("name"), "summary": n.get("summary"), "attributes": a})
         if r.status_code != 200:

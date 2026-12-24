@@ -44,7 +44,7 @@ def _node(text: str) -> dict:
 
 CURRENT = {"ok": True, "server": mg.SERVER}
 OLD = [{"ok": True}, {"ok": True, "server": mg.SERVER - 1}, {"ok": True, "server": "2"}, {"ok": True, "server": True}, [], 404]
-UNREAD = [500, 401, "no answer"]
+UNREAD = [500, "no answer", "not json"]
 
 
 def _engine(monkeypatch, says=CURRENT) -> list[tuple[str, str]]:
@@ -58,6 +58,8 @@ def _engine(monkeypatch, says=CURRENT) -> list[tuple[str, str]]:
             now = says[0] if isinstance(says, _Now) else says
             if now == "no answer":
                 raise httpx.ConnectError("refused")
+            if now == "not json":
+                return httpx.Response(200, text="<html>")
             return httpx.Response(now, json={}) if type(now) is int else httpx.Response(200, json=now)
         if path.endswith(f"/groups/{MID}/pending"):
             return httpx.Response(200, json={"pending": 0})      # nothing left to read in the background
@@ -116,14 +118,19 @@ def test_an_erase_takes_the_record_and_its_copy(monkeypatch, server):
 
 
 # ── a server older than this version ───────────────────────────────────────────────────────────────────────────────
-@pytest.mark.parametrize("says", OLD + UNREAD, ids=str)
+OLDER = "This memory's server is older than this version. Rebuild its image, then try again."
+UNREACHED = "This memory's server couldn't be reached, so nothing was changed. Try again in a moment."
+RECONNECT = "Graphiti refused this workspace's key: reconnect it."
+
+
+@pytest.mark.parametrize("says, told", [*((x, OLDER) for x in OLD), *((x, UNREACHED) for x in UNREAD), (401, RECONNECT)], ids=str)
 @pytest.mark.parametrize("change", CHANGES)
-def test_a_change_that_deletes_is_refused_on_an_older_server_with_nothing_changed(monkeypatch, change, says):
+def test_a_change_that_deletes_is_refused_with_nothing_changed(monkeypatch, change, says, told):
     calls = _engine(monkeypatch, says)
     with pytest.raises(mg.mp.MemoryError) as e:
         run(CHANGES[change](_g()))
     assert (e.value.status, e.value.code) == (503, "memory_unavailable")
-    assert e.value.message == "This memory's server is older than this version. Rebuild its image, then try again."
+    assert e.value.message == told
     assert {m for m, _ in calls} == {"GET"}
 
 
@@ -140,32 +147,55 @@ def _asked(calls) -> int:
     return sum(1 for _, p in calls if p == "/check")
 
 
-def test_a_current_server_is_asked_once_in_a_while_and_a_rebuilt_one_is_seen_soon(monkeypatch):
+@pytest.mark.parametrize("change", CHANGES)
+def test_every_change_that_deletes_asks_and_one_put_back_to_an_older_image_is_refused_at_once(monkeypatch, change):
+    says = _Now([CURRENT])
+    calls = _engine(monkeypatch, says)
+    assert run(_g().server_notice()) == ""                                  # an answer the notice keeps is no answer for a change
+    says[0] = {"ok": True}
+    for n in (2, 3):
+        with pytest.raises(mg.mp.MemoryError) as e:
+            run(CHANGES[change](_g()))
+        assert e.value.message == OLDER and _asked(calls) == n
+    says[0] = CURRENT                                                       # and rebuilt again
+    run(CHANGES[change](_g()))
+    assert _asked(calls) == 4
+
+
+def test_a_server_that_goes_down_before_the_change_begins_is_said_to_be_unreached(monkeypatch):
+    for change in CHANGES:
+        monkeypatch.setattr(mg, "transport", httpx.MockTransport(lambda req: httpx.Response(502)))
+        with pytest.raises(mg.mp.MemoryError) as e:
+            run(CHANGES[change](_g()))
+        assert (e.value.status, e.value.message) == (503, UNREACHED)
+
+
+def test_the_notice_asks_once_in_a_while_and_sees_a_rebuilt_server_soon(monkeypatch):
     now, says = [1000.0], _Now([{"ok": True}])
     monkeypatch.setattr(mg.time, "monotonic", lambda: now[0])
     calls = _engine(monkeypatch, says)
-    assert [run(_g()._server()) for _ in range(3)] == [0, 0, 0] and _asked(calls) == 1
+    assert [run(_g().server_notice()) for _ in range(3)] == [OLDER] * 3 and _asked(calls) == 1
     says[0] = CURRENT                                                       # its image is rebuilt
     now[0] += mg.OLDER_S
-    assert [run(_g()._server()) for _ in range(3)] == [mg.SERVER] * 3 and _asked(calls) == 2
+    assert [run(_g().server_notice()) for _ in range(3)] == [""] * 3 and _asked(calls) == 2
     now[0] += mg.CURRENT_S - 1
-    assert run(_g()._server()) == mg.SERVER and _asked(calls) == 2
+    assert run(_g().server_notice()) == "" and _asked(calls) == 2
     says[0] = {"ok": True}                                                  # an older image is started again
     now[0] += 1
-    assert run(_g()._server()) == 0 and _asked(calls) == 3
-    assert run(mg.Graphiti("http://another.test")._server()) == 0 and _asked(calls) == 4      # each server for itself
+    assert run(_g().server_notice()) == OLDER and _asked(calls) == 3
+    assert run(mg.Graphiti("http://another.test").server_notice()) == OLDER and _asked(calls) == 4      # each server for itself
 
 
 def test_a_server_that_could_not_be_asked_is_asked_again_at_once(monkeypatch):
     says = _Now(["no answer"])
     calls = _engine(monkeypatch, says)
-    assert run(_g()._server()) is None
-    says[0] = CURRENT
-    assert run(_g()._server()) == mg.SERVER and _asked(calls) == 2
+    assert run(_g().server_notice()) == ""
+    says[0] = {"ok": True}
+    assert run(_g().server_notice()) == OLDER and _asked(calls) == 2
 
 
 @pytest.mark.parametrize("says, told", [(CURRENT, ""), ({"ok": True, "server": mg.SERVER + 1}, ""), ({"ok": True}, mg.OLDER),
-                                        (500, ""), ("no answer", "")], ids=str)
+                                        (500, ""), (401, ""), ("no answer", "")], ids=str)
 def test_the_engines_list_says_it_before_anything_is_refused(monkeypatch, says, told):
     """The memory's page and the choice of an engine show this `notice`. One that doesn't answer isn't called older."""
     import memory_routes as routes

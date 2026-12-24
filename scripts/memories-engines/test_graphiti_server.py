@@ -356,5 +356,4 @@ def test_on_an_older_server_nothing_is_deleted_until_it_is_rebuilt(web, memory, 
         assert e.value.message == mg.OLDER
     assert (standing(web), standing(web, "episodes")) == before
     monkeypatch.setattr(web.mod, "SERVER", mg.SERVER)
-    monkeypatch.setattr(mg, "OLDER_S", 0.0)
     assert asyncio.run(memory.erase(G, [mg.EPISODE + ep]))["erased"] == [mg.EPISODE + ep] and set(standing(web)) == {saved}
