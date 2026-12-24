@@ -577,6 +577,8 @@ recreate it with the same volume, ports, and configuration. Keep `HR_SECRET_KEY`
 Do not delete the data volume. For Compose, use `docker compose pull` followed by
 `docker compose up -d`; avoid `docker compose down -v`, which removes volumes.
 
+If you run the memory engines, update them too: [Memory engines](memories-engines.md#what-upsh-sets-up).
+
 Stop the container before copying the volume so the SQLite databases and files form a consistent
 backup. Preserve the volume's permissions and keep any configured encryption key securely
 alongside your deployment records. Restore the volume and the same configuration before starting
@@ -1080,7 +1082,7 @@ docker cp harnessrouter:/app/deploy/memories .
 The first line copies the engines' folder out of the image, so there is nothing to clone (in a clone it's `deploy/memories`). The second starts four open source memory engines beside your instance, puts HarnessRouter on their network, waits until each one answers and connects each one. It finds your HarnessRouter container by itself; if you run more than one, name it with `HR_CONTAINER=<name> ./memories/up.sh`. The first start builds two engines and downloads the others, so it takes several minutes and a few GB of disk.
 
 - `./memories/up.sh mem0 hindsight` starts only the engines you name.
-- Run it again at any time: it keeps what works and repairs what doesn't.
+- Run it again at any time: it keeps what works and repairs what doesn't. After an upgrade, copy the folder again first, so the engines are updated too.
 - `./memories/up.sh --down` stops them, and keeps what they remember.
 
 **No second key.** The engines read and search with your instance's own model keys. `up.sh` asks HarnessRouter for one credential per engine. A credential reaches only HarnessRouter's model relay, only for its engine's two models, and HarnessRouter can withdraw it. It is kept in `memories/.env` on your machine, with the engines' other generated secrets, at mode 600. The engines use `gpt-4o-mini` and `text-embedding-3-small` unless you choose others in that file, so connect a model provider that serves both first (step 5 above: OpenAI, Azure OpenAI, Vercel AI Gateway and OpenRouter do). If none does yet, `up.sh` says so and starts nothing. On an instance shared by several organizations, every organization's memory work (extraction and embeddings) runs on the operator's own model keys, through the memory relay; organizations' own connections are never used for it.

@@ -189,7 +189,7 @@ async def providers(request: Request) -> dict:
             bound, connected = await p.bind(org, ws or "default"), True
         except mp.MemoryError:
             bound, connected = p, False
-        notice = str(getattr(bound, "notice", "") or "")       # connected, and part of it isn't working
+        notice = await bound.server_notice() if connected else ""       # connected, and part of it isn't working
         out.append({**bound.capabilities(), "connected": connected, **({"notice": notice} if notice else {})})
     return {"object": "list", "data": out}
 

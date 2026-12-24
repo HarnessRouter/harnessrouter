@@ -6,7 +6,8 @@
 #   ./up.sh --down             stop every engine; what they remember is kept
 #
 # Every run does the same five things, and keeps whatever already works, so run it again at any time:
-#   1. finds your HarnessRouter container: the one named in HR_CONTAINER, else the one running;
+#   1. finds your HarnessRouter container (the one named in HR_CONTAINER, else the one running), and builds the
+#      engines that are built here, again if this folder changed;
 #   2. asks that HarnessRouter, from inside its container, for a model credential for each engine, so the
 #      engines read and search with HarnessRouter's own model keys and need none of their own;
 #   3. writes .env beside this file (mode 600) with that credential and every secret the engines need;
@@ -42,7 +43,7 @@ ENGINES=""
 for a in "$@"; do
   case "$a" in
     --down) DOWN=1 ;;
-    -h|--help) sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     mem0|graphiti|hindsight|reme) case " $ENGINES " in *" $a "*) ;; *) ENGINES="$ENGINES $a" ;; esac ;;
     *) die "there's no engine called '$a'. The engines are: $ALL." ;;
   esac
@@ -257,6 +258,31 @@ step "HarnessRouter: $HR"
 docker exec "$HR" test -f /app/gateway/app.py 2>/dev/null || die "'$HR' isn't a HarnessRouter container (it has no /app/gateway). Name the right one: HR_CONTAINER=<name> $ME"
 HR_PORT="$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$HR" | sed -n 's/^PORT=//p' | tail -n 1)"
 HR_PORT="${HR_PORT:-3000}"
+
+# ── the images made here ──────────────────────────────────────────────────────────────────────
+# Made again on every run: one from an older copy of this folder is replaced, one that is current comes from the build's
+# cache. First of all, so that a build that fails has changed nothing: no credential, no file and no engine that runs.
+# What starts the engines from the images already here, for somebody whose engines are stopped and whose build can't reach
+# its network. Nothing when one of the images made here isn't there, since starting would build it again.
+as_they_were() {
+  local e
+  [ -f "$ENV_FILE" ] || return 0
+  for e in $ENGINES; do
+    case "$e" in mem0|graphiti) docker image inspect "$NAME-$e" >/dev/null 2>&1 || return 0 ;; esac
+  done
+  printf '\nTo start the engines as they were, run:\n\n  '
+  # shellcheck disable=SC2086
+  printf '%q ' env "HR_MEMORIES_NAME=$NAME" docker compose --project-directory "$HERE" "${FILES[@]}" -p "$NAME" $PROFILES up
+  printf '%s' -d
+}
+case " $ENGINES " in
+  *" mem0 "*|*" graphiti "*)
+    step "Building"
+    # shellcheck disable=SC2086
+    compose $PROFILES build || die "an engine couldn't be built, so nothing was changed: the engines that were running still run, as they were.
+What Docker said is above. Run this again once it's fixed.$(as_they_were)"
+    ;;
+esac
 
 if [ ! -f "$ENV_FILE" ]; then
   ( umask 077; if [ -f "$HERE/.env.example" ]; then cp "$HERE/.env.example" "$ENV_FILE"; else : > "$ENV_FILE"; fi )

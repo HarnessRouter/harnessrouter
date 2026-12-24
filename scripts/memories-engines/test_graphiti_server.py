@@ -170,6 +170,97 @@ def test_nothing_is_removed_when_what_the_conversation_mentions_cannot_be_read(w
     assert erase(web, ep) == 200 and set(standing(web)) == {saved}          # asked again, it is done
 
 
+HERS = "only the first one said this"
+
+
+def shared(c):
+    """An entity two conversations mention, whose summary and attributes have the first one's words, and one only the first
+    mentions."""
+    both, alone = node(c, "drawn", {"seats": HERS, "hr_note": "ours"}), node(c, HERS)
+
+    async def go():
+        g = await c.mod.ready(G)
+        n = await EntityNode.get_by_uuid(g.driver, both)
+        n.summary = HERS
+        await n.save(g.driver)
+    c.portal.call(go)
+    return both, episode(c, HERS, [both, alone]), episode(c, "two", [both])
+
+
+def everything(c):
+    return "".join(str(standing(c, k)) for k in ("nodes", "edges", "episodes"))
+
+
+def test_no_word_of_a_conversation_stays_in_a_summary_when_the_model_is_away(web, monkeypatch):
+    """Graphiti has a model write a shared entity's summary again. When that fails it keeps the old one and says nothing."""
+    both, gone, left = shared(web)
+    assert HERS in standing(web)[both]["summary"]
+
+    async def away(self, *a, **k):
+        raise RuntimeError("the model is away")
+    monkeypatch.setattr(Llm, "_generate_response", away)
+    assert erase(web, gone) == 200
+    assert HERS not in everything(web)
+    assert set(standing(web)) == {both} and standing(web)[both]["name"] == "drawn" and set(standing(web, "episodes")) == {left}
+
+
+def test_an_attribute_goes_from_the_entity_its_history_and_the_search_and_a_saved_records_stay(web, memory):
+    both, gone, _ = shared(web)
+    saved = node(web, "saved", {**SAVED, "hr_attributes": '{"seats": "forty"}', "region": "north"})
+    mention(web, gone, [saved])
+    before = standing(web)
+    ask = {"group_id": G, "query": "drawn", "limit": 10}
+    assert before[both]["attributes"]["seats"] == HERS and HERS in web.post("/search", json=ask).text
+
+    async def go():
+        assert (await memory.erase(G, [mg.EPISODE + gone]))["erased"] == [mg.EPISODE + gone]
+        return await memory.get(G, mg.NODE + both), await memory.history(G, mg.NODE + both)
+    assert HERS not in str(asyncio.run(go()))
+    found = web.post("/search", json=ask)
+    assert both in {n["uuid"] for n in found.json()["nodes"]} and HERS not in found.text
+    after = standing(web)
+    assert after[both]["attributes"] == {"hr_note": "ours"} and after[both]["labels"] == before[both]["labels"]
+    assert after[saved]["attributes"] == before[saved]["attributes"] and after[saved]["summary"] == before[saved]["summary"]
+
+
+def test_a_fact_another_conversation_supports_keeps_its_words(web):
+    """Graphiti never writes a fact's sentence again: a conversation that says the same is only added to it."""
+    a, b = node(web, "one"), node(web, "two")
+    e = web.post("/edges", json={"group_id": G, "source": a, "target": b, "name": "KNOWS", "fact": "one knows two"}).json()["uuid"]
+    first = episode(web, "first", [a, b], [e])
+    second = episode(web, "second", [a, b], [e])
+    assert erase(web, first) == 200
+    left = standing(web, "edges")[e]
+    assert left["fact"] == "one knows two" and left["episodes"] == [second]
+
+
+def test_a_removal_cut_at_any_step_leaves_no_word_once_it_is_asked_for_again(web, monkeypatch):
+    real, on = web.mod.Store.execute_query, {"left": None}
+
+    async def cut(self, *a, **k):
+        if on["left"] is not None:
+            on["left"] -= 1
+            if on["left"] < 0:
+                on["left"] = None
+                raise RuntimeError("the store stopped")
+        return await real(self, *a, **k)
+    monkeypatch.setattr(web.mod.Store, "execute_query", cut)
+    answers = []
+    for step in range(60):
+        both, gone, left = shared(web)
+        on["left"] = step
+        answers.append(erase(web, gone))
+        finished, on["left"] = on["left"] is not None, None
+        if answers[-1] != 200:
+            assert erase(web, gone) in (200, 404), step                 # 404: the cut came after the episode was gone
+        assert HERS not in everything(web), step
+        assert both in standing(web) and set(standing(web, "episodes")) == {left}, step
+        assert web.delete(f"/groups/{G}").status_code == 200
+        if finished:
+            break
+    assert finished and len(answers) > 10 and answers[0] == 500
+
+
 # ── the record itself, through the gateway's adapter ───────────────────────────────────────────────────────────────
 class ToServer(httpx.AsyncBaseTransport):
     """The adapter's calls, answered by the server above, which runs on a loop of its own."""
@@ -185,12 +276,20 @@ class ToServer(httpx.AsyncBaseTransport):
 @pytest.fixture()
 def memory(web, monkeypatch):
     monkeypatch.setattr(mg, "transport", ToServer(web))
-    monkeypatch.setattr(mg, "_KEEPS", {})
+    monkeypatch.setattr(mg, "_SERVERS", {})
 
     async def no_schema(self, mid):
         return {}
     monkeypatch.setattr(mg.Graphiti, "_schema", no_schema)
     return mg.Graphiti("http://graphiti.test")
+
+
+def late_copy(c, uid, words):
+    async def go():
+        g = await c.mod.ready(G)
+        await EpisodicNode(uuid=str(uuid.uuid4()), name=mg.READ + uid, group_id=G, source=EpisodeType.message, source_description="t",
+                           content=words, created_at=NOW, valid_at=NOW, entity_edges=[]).save(g.driver)
+    c.portal.call(go)
 
 
 def said(text):
@@ -238,6 +337,31 @@ def test_erasing_a_record_still_in_force_takes_it_and_its_copy(web, memory):
         assert await memory.erase(G, [rid]) == {"erased": [rid], "unreachable": []}
     asyncio.run(go())
     assert standing(web) == {} == standing(web, "episodes")
+
+
+def test_an_erase_cut_after_the_record_was_gone_takes_the_copy_read_meanwhile_when_asked_again(web, memory, monkeypatch):
+    async def go():
+        rid = (await memory.remember(G, said("the only words"), WRITER))["id"]
+        await memory._settled(G, "still reading", asyncio.get_running_loop().time() + 30)
+        real, on = memory._call, {"cut": False}
+
+        async def call(method, path, **kw):
+            if on["cut"]:
+                raise mg.GraphitiUnavailable("cut")
+            r = await real(method, path, **kw)
+            if method == "DELETE" and "/nodes/" in path:                # a reading that was on its way lands now
+                await asyncio.to_thread(late_copy, web, rid.removeprefix(mg.NODE), "the only words")
+                on["cut"] = True
+            return r
+        with monkeypatch.context() as m:
+            m.setattr(memory, "_call", call)
+            with pytest.raises(mg.mp.MemoryError):
+                await memory.erase(G, [rid])
+        assert await memory.get(G, rid) is None and "the only words" in await asyncio.to_thread(everything, web)
+        assert await memory.erase(G, [rid]) == {"erased": [rid], "unreachable": []}
+        assert "the only words" not in await asyncio.to_thread(everything, web)
+        assert await memory.erase(G, [rid]) == {"erased": [], "unreachable": []}
+    asyncio.run(go())
 
 
 # ── gone, or not read just now ─────────────────────────────────────────────────────────────────────────────────────
@@ -337,3 +461,23 @@ def test_what_something_else_removed_during_an_erase_is_reported_erased(web, mem
     monkeypatch.setattr(memory, "_call", call)
     assert asyncio.run(memory.erase(G, [rid]))["erased"] == [rid] and answers == [404]
     assert standing(web, kind) == {}
+
+
+# ── which server it is ─────────────────────────────────────────────────────────────────────────────────────────────
+def test_the_server_says_which_one_it_is_and_the_gateway_counts_on_no_newer_one(web):
+    assert web.get("/check").json()["server"] == web.get("/healthz").json()["server"] == web.mod.SERVER == mg.SERVER
+
+
+def test_on_an_older_server_nothing_is_deleted_until_it_is_rebuilt(web, memory, monkeypatch):
+    saved = node(web, "saved", SAVED)
+    ep = episode(web, "one", [saved])
+    before = standing(web), standing(web, "episodes")
+    monkeypatch.setattr(web.mod, "SERVER", 1)
+    for change in (memory.erase(G, [mg.EPISODE + ep]), memory.erase(G, [mg.NODE + saved]), memory.forget(G, mg.NODE + saved, WRITER),
+                   memory.revise(G, mg.NODE + saved, said("others"), WRITER)):
+        with pytest.raises(mg.mp.MemoryError) as e:
+            asyncio.run(change)
+        assert e.value.message == mg.OLDER
+    assert (standing(web), standing(web, "episodes")) == before
+    monkeypatch.setattr(web.mod, "SERVER", mg.SERVER)
+    assert asyncio.run(memory.erase(G, [mg.EPISODE + ep]))["erased"] == [mg.EPISODE + ep] and set(standing(web)) == {saved}

@@ -56,6 +56,8 @@ class Wire:
 def _connect_answers_alone(monkeypatch):
     """These stubs answer one route each, as the vendor's health route answered; the record a connection writes, reads
     back and deletes is held to real answers in test_memory_provisioning.py (the round trip)."""
+    memory_graphiti._SERVERS.clear()
+
     async def kept(engine, key, base, org):
         return ""
     monkeypatch.setattr(gw, "_memory_round_trip", kept)
@@ -246,6 +248,8 @@ def _reads_its_copy(monkeypatch):
              "nodes": {}, "deleted": [], "posted": []}
 
     def answer(method, path, params, body):
+        if path == "/check":
+            return {"ok": True, "server": memory_graphiti.SERVER}
         if method == "POST" and path == "/nodes":
             n = {"uuid": "n_s", "name": body["name"], "summary": body["summary"], "labels": body["labels"], "attributes": body["attributes"]}
             state["nodes"]["n_s"] = n
