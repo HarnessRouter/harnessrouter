@@ -234,10 +234,13 @@ class Graphiti(mp.Provider):
 
     async def _episodes(self, mid: str, every: bool = False) -> list[dict]:
         """The memory's episodes, copies among them: at most EPISODES_MOST, or `every` one of them (asked again for twice as
-        many while an answer comes back at what was asked for)."""
+        many while an answer comes back at what was asked for). `every` is asked by a change, to drop what was read of its
+        record: a list not answered is an error then, never a memory with no copies."""
         most = EPISODES_MOST
         while True:
             r = await self._call("GET", f"/groups/{mid}/episodes", params={"limit": most})
+            if every and r.status_code != 200:
+                raise GraphitiUnavailable("the memory's episodes were not listed")
             rows = r.json() if r.status_code == 200 else []
             if not every or len(rows) < most:
                 return rows

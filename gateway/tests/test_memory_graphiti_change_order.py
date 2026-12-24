@@ -138,3 +138,17 @@ def test_a_copy_past_the_first_read_of_episodes_is_dropped_too(on, monkeypatch, 
     s, g = on(before=9)
     _revise(g) if change == "revise" else run(g.forget(MID, mg.NODE + U, WRITER))
     assert s.copies() == [] and s.limits[-3:] == [4, 8, 16]
+
+
+@pytest.mark.parametrize("change", ["revise", "forget"])
+def test_episodes_that_are_not_listed_are_an_error_never_no_copies(on, monkeypatch, change):
+    s, g = on()
+    real = g._call
+
+    async def call(method, path, **k):
+        return httpx.Response(404, json={"detail": "Not Found"}) if path.endswith("/episodes") and method == "GET" else await real(method, path, **k)
+    monkeypatch.setattr(g, "_call", call)
+    assert run(g.get(MID, mg.NODE + U))["status"] == "active", "reading the record needs no list of episodes"
+    with pytest.raises(mp.MemoryError):
+        _revise(g) if change == "revise" else run(g.forget(MID, mg.NODE + U, WRITER))
+    assert s.node["attributes"]["hr_text"] == OLD and "hr_status" not in s.node["attributes"] and s.copies() == ["ep-1", "ep-2"]
