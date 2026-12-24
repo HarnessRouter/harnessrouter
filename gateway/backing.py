@@ -967,14 +967,15 @@ class RunnerWorkspaceFiles:
         # resolves it the way the runner did (the agent's directory first on a nesting base), and
         # the runner's session-relative spelling would be looked for one level down a second time.
         ckpt = await self._change_checkpoint(sid, op, member, dest)
-        if ckpt in (WS_EXISTS, WS_BAD_PATH):
+        if ckpt in (WS_EXISTS, WS_BAD_PATH, WS_FAILED):
             return ckpt
         return WS_UNCHANGED if op == "mkdir" and got.get("created") is False else WS_OK
 
     async def _change_checkpoint(self, sid: str, op: str, member: str, to: str, live: bool = True) -> str:
-        """Apply the change to the checkpoint → its outcome. After a live change (`live`) the change
-        already stands, so an archive that cannot be stored is logged rather than failed; without
-        one, the archive is the only copy and its outcome is the answer.
+        """Apply the change to the checkpoint → its outcome. An archive that cannot be read or stored
+        is a failure even after a live change (`live`): the list, the share page and the next restore
+        read the archive, so a file deleted only in the live directory would still be shown there.
+        Asked again, the change is not found live and is made in the archive alone.
 
         Two answers hold even after a live change:
         - A folder made while the session has no checkpoint (its turn ended without one) has no
@@ -990,7 +991,8 @@ class RunnerWorkspaceFiles:
         key = self.key_for(sid)
         try:
             async with _ckpt_lock(sid):
-                raw = await self.blob.get(self.ckpt_kb, key)
+                # an archive that could not be read is not a session without one
+                raw = await getattr(self.blob, "get_or_raise", self.blob.get)(self.ckpt_kb, key)
                 if not raw and op != "mkdir":
                     # no checkpoint yet: the live directory is the only copy
                     return WS_OK if live else WS_NOT_FOUND
@@ -1005,16 +1007,11 @@ class RunnerWorkspaceFiles:
                     return outcome
                 if await self.blob.put(self.ckpt_kb, key, tar):
                     return WS_OK
-                if not live:
-                    return WS_FAILED
             why = "store refused"
         except Exception as e:   # noqa: BLE001
-            if not live:
-                return WS_FAILED
             why = _error_shape(e)
-        # The live change stands, but a restore from this checkpoint would undo it. Say so.
         print(f"[workspace] checkpoint {op} not applied sid={sid} path=({ws_path_label(member)}): {why}", flush=True)
-        return WS_OK
+        return WS_FAILED
 
     async def _capture(self, sid: str, member: str, data: bytes) -> None:
         """Persist the app's copy of this file so it outlives the live directory.

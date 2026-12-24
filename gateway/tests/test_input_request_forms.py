@@ -58,14 +58,18 @@ def _no_control_store(monkeypatch):
     monkeypatch.setattr(gw.control_store, "enabled", lambda: False)
 
 
-def _accept(pend: dict, **answer) -> dict:
-    return asyncio.run(gw._input_response_accept(ORG, "resp_q", _prev(pend), {
-        "type": "input_response", "input_request_id": pend["id"], **answer}))
+def _accept(pend: dict, stored: bool = True, **answer) -> dict:
+    async def go():
+        if stored:                       # as the question was read from it; a refused answer writes nothing
+            assert await gw._resp_write("resp_q", _prev(pend))
+        return await gw._input_response_accept(ORG, "resp_q", _prev(pend), {
+            "type": "input_response", "input_request_id": pend["id"], **answer})
+    return asyncio.run(go())
 
 
 def _refused(pend: dict, **answer) -> HTTPException:
     with pytest.raises(HTTPException) as e:
-        _accept(pend, **answer)
+        _accept(pend, stored=False, **answer)
     assert e.value.status_code == 422 and e.value.detail["code"] == "input_response_invalid", e.value.detail
     assert pend["state"] == "pending"          # the request stands for a better answer
     return e.value
