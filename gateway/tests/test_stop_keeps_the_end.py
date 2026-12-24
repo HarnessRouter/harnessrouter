@@ -1031,7 +1031,9 @@ def test_a_delete_that_comes_while_a_question_is_settled_stands(monkeypatch, tas
             await asyncio.sleep(0.3)                              # all the time the delete needs, were it let through
             return await real(kb, file_id, data)
         _at_the_store(monkeypatch, task, "put", write)
-        assert await gw._input_request_settle(ORG, task, rec, state, claim=state == "answered")
+        # an answer is told of a delete that has marked its task by then
+        told = None if state == "answered" and how == "task" else True
+        assert await gw._input_request_settle(ORG, task, rec, state, claim=state == "answered") is told
         assert going
         await asyncio.gather(*going)
         await _gone(task, how, gw, replica)
@@ -1079,7 +1081,7 @@ def test_a_settle_that_cannot_read_the_record_still_writes_it_and_brings_back_no
             await _delete_task(gw, task)
         with monkeypatch.context() as m:
             _record_unread(m, task)
-            assert await gw._input_request_settle(ORG, task, rec, "answered", claim=True)
+            assert await gw._input_request_settle(ORG, task, rec, "answered", claim=True) is (None if gone else True)
         if gone:
             await _gone(task, "task", gw)
         else:
