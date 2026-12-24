@@ -478,7 +478,8 @@ def test_a_delete_between_the_stop_s_read_and_its_write_stands(monkeypatch, task
     asyncio.run(go())
 
 
-@pytest.mark.parametrize("how", list(GOES))
+# (the 30 days' removal takes only what was deleted on its own long before: a stop leaves that alone from its first read)
+@pytest.mark.parametrize("how", ["response", "task"])
 def test_a_delete_under_a_stop_s_write_that_outlasted_its_hold_stands(monkeypatch, capsys, task, replica, how):
     """The store kept the stop's write longer than a record is ever held: the delete went ahead, the write landed after."""
     async def go():
@@ -603,6 +604,102 @@ def test_a_stop_cancelled_while_it_writes_its_index_entry_still_comes_before_the
         await asyncio.sleep(0.3)
         assert await _index(task) == "completed"
     asyncio.run(go())
+
+
+def _outlasts(monkeypatch, rid: str, then) -> None:
+    """The stop's write of the record outlasts its hold; `then` has happened before it lands."""
+    async def write(real, kb, file_id, data):
+        await then()
+        await asyncio.sleep(1.1)
+        return await real(kb, file_id, data)
+    monkeypatch.setattr(gw, "_RESP_LOCK_S", 1)
+    _at_the_store(monkeypatch, rid, "put", write)
+
+
+@pytest.mark.parametrize("told", ["nothing", "task deleted", "task gone"])
+def test_a_missing_index_entry_alone_removes_nothing(monkeypatch, capsys, task, told):
+    """Its write failed when the turn began, and the stop's own write was slow: the task is alive, its record stays."""
+    sid = "hsess" + task[5:]
+    kept = told in ("nothing", "unread", "retired")
+    before = gw._turns_reads.counts["stop_entry_missing"]
+
+    async def go():
+        async def then():
+            await gw.BACKING.graph.delete(task, "HarnessResponse")
+            if told == "task gone":
+                await gw.BACKING.graph.delete(sid, "HarnessSession")
+            elif told == "task deleted":
+                await gw.BACKING.graph.upsert("HarnessSession", sid, {"status": "deleted"})
+        # the look at the task itself, right after the write, is not what is asked here
+        async def no(*_a, **_k):
+            return False
+        monkeypatch.setattr(gw, "_resp_deleted_meanwhile", no)
+        _outlasts(monkeypatch, task, then)
+        rec = await gw._resp_end_if_live(task, gw._resp_stopped)
+        raw = await gw._blob_get(f"responses/{task}.json", kb=gw.RESP_BLOB_KB)
+        row = await gw.BACKING.graph.get(task, "HarnessResponse")
+        if not kept:
+            assert rec is None and raw is None and row is None
+            return
+        assert rec["status"] == "cancelled" and json.loads(raw)["_input"] == WORDS
+        assert (row["status"], row["org"], row["session_id"], row["store"], row["created_at"]) == ("cancelled", ORG, sid, "1", "1")
+        await _turn_ends(task, "completed")
+        assert _whole(await _stored(task), "completed") and await _index(task) == "completed"
+    asyncio.run(go())
+    assert gw._turns_reads.counts["stop_entry_missing"] == before + kept
+    assert (f"nothing says it was removed resp={task}" in capsys.readouterr().out) == kept
+
+
+def _record_unread(monkeypatch, rid: str) -> None:
+    """The store can't answer a read of this record; it takes a write."""
+    soft, strict = gw.BACKING.blob.get, gw.BACKING.blob.get_or_raise
+
+    async def get(kb, file_id, *a):
+        return None if file_id == f"responses/{rid}.json" else await soft(kb, file_id, *a)
+
+    async def get_or_raise(kb, file_id, *a):
+        if file_id == f"responses/{rid}.json":
+            raise gw.backing.BlobUnavailable("down")
+        return await strict(kb, file_id, *a)
+    monkeypatch.setattr(gw.BACKING.blob, "get", get)
+    monkeypatch.setattr(gw.BACKING.blob, "get_or_raise", get_or_raise)
+
+
+def test_a_turn_ending_on_a_deleted_response_it_cannot_read_leaves_it_deleted(monkeypatch, capsys, task):
+    async def go():
+        await _delete_response(gw, task)
+        before = await _stored(task)
+        with monkeypatch.context() as m:
+            _record_unread(m, task)
+            await _turn_ends(task, "completed")
+        await _gone(task, "response", gw)
+        assert await _stored(task) == before
+    asyncio.run(go())
+    assert f"its record unread resp={task}" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("both", [True, False])
+def test_a_turn_ending_with_its_record_unread_is_written(monkeypatch, capsys, task, both):
+    """Its index entry says it still runs; or that can't be read either, which is counted and said."""
+    before = gw._turns_reads.counts["end_unchecked"]
+    name = "get"
+    real = getattr(gw.BACKING.graph, name)
+
+    async def down(vid, *a, **k):
+        if vid == task:
+            raise RuntimeError("down")
+        return await real(vid, *a, **k)
+
+    async def go():
+        with monkeypatch.context() as m:
+            _record_unread(m, task)
+            if both:
+                m.setattr(gw.BACKING.graph, name, down)
+            await _turn_ends(task, "completed")
+        assert _whole(await _stored(task), "completed") and await _index(task) == "completed"
+    asyncio.run(go())
+    assert gw._turns_reads.counts["end_unchecked"] == before + both
+    assert (f"index entry read resp={task}: RuntimeError" in capsys.readouterr().out) == both
 
 
 # ── a holder that doesn't let go ───────────────────────────────────────────────────────────────────
