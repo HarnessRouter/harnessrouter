@@ -3212,6 +3212,7 @@ async def _checkpoint(sid: str, rec: dict, mid_turn: bool = False, *, response_i
             # blob write is acknowledged — else the next turn's probe "skips hydrate" against a
             # checkpoint that was never stored (silent workspace loss).
             if ok:
+                _ws_changed(sid)      # again: what was read while this was being saved is the workspace from before it
                 rec["ws_sha"] = ws_sha
                 await _vertex_upsert(sid, {"checkpoint_bytes": str(nbytes), "git_head": git_head,
                                            "ws_sha": ws_sha,
@@ -17085,6 +17086,12 @@ async def _workspace_tar(sid: str) -> tarfile.TarFile | None:
             path = await _ws_tar_download(sid)
             if path is None:
                 return None
+            if (_WS_TAR_CACHE.get(sid) or (0, ""))[1] != path:      # not kept: this reader's alone
+                try:
+                    return await asyncio.to_thread(_open_tar_or_none, path, sid)
+                finally:
+                    with contextlib.suppress(OSError):
+                        os.unlink(path)
     return await asyncio.to_thread(_open_tar_or_none, path, sid)
 
 
@@ -17096,8 +17103,10 @@ def _open_tar_or_none(path: str, sid: str) -> tarfile.TarFile | None:
         return None
 
 
-async def _ws_tar_download(sid: str) -> str | None:
-    """Stream the checkpoint blob to a disk file and insert it into the cache. Lock held by caller."""
+async def _ws_tar_download(sid: str, tries: int = 3) -> str | None:
+    """Stream the checkpoint blob to a disk file and insert it into the cache. Lock held by caller. One that changed
+    while it was fetched is fetched again, `tries` times in all; the last is answered but not kept (_workspace_tar
+    removes its file), so a workspace that changes all the time still gets its reader an answer."""
     change = _WS_CHANGED_AT.get(sid)
     fd, path = tempfile.mkstemp(suffix=".tgz", dir=_WS_TAR_DIR)
     nbytes = 0
@@ -17139,11 +17148,13 @@ async def _ws_tar_download(sid: str) -> str | None:
             pass
         return None
     if _WS_CHANGED_AT.get(sid) != change:      # it changed while this was fetched: this may be the one from before
+        if tries <= 1:
+            return path
         try:
             os.unlink(path)
         except OSError:
             pass
-        return await _ws_tar_download(sid)
+        return await _ws_tar_download(sid, tries - 1)
     while len(_WS_TAR_CACHE) >= _WS_TAR_MAX:   # bounded: evict oldest (unlinks its file)
         _ws_tar_evict(min(_WS_TAR_CACHE, key=lambda k: _WS_TAR_CACHE[k][0]))
     _ws_tar_evict(sid)   # replace any rival entry without leaking its file

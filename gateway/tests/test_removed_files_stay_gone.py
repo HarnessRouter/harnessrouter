@@ -3,10 +3,14 @@ the next restore: the list, the archive, the share page, the link by path, and t
 from __future__ import annotations
 
 import asyncio
+import io
+import os
+import tarfile
+import time
 
 import httpx
 import pytest
-from test_session_files_put_since_turn import box  # noqa: F401  (the fixture)
+from test_session_files_put_since_turn import _tar, box  # noqa: F401  (the fixture)
 
 import app as gw
 import backing
@@ -17,6 +21,8 @@ pytestmark = pytest.mark.asyncio
 @pytest.fixture
 def desk(box):  # noqa: F811
     """`box`, with the runner's delete and move, and `gone(path)`: every way a file is read says it is not there."""
+    box.dirs = set()
+
     async def door(request):
         path = request.url.params["path"]
         if request.method == "PUT":
@@ -27,6 +33,10 @@ def desk(box):  # noqa: F811
             for p in under:
                 del box.live[p]
             return httpx.Response(200 if under else 404, json={})
+        if request.url.path.endswith("/mkdir"):
+            new = path not in box.dirs
+            box.dirs.add(path)
+            return httpx.Response(200, json={"created": new})
         if request.method == "POST":
             to = request.url.params["to"]
             for p in under:
@@ -89,8 +99,13 @@ async def test_a_deleted_file_put_again_is_the_new_one(desk):
     assert len(await desk.reads("x.md")) == 6 and await desk.linked("x.md") == b"again"
 
 
+@pytest.mark.parametrize("change", ["delete", "move", "mkdir"])
 @pytest.mark.parametrize("fails", ["refuses", "raises", "cannot be read"])
-async def test_a_delete_the_saved_workspace_did_not_take_is_not_called_done(desk, monkeypatch, fails):
+async def test_a_change_the_saved_workspace_did_not_take_is_not_called_done(desk, monkeypatch, fails, change):
+    """Refused in words that ask to try again; until then the file stays listed, and asked again the change is made."""
+    ask = {"delete": lambda: desk.remove("x.md"),
+           "move": lambda: gw.move_session_file(desk.sid, "x.md", gw.WorkspaceMove(to="y.md"), None),
+           "mkdir": lambda: gw.mkdir_session_file(desk.sid, "new", None)}[change]
     await desk.turn_ended({"x.md": b"old", "a.txt": b"a"})
     desk.live["x.md"] = b"old"
     real, broken = gw.BACKING.blob.put, [True]
@@ -111,11 +126,18 @@ async def test_a_delete_the_saved_workspace_did_not_take_is_not_called_done(desk
             return await read(kb, key)
         monkeypatch.setattr(gw.BACKING.blob, "get_or_raise", unread)
     with pytest.raises(gw.HTTPException) as e:
-        await desk.remove("x.md")
+        await ask()
     assert e.value.status_code == 502 and "Try again" in str(e.value.detail)
     broken[0] = False
-    await desk.remove("x.md")                      # asked again, it is made
-    assert await desk.reads("x.md") == set()
+    gw._ws_changed(desk.sid)
+    assert len(await desk.reads("x.md")) == 6 and await desk.reads("y.md") == set()
+    await ask()
+    if change == "mkdir":
+        with tarfile.open(fileobj=io.BytesIO(await gw.BACKING.blob.get(gw.BLOB_KB, gw._ws_blob(desk.sid)))) as tf:
+            assert any(m.isdir() and m.name.removeprefix("./") == "new" for m in tf.getmembers())
+    else:
+        assert await desk.reads("x.md") == set()
+        assert change == "delete" or len(await desk.reads("y.md")) == 6
 
 
 async def test_a_read_under_way_when_a_file_is_deleted_does_not_keep_it_for_the_next(desk, monkeypatch):
@@ -176,3 +198,38 @@ async def test_a_read_between_the_change_and_its_record_does_not_keep_a_put_file
         await gw.move_session_file(desk.sid, "x.md", gw.WorkspaceMove(to="y.md"), None)
     assert await desk.reads("x.md") == set()
     assert change == "delete" or len(await desk.reads("y.md")) == 6
+
+
+async def test_a_page_read_while_the_turns_files_are_saved_does_not_keep_the_ones_from_before(desk, monkeypatch):
+    """The agent removed x.md in its turn; the share page is opened while the turn's workspace is being stored."""
+    await desk.turn_ended({"x.md": b"old", "a.txt": b"a"})
+
+    async def relay(*_a, **_k):
+        await gw.share_files(desk.token)
+        tar = _tar({"a.txt": b"a"}, time.time() - 5)
+        assert await gw.BACKING.blob.put(gw.BLOB_KB, gw._ws_blob(desk.sid), tar)
+        return True, len(tar), "sha", "", ""
+    monkeypatch.setattr(gw, "_checkpoint_relay", relay)
+    await gw._checkpoint(desk.sid, {"tenant": "local"})
+    assert await desk.reads("x.md") == set() and len(await desk.reads("a.txt")) == 6
+
+
+async def test_a_workspace_that_changes_all_the_time_still_answers_its_reader(desk, monkeypatch):
+    """Every fetch of the archive is overtaken by a change: three, then the last one is served and not kept."""
+    await desk.turn_ended({"a.txt": b"a"})
+    real, fetched = gw.BACKING.blob.get, []
+
+    async def overtaken(kb, key, *a, **k):
+        out = await real(kb, key, *a, **k)
+        if key == gw._ws_blob(desk.sid):
+            fetched.append(key)
+            gw._ws_changed(desk.sid)
+        return out
+    monkeypatch.setattr(gw.BACKING.blob, "get", overtaken)
+    tf = await asyncio.wait_for(gw._workspace_tar(desk.sid), 5)
+    with tf:
+        assert tf.extractfile("./a.txt").read() == b"a"
+    assert len(fetched) == 3 and desk.sid not in gw._WS_TAR_CACHE
+    assert not [f for f in os.listdir(gw._WS_TAR_DIR) if f.endswith(".tgz")], "its file is removed"
+    assert [f["path"] for f in (await gw.share_files(desk.token))["files"]] == ["a.txt"] and len(fetched) == 6
+    assert desk.sid not in gw._WS_FILES_CACHE
