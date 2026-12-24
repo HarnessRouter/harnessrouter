@@ -1,6 +1,6 @@
-"""A turn whose agent ended without any answer runs once: it is not run again on the next connection.
+"""A turn whose agent ended without any answer, or whose answer broke off, runs once: not again on the next connection.
 
-The runner names such an end with the reason `no_answer`. Every other failure still moves on, whatever reason it carries
+The runner names such an end with the reason `no_answer` or `answer_broke_off`. Every other failure still moves on, whatever reason it carries
 or none, so a runner that does not say it, or says a word this gateway does not know, is read as before. What the model
 calls used is on the turn's record either way."""
 import asyncio
@@ -17,7 +17,7 @@ SAID = "The agent ended without an answer. Send the message again."
 MODEL = "claude-opus-5.5"
 
 
-def _turn(monkeypatch, sid: str, ends: list[dict], cancelled_after: bool = False):
+def _turn(monkeypatch, sid: str, ends: list[dict], cancelled_after: bool = False, said: str = ""):
     """One turn over three connections; the nth run ends as `ends` says, the person cancelling as it does if asked. (status, record, runs, translator)"""
     runs: list[str] = []
     ended: list[bool] = []
@@ -37,7 +37,8 @@ def _turn(monkeypatch, sid: str, ends: list[dict], cancelled_after: bool = False
             if end["status"] == "done":
                 ev.update(subtype="success", is_error=False, result="Hi.")
             since = int((kw.get("params") or {}).get("since") or 0)
-            return {"done": True, "events": [ev][since:], "n_total": 1, **end}
+            evs = [{"type": "assistant", "message": {"content": [{"type": "text", "text": said}]}}, ev] if said else [ev]
+            return {"done": True, "events": evs[since:], "n_total": len(evs), **end}
         return {}
 
     def answers(value):
@@ -70,6 +71,17 @@ def test_an_empty_turn_runs_once_and_says_so(monkeypatch):
     gw._fail_events(tr, rec)
     assert tr.error["message"] == SAID
     assert (rec["usage"]["input_tokens"], rec["usage"]["output_tokens"]) == (5, 2), "what the calls used is counted"
+
+
+def test_a_turn_whose_answer_broke_off_runs_once_and_keeps_what_was_said(monkeypatch):
+    """On the next connection its words would follow the half answer as if they were one."""
+    broke = "The model's answer broke off before its end. Send the message again."
+    status, rec, runs, tr = _turn(monkeypatch, "sess_na6", [{"status": "failed", "reason": "answer_broke_off", "error": broke}] * 3,
+                                  said="The report has three parts. First,")
+    assert (status, runs, rec["usage"]["output_tokens"]) == ("failed", 1, 2)
+    gw._fail_events(tr, rec)
+    assert tr.error["message"] == broke
+    assert [c["text"] for item in tr.output if item["type"] == "message" for c in item["content"]] == ["The report has three parts. First,"]
 
 
 @pytest.mark.parametrize("mark", [{}, {"reason": ""}, {"reason": None}, {"reason": "a_word_of_a_later_runner"}])

@@ -139,6 +139,7 @@ describe('the question a task ended on', () => {
     expect(inputRequestOf({ output: [{ type: 'message' }] })).toBeUndefined();
     expect(inputRequestOf(undefined)).toBeUndefined();
     expect(incompleteWhy('input_required')).toBe('Waiting for your answer.');
+    expect(incompleteWhy('max_output_tokens')).toBe('The model reached its output limit, so the answer is cut short. Ask it to go on.');
   });
 });
 
