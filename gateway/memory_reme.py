@@ -338,7 +338,7 @@ class ReMe(mp.Provider):
         if "hr_id" not in f:                # a note ReMe's agent wrote, before it was claimed
             attrs = {**attrs, **({"memory_tags": f["memory_tags"]} if f.get("memory_tags") else {})}
         status = str(f.get("hr_status") or "active")
-        version = int(f.get("hr_version") or 1)
+        version = mp.version_of(f.get("hr_version"))
         written = f.get("hr_written_at") or (str(mtime) + "Z" if mtime else None)
         writer = f.get("hr_writer") if isinstance(f.get("hr_writer"), dict) else {"kind": "provider", "id": "reme"}
         return {"id": rid, "type": str(f.get("hr_type") or "note"), "title": str(f.get("hr_title") or (f.get("name") if "hr_id" not in f else "") or ""),
@@ -453,11 +453,18 @@ class ReMe(mp.Provider):
         if not d.get("success") and (d.get("metadata") or {}).get("error") != "not found":
             _not_done("delete", d)
 
+    @staticmethod
+    def _same(a: dict, b: dict) -> bool:
+        """The same version of a record: its number and what it says. The number alone doesn't tell, since a damaged one
+        reads as 1. The time is left out: a file without one of its own is dated by when it was last written."""
+        return mp.version_of(a.get("version")) == mp.version_of(b.get("version")) and all(
+            a.get(k) == b.get(k) for k in ("type", "title", "content", "attributes", "references"))
+
     async def _keep_version(self, mid: str, rid: str, cur: dict) -> None:
         """The record as it stands, added to its history before it changes. A change that failed after this left the
         version here already: asking again finds it and writes nothing, so each version is kept once."""
         kept = await self._kept(mid, rid, NOT_CHANGED)
-        if any(v.get("version") == cur["version"] for v in kept):
+        if any(self._same(v, cur) for v in kept):
             return
         _done("save", await self._call("save", {"path": f"{self._dir(mid)}/{HISTORY}/{rid}.json",
                                                 "content": json.dumps([*kept, cur])}), NOT_CHANGED)
@@ -551,11 +558,11 @@ class ReMe(mp.Provider):
         if not head:
             raise mp.MemoryError(404, "memory_record_not_found", "No such record in this memory.", "record_id")
         # a change that failed after its history was written left the version that still stands there: it is the head
-        kept = [v for v in await self._kept(mid, rid) if int(v.get("version") or 0) < head["version"]]
+        kept = [v for v in await self._kept(mid, rid) if not self._same(v, head)]
         out = []
         for i, v in enumerate(kept):
             until = kept[i + 1]["time"]["written_at"] if i + 1 < len(kept) else head["time"]["written_at"]
-            out.append({**v, "status": "superseded", "time": {**v["time"], "invalidated_at": until}})
+            out.append({**v, "version": mp.version_of(v.get("version")), "status": "superseded", "time": {**v["time"], "invalidated_at": until}})
         return [*out, head]
 
     async def _rows(self, mid: str, include_all: bool, degraded: list[str], unread: list[str], what: str = "a list") -> list[dict]:

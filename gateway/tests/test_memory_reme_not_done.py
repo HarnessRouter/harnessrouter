@@ -393,10 +393,35 @@ def test_reme_not_answering_is_an_error_though_others_were_read(on):
 def test_a_file_that_does_not_read_as_a_record_is_a_broken_one(on):
     s, p = on
     ids = three(p, s, bad=0)
-    at = next(k for k in s.files if ids[0] in k)
-    s.files[at] = s.files[at].replace("hr_version: 1", 'hr_version: "x"')
+    s.refuse[("stat", ids[0])] = [{"success": True, "metadata": {"exists": True, "frontmatter": ["x"]}}]
     got = run(p.list(MID, {}))
     assert got["unread"]["record_ids"] == [ids[0]] and len(got["records"]) == 2
+
+
+@pytest.mark.parametrize("damaged", ["x", [], {"a": 1}, -3])
+def test_a_damaged_version_costs_neither_the_record_nor_its_history(on, damaged):
+    s, p = on
+    rid = made(p, "one", standing=True)
+    run(p.revise(MID, rid, {"content": text("two")}, ME))
+    at = next(k for k in s.files if k.endswith(f"/{rid}.md"))
+    s.files[at] = s.files[at].replace("hr_version: 2", f"hr_version: {json.dumps(damaged)}")
+    got = run(p.list(MID, {}))
+    assert [(r["id"], r["version"]) for r in got["records"]] == [(rid, 1)] and "unread" not in got
+    assert said(run(p.prime(MID, 5000))["records"][0]) == "two"
+    assert [said(v) for v in run(p.history(MID, rid))] == ["one", "two"]
+    s.refuse[("save", f"/{rid}.md")] = [no()]
+    refused(p.revise(MID, rid, {"content": text("three")}, ME), reme.NOT_CHANGED)
+    run(p.revise(MID, rid, {"content": text("three")}, ME))
+    assert [said(v) for v in run(p.history(MID, rid))] == ["one", "two", "three"], "each once, none lost"
+
+
+def test_a_damaged_version_in_the_history_file_is_still_shown(on):
+    s, p = on
+    rid = made(p, "one")
+    run(p.revise(MID, rid, {"content": text("two")}, ME))
+    at = f"digest/{MID}/.history/{rid}.json"
+    s.files[at] = s.files[at].replace('"version": 1', '"version": "x"')
+    assert [(v["version"], said(v)) for v in run(p.history(MID, rid))] == [(1, "one"), (2, "two")]
 
 
 def test_the_broken_one_can_be_erased_and_its_own_read_says_so(on):
