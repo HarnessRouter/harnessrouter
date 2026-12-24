@@ -529,7 +529,7 @@ class Graphiti(mp.Provider):
             else:
                 r = await self._call("DELETE", f"/groups/{mid}/episodes/{rid[len(EPISODE):]}")
                 self._eps_at.pop(mid, None)
-            if r.status_code == 200:
+            if r.status_code in (200, 404):      # 404: something else removed it since it was read above, so it is gone
                 erased.append(rid)
         return {"erased": erased, "unreachable": unreachable}
 

@@ -54,7 +54,7 @@ from graphiti_core.edges import EntityEdge  # noqa: E402
 from graphiti_core.search.search_utils import get_mentioned_nodes  # noqa: E402
 from graphiti_core.embedder import OpenAIEmbedder  # noqa: E402
 from graphiti_core.embedder.openai import OpenAIEmbedderConfig  # noqa: E402
-from graphiti_core.errors import GroupsEdgesNotFoundError, GroupsNodesNotFoundError  # noqa: E402
+from graphiti_core.errors import EdgeNotFoundError, GroupsEdgesNotFoundError, GroupsNodesNotFoundError, NodeNotFoundError  # noqa: E402
 from graphiti_core.graph_queries import get_fulltext_indices  # noqa: E402
 from graphiti_core.llm_client import LLMConfig, OpenAIClient  # noqa: E402
 from graphiti_core.llm_client.openai_generic_client import OpenAIGenericClient  # noqa: E402
@@ -471,15 +471,24 @@ async def forget_episode(group: str, uid: str, b: EpisodeForget) -> dict:
     return {"uuid": uid, "forgotten_at": b.at}
 
 
+NAMED = {EntityNode: "node", EntityEdge: "edge", EpisodicNode: "episode"}
+
+
+async def one(g: Graphiti, kind: type, uid: str) -> Any:
+    """The node, edge or episode with this id. A 404 says it is not there and nothing else: an erase is proven by it, so
+    a store that fails stays an error (a 500)."""
+    try:
+        return await kind.get_by_uuid(g.driver, uid)
+    except (NodeNotFoundError, EdgeNotFoundError):
+        raise HTTPException(404, f"no such {NAMED[kind]}") from None
+
+
 @app.get("/groups/{group}/nodes/{uid}", dependencies=[Depends(auth)])
 async def node(group: str, uid: str) -> dict:
     if not exists(group):
         raise HTTPException(404, "no such node")
     g = await ready(group)
-    try:
-        return {**node_out(await EntityNode.get_by_uuid(g.driver, uid)), "episodes": (await mentioned_in(g, group)).get(uid, [])}
-    except Exception:  # noqa: BLE001 -- graphiti raises its own error for a miss
-        raise HTTPException(404, "no such node") from None
+    return {**node_out(await one(g, EntityNode, uid)), "episodes": (await mentioned_in(g, group)).get(uid, [])}
 
 
 @app.get("/groups/{group}/edges/{uid}", dependencies=[Depends(auth)])
@@ -487,10 +496,7 @@ async def edge(group: str, uid: str) -> dict:
     if not exists(group):
         raise HTTPException(404, "no such edge")
     g = await ready(group)
-    try:
-        return edge_out(await EntityEdge.get_by_uuid(g.driver, uid))
-    except Exception:  # noqa: BLE001
-        raise HTTPException(404, "no such edge") from None
+    return edge_out(await one(g, EntityEdge, uid))
 
 
 class Close(BaseModel):
@@ -507,7 +513,7 @@ class NodePut(BaseModel):
 @app.put("/groups/{group}/nodes/{uid}", dependencies=[Depends(auth)])
 async def put_node(group: str, uid: str, b: NodePut) -> dict:
     g = await ready(group)
-    n = await EntityNode.get_by_uuid(g.driver, uid)
+    n = await one(g, EntityNode, uid)
     n.summary, n.attributes = b.summary, b.attributes
     if b.name:
         n.name = b.name
@@ -523,7 +529,7 @@ class EdgePut(BaseModel):
 @app.put("/groups/{group}/edges/{uid}", dependencies=[Depends(auth)])
 async def put_edge(group: str, uid: str, b: EdgePut) -> dict:
     g = await ready(group)
-    e = await EntityEdge.get_by_uuid(g.driver, uid)
+    e = await one(g, EntityEdge, uid)
     e.fact = b.fact
     await e.generate_embedding(g.embedder)
     await e.save(g.driver)
@@ -533,7 +539,7 @@ async def put_edge(group: str, uid: str, b: EdgePut) -> dict:
 @app.post("/groups/{group}/edges/{uid}/close", dependencies=[Depends(auth)])
 async def close_edge(group: str, uid: str, b: Close) -> dict:
     g = await ready(group)
-    e = await EntityEdge.get_by_uuid(g.driver, uid)
+    e = await one(g, EntityEdge, uid)
     when = utc(b.at) if b.at else datetime.now(timezone.utc)
     e.invalid_at, e.expired_at = when, datetime.now(timezone.utc)
     if b.forgotten:
@@ -545,14 +551,14 @@ async def close_edge(group: str, uid: str, b: Close) -> dict:
 @app.delete("/groups/{group}/edges/{uid}", dependencies=[Depends(auth)])
 async def del_edge(group: str, uid: str) -> dict:
     g = await ready(group)
-    await (await EntityEdge.get_by_uuid(g.driver, uid)).delete(g.driver)
+    await (await one(g, EntityEdge, uid)).delete(g.driver)
     return {"deleted": uid}
 
 
 @app.delete("/groups/{group}/nodes/{uid}", dependencies=[Depends(auth)])
 async def del_node(group: str, uid: str) -> dict:
     g = await ready(group)
-    await (await EntityNode.get_by_uuid(g.driver, uid)).delete(g.driver)
+    await (await one(g, EntityNode, uid)).delete(g.driver)
     return {"deleted": uid}
 
 
@@ -563,7 +569,7 @@ async def keep_stated(g: Graphiti, uid: str) -> None:
     that stays, so replacing a record's copy (a revision) or dropping it (forget) deleted the record. The links from
     this episode to stated nodes are cut first: the record keeps itself and its words, and what the episode taught
     goes as before. An error here ends the call: going on without the cut would delete the records."""
-    for n in await get_mentioned_nodes(g.driver, [await EpisodicNode.get_by_uuid(g.driver, uid)]):
+    for n in await get_mentioned_nodes(g.driver, [await one(g, EpisodicNode, uid)]):
         if (n.attributes or {}).get("hr_stated") == "1":
             await g.driver.execute_query("MATCH (e:Episodic {uuid: $ep})-[r:MENTIONS]->(n:Entity {uuid: $n}) DELETE r",
                                          ep=uid, n=n.uuid)

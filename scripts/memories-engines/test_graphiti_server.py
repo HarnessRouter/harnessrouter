@@ -1,5 +1,6 @@
 """deploy/memories/graphiti/server.py on the packages its image installs and its real store, in a temporary folder: removing
-what Graphiti read never removes a record somebody saved by hand. Only the models are stand-ins, and no network is used.
+what Graphiti read never removes a record somebody saved by hand, and a store that fails is never answered as a record that is
+gone. Only the models are stand-ins, and no network is used.
 
 Graphiti's remove_episode deletes every entity only that episode mentions, a saved record too, and has a model write a new
 summary for one that others still mention. The gateway's tests drive its adapter against a fake server; here the server is the
@@ -25,7 +26,7 @@ from graphiti_core.cross_encoder.client import CrossEncoderClient
 from graphiti_core.edges import EntityEdge, EpisodicEdge
 from graphiti_core.embedder.client import EMBEDDING_DIM, EmbedderClient
 from graphiti_core.llm_client import LLMClient, LLMConfig
-from graphiti_core.nodes import EpisodeType, EpisodicNode
+from graphiti_core.nodes import EntityNode, EpisodeType, EpisodicNode
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "gateway"))
@@ -237,3 +238,102 @@ def test_erasing_a_record_still_in_force_takes_it_and_its_copy(web, memory):
         assert await memory.erase(G, [rid]) == {"erased": [rid], "unreachable": []}
     asyncio.run(go())
     assert standing(web) == {} == standing(web, "episodes")
+
+
+# ── gone, or not read just now ─────────────────────────────────────────────────────────────────────────────────────
+def fails(monkeypatch, cls, on=lambda: True):
+    """The store fails on this kind of lookup while `on()` holds."""
+    real = cls.get_by_uuid
+
+    async def get(driver, uid):
+        if on():
+            raise RuntimeError("the store is busy")
+        return await real(driver, uid)
+    monkeypatch.setattr(cls, "get_by_uuid", get)
+
+
+def an_edge(c):
+    a, b = node(c, "one"), node(c, "two")
+    return c.post("/edges", json={"group_id": G, "source": a, "target": b, "name": "KNOWS", "fact": "one knows two"}).json()["uuid"]
+
+
+CALLS = [("nodes", "GET", "", None), ("nodes", "PUT", "", {"summary": "s"}), ("nodes", "DELETE", "", None),
+         ("edges", "GET", "", None), ("edges", "PUT", "", {"fact": "f"}), ("edges", "POST", "/close", {}), ("edges", "DELETE", "", None),
+         ("episodes", "DELETE", "", None)]
+
+
+@pytest.mark.parametrize("kind,method,tail,body", CALLS, ids=[f"{m} {k}{t}" for k, m, t, _ in CALLS])
+def test_what_is_gone_answers_404_and_a_store_that_fails_answers_an_error(web, monkeypatch, kind, method, tail, body):
+    uid, cls = {"nodes": lambda: (node(web, "one"), EntityNode), "edges": lambda: (an_edge(web), EntityEdge),
+                "episodes": lambda: (episode(web, "one", []), EpisodicNode)}[kind]()
+    r = web.request(method, f"/groups/{G}/{kind}/{uuid.uuid4()}{tail}", json=body)
+    assert r.status_code == 404 and r.json() == {"detail": f"no such {kind[:-1]}"}
+    before = standing(web, kind)
+    with monkeypatch.context() as m:
+        fails(m, cls)
+        assert web.request(method, f"/groups/{G}/{kind}/{uid}{tail}", json=body).status_code == 500
+    assert standing(web, kind) == before
+    assert web.request(method, f"/groups/{G}/{kind}/{uid}{tail}", json=body).status_code == 200
+    if method == "DELETE":
+        assert web.request(method, f"/groups/{G}/{kind}/{uid}").status_code == 404     # the second time
+
+
+def test_a_record_still_there_is_never_reported_erased_when_the_store_fails(web, memory, monkeypatch):
+    """A reading under way puts the record back after its deletion, and the read that would show it fails: that is no
+    proof it is gone. Asked again, the record goes and is reported erased."""
+    async def go():
+        rid = (await memory.remember(G, said("still here"), WRITER))["id"]
+        uid, deletes = rid.removeprefix(mg.NODE), []
+        real = EntityNode.delete
+
+        async def put_back(self, driver):
+            await real(self, driver)
+            deletes.append(self.uuid)
+            if len(deletes) == 1:
+                await self.generate_name_embedding(Embed())
+                await self.save(driver)
+        monkeypatch.setattr(EntityNode, "delete", put_back)
+        with monkeypatch.context() as m:
+            fails(m, EntityNode, on=lambda: bool(deletes))
+            with pytest.raises(mg.mp.MemoryError) as e:
+                await memory.erase(G, [rid])
+            assert e.value.status == 502 and e.value.code == "memory_unavailable"
+        assert set(await asyncio.to_thread(standing, web)) == {uid}
+        assert await memory.erase(G, [rid]) == {"erased": [rid], "unreachable": []}
+        assert await asyncio.to_thread(standing, web) == {}
+    asyncio.run(go())
+
+
+@pytest.mark.parametrize("prefix", [mg.NODE, mg.EDGE], ids=["record", "fact"])
+def test_a_record_that_could_not_be_read_is_an_error_not_no_such_record(web, memory, monkeypatch, prefix):
+    uid = node(web, "saved", SAVED) if prefix == mg.NODE else an_edge(web)
+
+    async def go():
+        with monkeypatch.context() as m:
+            fails(m, EntityNode if prefix == mg.NODE else EntityEdge)
+            for asked in (memory.get(G, prefix + uid), memory.erase(G, [prefix + uid])):
+                with pytest.raises(mg.mp.MemoryError) as e:
+                    await asked
+                assert e.value.status == 502 and e.value.code == "memory_unavailable"
+        assert await memory.get(G, prefix + str(uuid.uuid4())) is None
+        assert (await memory.erase(G, [prefix + uid]))["erased"] == [prefix + uid]
+        assert await memory.get(G, prefix + uid) is None
+    asyncio.run(go())
+
+
+@pytest.mark.parametrize("kind", ["edges", "episodes"])
+def test_what_something_else_removed_during_an_erase_is_reported_erased(web, memory, monkeypatch, kind):
+    uid = an_edge(web) if kind == "edges" else episode(web, "one", [])
+    rid = (mg.EDGE if kind == "edges" else mg.EPISODE) + uid
+    real, answers = memory._call, []
+
+    async def call(method, path, **kw):
+        if method == "DELETE":
+            await real(method, path, **kw)                          # the other one is first
+        r = await real(method, path, **kw)
+        if method == "DELETE":
+            answers.append(r.status_code)
+        return r
+    monkeypatch.setattr(memory, "_call", call)
+    assert asyncio.run(memory.erase(G, [rid]))["erased"] == [rid] and answers == [404]
+    assert standing(web, kind) == {}
