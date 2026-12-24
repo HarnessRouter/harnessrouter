@@ -9,7 +9,7 @@ Our Graphiti server now cuts those links before it removes an episode, and says 
 (keeps_stated_records). The gateway deletes a record's old copies only on a server that says so; on one that predates
 it, it forgets them, which keeps the record. An erase deletes them either way. Driven against a fake server here; the
 server's own change is read from its source, as test_memory_old_engine_servers does, since its graphiti-core is not
-installed in this suite."""
+installed in this suite; scripts/memories-engines drives the server itself on its real packages and store."""
 from __future__ import annotations
 
 import ast
