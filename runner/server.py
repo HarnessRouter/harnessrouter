@@ -85,7 +85,7 @@ import urllib.request
 import uuid
 
 import yaml
-from fastapi import BackgroundTasks, FastAPI, HTTPException, Request, Response
+from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
@@ -306,6 +306,13 @@ def _session_uid(ws: str) -> int | None:
 _SETPRIV = shutil.which("setpriv") or "/usr/bin/setpriv"
 
 
+class NoSessionUser(RuntimeError):
+    """The folder has no session's uid, so none of the task's steps starts there."""
+
+    def __init__(self) -> None:
+        super().__init__("This task's folder isn't there or isn't ready, so nothing was started in it.")
+
+
 def _in_session(argv: list[str], ws: str, env: dict | None = None) -> list[str]:
     """The command line that runs `argv` as this session: unchanged when the wall is off, so every
     spawn site reads the same with or without it. A turn's agent process (the sites that pass the
@@ -313,9 +320,14 @@ def _in_session(argv: list[str], ws: str, env: dict | None = None) -> list[str]:
     read that environment and no other (runner/environments.py).
 
     The identity change is setpriv's: root execs it with the child's own scrubbed environment, and
-    setpriv then takes the session's uid and groups. Never Popen's user=/group=."""
+    setpriv then takes the session's uid and groups. Never Popen's user=/group=.
+
+    A task's steps always run with that task's own rights: with the wall on, a folder without a session's uid is
+    refused here (NoSessionUser), whichever step asks."""
     uid = _session_uid(ws)
     if uid is None:
+        if _SESSION_UIDS:
+            raise NoSessionUser()
         return list(argv)
     if not (os.path.isfile(_SETPRIV) and os.access(_SETPRIV, os.X_OK)):
         # never run a session's process as root because the tool that drops the uid is missing
@@ -869,6 +881,18 @@ def _git_exclude(ws: str, patterns: list[str], why: str) -> None:
         pass
 
 
+def _tree_owners(root: str) -> set[int]:
+    """Every uid that owns something in `root`, itself included. No link is followed."""
+    owners = {os.stat(root).st_uid}
+    for _dirpath, dirnames, filenames, dirfd in os.fwalk(root, follow_symlinks=False):
+        for name in dirnames + filenames:
+            try:
+                owners.add(os.stat(name, dir_fd=dirfd, follow_symlinks=False).st_uid)
+            except OSError:
+                continue
+    return owners
+
+
 def _isolate_session(ws: str) -> None:
     """Make the session directory the one place its uid can write, and make everything in it
     that uid's. Allocation happens once, under a lock, from the owners of the directories that
@@ -898,7 +922,7 @@ def _isolate_session(ws: str) -> None:
                             if u not in used), None)
                 if uid is None:
                     raise HTTPException(503, "no free session uid")
-                previous.add(os.stat(ws).st_uid)   # a legacy directory: re-own its files too
+                previous |= _tree_owners(ws)   # a legacy directory: re-own its files too, whoever they came from
                 _ensure_passwd(uid, os.path.join(ws, HARNESS_STATE, "home"))
                 os.chown(ws, uid, uid)
     os.chmod(ws, 0o700)
@@ -2771,9 +2795,13 @@ def _git_ensure(ws: str) -> None:
     turns of one small file reached a 1.4 GB tarball for ~220 KB of output and the gateway OOMed
     (#193, 2026-09-16)."""
     p = pathlib.Path(ws)
-    p.mkdir(parents=True, exist_ok=True)
+    uid = _session_uid(ws)
+    if not _SESSION_UIDS:
+        p.mkdir(parents=True, exist_ok=True)
+    elif uid is None:
+        raise NoSessionUser()
     gi = p / ".gitignore"
-    with _fs_as(_session_uid(ws)):              # as the session: a link it planted here leads nowhere it can't write
+    with _fs_as(uid):                           # as the session: a link it planted here leads nowhere it can't write
         if gi.is_symlink():
             gi.unlink()                         # never written through (GHSA-m479 Part B)
         _write_gitignore(gi)
@@ -13648,7 +13676,7 @@ def _mimo_mcp_tool_ids(mcp: dict, cwd: str, env: dict) -> list[str]:
                            stdin=subprocess.DEVNULL, capture_output=True, text=True,
                            timeout=_MIMO_MCP_LIST_TIMEOUT_S + 15)
         got = json.loads(p.stdout or "{}")
-    except (OSError, ValueError, subprocess.SubprocessError) as e:
+    except (OSError, ValueError, NoSessionUser, subprocess.SubprocessError) as e:
         print(f"[mimo] the MCP servers' tools could not be listed ({type(e).__name__}); none is offered this turn",
               flush=True)
         return []
@@ -21164,6 +21192,11 @@ def _turn_cap(timeout_seconds: int | None) -> int:
     return min(timeout_seconds, MAX_TURN_SECONDS) if timeout_seconds else MAX_TURN_SECONDS
 
 
+def _start_error(what: str, e: Exception) -> str:
+    """Why a turn's program didn't start, for the turn's record."""
+    return (str(e) if isinstance(e, NoSessionUser) else f"{what}: {e}")[:500]
+
+
 def _run_turn_proc(turn_id: str, cmd: list[str], env: dict, cwd: str, normalize, model: str,
                    timeout_seconds: int | None = None, partial: bool = False,
                    max_turns: int | None = None, prompt: str = "",
@@ -21220,11 +21253,12 @@ def _run_turn_proc(turn_id: str, cmd: list[str], env: dict, cwd: str, normalize,
     try:
         # start_new_session: own process group so cancel/timeout can killpg the CLI AND its
         # shell children (see _kill_proc_tree) instead of orphaning a pipe-holding child.
+        argv = _in_session(cmd, cwd, env)   # before anything is made for the start
         if launch_cwd:                  # _LAUNCH_DIR: a directory of the runner's, made real, and PWD agreeing
             with _fs_as(_session_uid(cwd)):
                 _real_dir(launch_cwd)
             env["PWD"] = launch_cwd
-        proc = subprocess.Popen(_in_session(cmd, cwd, env), cwd=launch_cwd or cwd, env=env, text=True, bufsize=1,
+        proc = subprocess.Popen(argv, cwd=launch_cwd or cwd, env=env, text=True, bufsize=1,
                                 # NOTHING a turn runs may wait on stdin. A CLI that takes its
                                 # prompt there reads the turn's prompt file (_prompt_handover),
                                 # which ends; every other one gets nothing, never the runner's
@@ -21241,7 +21275,7 @@ def _run_turn_proc(turn_id: str, cmd: list[str], env: dict, cwd: str, normalize,
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                 start_new_session=True)
     except Exception as e:  # noqa: BLE001
-        rec.update(status="failed", error=f"spawn: {e}"[:500], done=True)
+        rec.update(status="failed", error=_start_error("spawn", e), done=True)
         return
     rec["pid"] = proc.pid
     rec["proc"] = proc   # live handle so POST /turn/{id}/cancel can kill on demand
@@ -21669,7 +21703,7 @@ def _run_codex_appserver_bg(turn_id: str, cwd: str, env: dict, model: str, promp
                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                 start_new_session=True)
     except Exception as e:  # noqa: BLE001
-        rec.update(status="failed", error=f"spawn app-server: {e}"[:500], done=True)
+        rec.update(status="failed", error=_start_error("spawn app-server", e), done=True)
         return
     rec["pid"] = proc.pid
     rec["proc"] = proc
@@ -22169,7 +22203,7 @@ def _run_hermes_proc(turn_id: str, cwd: str, env: dict, model: str, provider: st
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                 start_new_session=True)
     except Exception as e:  # noqa: BLE001
-        rec.update(status="failed", error=f"spawn: {e}"[:500], done=True)
+        rec.update(status="failed", error=_start_error("spawn", e), done=True)
         return
     rec["pid"] = proc.pid
     rec["proc"] = proc
@@ -22740,7 +22774,23 @@ def _tar_skipped(stderr: bytes | str | None) -> list[str]:
     return [m.group(1)[:300] for m in (_TAR_SKIPPED.match(ln) for ln in text.splitlines()) if m]
 
 
-@app.get("/checkpoint")
+async def _own_folder(identifier: str = "") -> None:
+    """Before a step outside a turn: a folder that has no session's uid yet (made before the wall, or restored by hand)
+    gets one, as at a turn's start. One that isn't there is not made."""
+    ws = _ws(identifier)
+    if not _SESSION_UIDS or _session_uid(ws) is not None:
+        return
+    async with _ws_change_lock(identifier):
+        if os.path.isdir(ws) and _session_uid(ws) is None:
+            await run_in_threadpool(_isolate_session, ws)
+
+
+def _folder_gone(ws: str) -> bool:
+    """With the wall on: there is no such folder, and a step outside a turn makes none. Without it, the step does."""
+    return _SESSION_UIDS and not os.path.isdir(ws)
+
+
+@app.get("/checkpoint", dependencies=[Depends(_own_folder)])
 def checkpoint(background_tasks: BackgroundTasks, identifier: str = "", commit: str = "1") -> Response:
     """Commit /workspace and return it as a gzip tarball (secrets/scratch excluded). The gateway
     persists this to durable blob storage; the next turn's /hydrate restores it on any sandbox.
@@ -22756,6 +22806,9 @@ def checkpoint(background_tasks: BackgroundTasks, identifier: str = "", commit: 
     git on .git/index.lock. The uncommitted state travels as it is and is restored as it was."""
     _reap_spool()   # clear any spool file leaked by a prior mid-stream disconnect
     ws = _ws(identifier)
+    if _folder_gone(ws):
+        # Not an empty archive: the gateway would keep it in place of the last good checkpoint.
+        raise HTTPException(404, "This task has no folder here.")
     _git_ensure(ws)
     if commit != "0":
         _git(ws, "add", "-A")
@@ -22957,18 +23010,19 @@ def _produced_ack(ws: str) -> str:
     return head
 
 
-@app.get("/produced")
+@app.get("/produced", dependencies=[Depends(_own_folder)])
 def produced(identifier: str = "") -> dict:
     """Files changed since the last acknowledged collection — surviving checkpoints, crashes and
     cancels in between. Excludes internal state / scratch / secrets / vcs."""
-    out = _produced_visible(_ws(identifier))
+    ws = _ws(identifier)
+    out = [] if _folder_gone(ws) else _produced_visible(ws)
     return {"files": out, "count": len(out)}
 
 
-@app.post("/produced/ack")
+@app.post("/produced/ack", dependencies=[Depends(_own_folder)])
 def produced_ack(identifier: str = "") -> dict:
     ws = _ws(identifier)
-    return {"ok": True, "collected": _produced_ack(ws)}
+    return {"ok": True, "collected": "" if _folder_gone(ws) else _produced_ack(ws)}
 
 
 def _shown_file(root: str, path: str) -> pathlib.Path | None:
@@ -24278,6 +24332,8 @@ def _remote_purge(ws: str, auth: Auth | None) -> dict | None:
     job = {"purge": True, "cwd": ws, "base_url": relay_base, "api_key": relay_tok}
     try:
         penv = _child_env()
+        if _SESSION_UIDS and _session_uid(ws) is None:
+            _isolate_session(ws)
         proc = subprocess.run(_in_session(_driver_cmd(QODER_PYTHON, QODER_DRIVER, job, penv), ws, penv),
                               capture_output=True, text=True, env=penv, timeout=180)
     except Exception as e:  # noqa: BLE001
