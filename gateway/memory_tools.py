@@ -757,6 +757,10 @@ def prime_share(entries: list[dict]) -> int:
     return max(PRIME_FLOOR, PRIME_BUDGET // max(1, len(entries)))
 
 
+STANDING_UNREAD = ("  (The standing instructions kept here couldn't be read for this task, so if one might apply to what you do, "
+                   "tell the person that.)")
+
+
 async def doc_section(seam: Seam, *, kept_after: bool = True, person: bool = False, known: str = "") -> tuple[str, dict]:
     """The Memory section of the agent's instructions, and what was primed per memory in tokens.
     How much an engine returns is the engine's decision; the size is reported, not hidden.
@@ -774,8 +778,11 @@ async def doc_section(seam: Seam, *, kept_after: bool = True, person: bool = Fal
         lines.append(head + (f": {o['description']}" if o.get("description") else ""))
         try:
             p = await seam.prime(str(o["id"]), share)
-        except Refused:
+        except Refused as e:
             p = {}
+            if e.code != "memory_unsupported":       # an engine that keeps none is no fault; one that didn't answer is said
+                lines.append(STANDING_UNREAD)
+                print(f"[memories] standing instructions not read for a task: code={e.code}", flush=True)
         recs = p.get("records") or []
         # only what a person set stands; what an agent set is placed with what was recalled, as data (_noted_line)
         said = [x for x in (_standing_line(r) for r in recs if set_by_a_person(r)) if x]
