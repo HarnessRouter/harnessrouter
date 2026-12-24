@@ -57,6 +57,7 @@ ERASE_LEFT = "It couldn't all be erased just now. Erase it again."
 # with nothing to read: the change is refused until the server is rebuilt.
 REBUILD = ("Your Graphiti server can't say whether it is still reading this memory, so nothing was changed. "
            "Rebuild it with deploy/memories/up.sh, then ask again.")
+_unread = 0          # copies of stated records no server took to read since this process started: a count for the log
 # Tests set an httpx transport here so every call is exercised without a server.
 transport: httpx.BaseTransport | None = None
 # Every other call opens its connections through the gateway's checked network (app.py sets this), so an address
@@ -275,16 +276,21 @@ class Graphiti(mp.Provider):
 
     async def _read_copy(self, mid: str, node: str, title: str, said: str, when: str | None, writer: dict) -> None:
         """Graphiti reads what was stated, as it reads anything it is given, in the background. A copy not taken
-        costs what Graphiti would have found in it, never the record."""
+        costs what Graphiti would have found in it, never the record: it is logged and counted, without a word of it."""
         text = f"{title}\n\n{said}".strip() if title and title not in said else said
         if not text.strip():
             return
+        global _unread
         try:
-            await self._call("POST", "/episodes", body={"group_id": mid, "content": text, "name": READ + node, "background": True,
+            r = await self._call("POST", "/episodes", body={"group_id": mid, "content": text, "name": READ + node, "background": True,
                                                         "source_description": f"{writer.get('kind')}:{writer.get('id')}",
                                                         **({"reference_time": str(when)} if when else {}), **await self._extraction(mid)})
-        except mp.MemoryError:
-            pass
+            why = "" if r.status_code == 200 else f"HTTP {r.status_code}"
+        except mp.MemoryError as e:
+            why = e.code
+        if why:
+            _unread += 1
+            print(f"[memories] graphiti took no copy of a stated record to read ({why}): {_unread} since start", flush=True)
         self._copies_at.pop(mid, None)
 
     async def _keeps_stated(self) -> bool:

@@ -171,3 +171,23 @@ def test_a_connection_is_said_forgotten_only_when_the_server_closed_it(monkeypat
     else:
         with pytest.raises(mp.MemoryError):
             run(forget)
+
+
+@pytest.mark.parametrize("status", [404, 500])
+def test_words_not_taken_to_be_read_are_logged_with_a_count_and_none_of_them(on, monkeypatch, capsys, status):
+    s, g = on()
+    monkeypatch.setattr(mg, "_unread", 0)
+    real = s.__call__
+
+    def server(req: httpx.Request) -> httpx.Response:
+        return httpx.Response(status, json={"detail": NEW}) if req.url.path == "/episodes" else real(req)
+    monkeypatch.setattr(mg, "transport", httpx.MockTransport(server))
+    assert _revise(g)["version"] == 2 and _revise(g, "It renews in May.")["version"] == 3, "the record is revised either way"
+    said = [x for x in capsys.readouterr().out.splitlines() if "took no copy" in x]
+    assert [x.rsplit(": ", 1)[1] for x in said] == ["1 since start", "2 since start"]
+    assert all(w not in "\n".join(said) for w in ("renews", U, MID, "ada@"))
+
+
+def test_words_taken_to_be_read_are_not_logged(on, capsys):
+    _revise(on()[1])
+    assert "took no copy" not in capsys.readouterr().out
