@@ -281,19 +281,15 @@ def _ws(identifier: str = "") -> str:
 
 
 def _turn_cwd(named: str | None, identifier: str) -> str:
-    """The folder a turn works in: the session's own, or, without the write-wall, another one under WORKSPACE_ROOT that the
-    caller names."""
+    """The folder a turn works in: the session's own, or, without the write-wall, the one the caller names."""
     ws = _ws(identifier)
-    if not named or os.path.realpath(named) == os.path.realpath(ws):
+    if not named:
         return ws
-    if _SESSION_UIDS:
+    if _SESSION_UIDS and os.path.realpath(named) != os.path.realpath(ws):
         # Behind the wall the directory decides which uid a turn runs as; a caller-chosen one
         # would be a turn in another session's identity.
         raise HTTPException(400, "cwd is decided by the session identifier")
-    path = os.path.abspath(named)
-    if not path.startswith(os.path.join(os.path.abspath(WORKSPACE_ROOT), "")):
-        raise HTTPException(400, "cwd is not in the workspace")
-    return path
+    return named
 def _session_uid(ws: str) -> int | None:
     """The uid this session's processes run as, or None when the write-wall is off or the
     directory has not been isolated yet. The directory's owner IS the record: nothing to keep in

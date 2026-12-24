@@ -702,14 +702,18 @@ def test_an_odd_identifier_names_one_folder_under_the_root(tmp_path, monkeypatch
     assert rs._ws(sid) == str(tmp_path / name)
 
 
-def test_a_turn_s_folder_is_under_the_root(tmp_path, monkeypatch):
+def test_without_per_session_users_a_turn_works_in_the_folder_the_caller_names(tmp_path, monkeypatch):
+    """Also one outside the root, as given."""
     root = tmp_path / "root"
     root.mkdir()
     monkeypatch.setattr(rs, "WORKSPACE_ROOT", str(root))
     monkeypatch.setattr(rs, "_SESSION_UIDS", False)
-    assert rs._turn_cwd(None, "s") == rs._turn_cwd(str(root / "s"), "s") == str(root / "s")
-    assert rs._turn_cwd(str(root / "other"), "s") == str(root / "other")
-    for named in (tmp_path / "elsewhere", root / ".." / "elsewhere", tmp_path / "root-beside", root):
+    assert rs._turn_cwd(None, "s") == rs._turn_cwd("", "s") == str(root / "s")
+    for named in (root / "s", root / "other", root, tmp_path / "elsewhere", f"{root}/../elsewhere"):
+        assert rs._turn_cwd(str(named), "s") == str(named)
+    monkeypatch.setattr(rs, "_SESSION_UIDS", True)
+    assert rs._turn_cwd(str(root / "s"), "s") == str(root / "s")
+    for named in (root / "other", root, tmp_path / "elsewhere"):
         with pytest.raises(rs.HTTPException) as e:
             rs._turn_cwd(str(named), "s")
         assert e.value.status_code == 400
