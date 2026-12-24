@@ -43,6 +43,8 @@ ROOT = "digest"
 HISTORY = ".history"
 # The most of a memory's files one listing asks for. A count that reaches it says it is a lower bound.
 FILES_MOST = 2000
+TOO_MANY = ("This memory holds more files than are listed at once, and that record isn't among them, so nothing was erased. "
+            "Deleting the whole memory does work.")
 LINKS = "<!-- hr:links -->"
 RECENT_S = 20
 SEARCH_WIDTH = 100
@@ -179,8 +181,11 @@ class ReMe(mp.Provider):
     def _dir(mid: str) -> str:
         return f"{ROOT}/{mid}"
 
-    async def _listed(self, mid: str) -> list[str]:
+    async def _listed(self, mid: str, sure: bool = False) -> list[str]:
+        """The memory's files. `sure`: a list ReMe says failed is an error, not a memory with no files (its folder missing is)."""
         d = await self._call("list", {"path": self._dir(mid), "recursive": True, "extensions": ["md"], "limit": FILES_MOST})
+        if sure and not d.get("success") and "does not exist" not in str(d.get("answer") or ""):
+            raise ReMeUnavailable("the memory's files were not listed")
         return (d.get("metadata") or {}).get("items") or []
 
     async def _files(self, mid: str) -> list[str]:
@@ -390,17 +395,31 @@ class ReMe(mp.Provider):
         return await self._read(path)
 
     async def erase(self, mid, rids):
+        """Each record's history and conversation go first and the record last: a step that fails leaves the record, so asking
+        again finds it and ends it. What an erase that stopped half way left is taken too, though its record is gone."""
+        ids = [rid for rid in rids if re.fullmatch(r"hrec_[0-9a-f]{32}", rid or "")]
+        listed = await self._listed(mid, sure=True) if ids else []
+        at = {p.rsplit("/", 1)[-1][:-3]: p for p in listed if f"/{HISTORY}/" not in p}
+        if len(listed) >= FILES_MOST and any(rid not in at for rid in ids):
+            # the list may have stopped short of it: never said erased, nor its history taken, while the record may stand
+            raise mp.MemoryError(422, "memory_unsupported", TOO_MANY)
         erased = []
-        for rid in rids:
-            path = await self._path_of(mid, rid)
-            if not path:
-                continue
-            d = await self._call("delete", {"path": path})
-            if d.get("success"):
+        for rid in ids:
+            took = [await self._gone(p) for p in (f"{self._dir(mid)}/{HISTORY}/{rid}.json", f"session/dialog/{mid}_{rid}.jsonl",
+                                                  *([at[rid]] if rid in at else []))]
+            if any(took):
                 erased.append(rid)
-                await self._call("delete", {"path": f"{self._dir(mid)}/{HISTORY}/{rid}.json"})
-                await self._call("delete", {"path": f"session/dialog/{mid}_{rid}.jsonl"})
         return {"erased": erased, "unreachable": []}
+
+    async def _gone(self, path: str) -> bool:
+        """The file deleted: True when it was there, False when there was none. ReMe answers 200 with `success` false for a
+        missing file ("not found" in its metadata) and for a delete that failed: the second is an error, never read as gone."""
+        d = await self._call("delete", {"path": path})
+        if d.get("success"):
+            return True
+        if (d.get("metadata") or {}).get("error") == "not found":
+            return False
+        raise ReMeUnavailable("a file was not deleted")
 
     # ── reads ─────────────────────────────────────────────────────────────────────────────────
     async def get(self, mid, rid, as_of=None):
