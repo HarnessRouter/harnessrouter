@@ -575,6 +575,7 @@
   #hrui .row .c-src:where(:not(.hrui-legacy *)),#hrui .row .c-dur:where(:not(.hrui-legacy *)),#hrui .rows-head .c-src:where(:not(.hrui-legacy *)),#hrui .rows-head .c-dur:where(:not(.hrui-legacy *)){display:none}
   #hrui .hero h2:where(:not(.hrui-legacy *)){font-size:24px}
   #hrui .proto:where(:not(.hrui-legacy *)){left:16px;bottom:calc(70px + env(safe-area-inset-bottom,0px))}
+  #hrui .toast:where(:not(.hrui-legacy *)){bottom:calc(76px + env(safe-area-inset-bottom,0px))}
 }
 @media (prefers-reduced-motion:reduce){#hrui *:where(:not(.hrui-legacy *)){animation:none!important;transition:none!important}}
 

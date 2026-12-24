@@ -3343,7 +3343,32 @@ async def _vertex_upsert(sid: str, props: dict) -> None:
 async def _vertex_get(sid: str) -> dict | None:
     """Read a HarnessSession vertex as a flat dict. This is the durable, replica-independent
     session state — any gateway replica can serve it."""
-    return await BACKING.graph.get(sid)
+    v = await BACKING.graph.get(sid)
+    if v and v.get("ws_app_write_at"):
+        _app_write_seen(sid, v["ws_app_write_at"])
+    return v
+
+
+# sid -> when an app last wrote a file into the session's live workspace (ws_app_write_at on its record), noted
+# whenever the record is read. Every route that serves workspace files reads that record first, so a session no app
+# ever wrote into is known here for nothing: its captures are not looked up (_app_writes_since).
+_APP_WRITE_AT: dict[str, float] = {}
+
+
+def _app_write_seen(sid: str, at) -> None:
+    _APP_WRITE_AT.pop(sid, None)
+    while len(_APP_WRITE_AT) >= 4096:       # the oldest: the next read of its record notes it again
+        _APP_WRITE_AT.pop(next(iter(_APP_WRITE_AT)))
+    _APP_WRITE_AT[sid] = float(at)
+
+
+async def _app_write_stamp(sid: str) -> None:
+    """Before an app's write into a live workspace: its record says when. A write that then fails leaves a stamp that
+    finds no capture. The hosted backing writes into the archive, so nothing has to be laid over it."""
+    if isinstance(BACKING.workspace, backing.RunnerWorkspaceFiles):
+        at = time.time()
+        await _vertex_upsert(sid, {"ws_app_write_at": str(at)})
+        _app_write_seen(sid, at)
 
 
 # ── reconcile orphaned "running" sessions ───────────────────────────────────────
@@ -13258,6 +13283,10 @@ def _public_response(rec: dict) -> dict:
 # file card beside the person's own, "Download all (2)"); gateway/tests/test_agent_doc_not_an_output.py
 # now holds this set to the runner's _agent_doc_path for every base, so the next one cannot be missed.
 _OUTPUT_EXCLUDE_NAMES = {"AGENTS.md", "CLAUDE.md", "QWEN.md", "GEMINI.md", "JIUWENSWARM.md"}
+# A project's own files that one base each reads instead of AGENTS.md (the runner's _OUTRANKING_DOCS). They hold the harness's
+# instructions only where the runner wrote them there, which its record in the workspace says (_ws_rules); anywhere else such a
+# file is the person's like any other. The runner leaves them out of a turn's files by the same record.
+_OUTRANKING_DOC_NAMES = {".hermes.md", "HERMES.md", "AGENTS.override.md", "AGENT.MD", "AGENT.md", "AGENTS.MD"}
 
 
 def _is_internal_output(name: str) -> bool:
@@ -17059,7 +17088,10 @@ def _ws_rules(tf) -> tuple[str, tuple[str, ...]]:
         sub = ""
     pats = tuple(l.strip() for l in _member(".git/info/exclude").splitlines()
                  if l.strip() and not l.startswith("#"))
-    return sub, pats
+    names = set(tf.getnames())
+    docs = tuple(sorted(n for n in _OUTRANKING_DOC_NAMES
+                        if names & {f"./.harness/agent-doc/{n}.json", f".harness/agent-doc/{n}.json"}))
+    return sub, pats + docs
 
 
 def _ws_view(path: str, sub: str, pats: tuple[str, ...]) -> str | None:
@@ -17171,24 +17203,63 @@ async def _ws_tar_download(sid: str) -> str | None:
     return path
 
 
+async def _app_writes_since(sid: str, tf: tarfile.TarFile | None, state=None,
+                            stamps: dict[str, float] | None = None) -> dict[str, str]:
+    """path -> capture id of every file an app wrote AFTER the checkpoint `tf` was taken (all of them when there is
+    none). Self-hosted, such a file is in the live directory and in its capture, and in no checkpoint until the next
+    turn ends, so whatever reads the workspace from the checkpoint lays these over it: without them a file a person
+    had just put there was missing from the list, the archive and the share page, and one they had replaced came
+    back with its old bytes. The hosted backing writes into the archive itself and leaves no capture.
+
+    When the checkpoint was taken is read from the archive: it is committed just before it is packed, so its newest
+    `.git` entry is from that moment. One taken while a turn ran commits nothing and is stamped on the session
+    instead (ws_mid_turn_at). A write from before that moment is already in the archive, or the agent has changed
+    or removed the file since, so it is left alone."""
+    since, sub, pats = 0.0, "", ()
+    if tf is not None:
+        sub, pats = _ws_rules(tf)
+        since = max((float(m.mtime) for m in tf.getmembers() if m.name.removeprefix("./").startswith(".git/")),
+                    default=0.0)
+    if state is None:
+        if _APP_WRITE_AT.get(sid, 0.0) <= since:
+            return {}                  # no app ever wrote here, or its last write is in the archive: no store read
+        stamps = {}
+        state = await _capture_state(sid, stamps)
+    wrote = {n: cid for n, (cid, from_app) in state[0].items() if from_app}
+    if not wrote:
+        return {}
+    if tf is not None:
+        since = max(since, float((await _vertex_get(sid) or {}).get("ws_mid_turn_at") or 0))
+    return {n: cid for n, cid in wrote.items()
+            if (stamps or {}).get(n, 0.0) > since and _ws_view(_ws_member(n, sub), sub, pats) == n}
+
+
 async def _ws_files(sid: str) -> dict[str, bytes] | None:
     """All user-visible workspace files, extracted in ONE decompression pass and cached."""
     hit = _WS_FILES_CACHE.get(sid)
     if hit and time.time() - hit[0] < _WS_FILES_TTL:
         return hit[1]
     tf = await _workspace_tar(sid)
-    if tf is None:
+    since = await _app_writes_since(sid, tf)
+    if tf is None and not since:
         return None
     out: dict[str, bytes] = {}
     total = 0
-    with tf:
-        sub, pats = _ws_rules(tf)
-        for m in tf.getmembers():
+    for path, cid in list(since.items()):
+        got = await _container_file_bytes(sid, cid)
+        if got is None:
+            del since[path]                        # it can't be read: the archive's own copy stands
+        elif len(got[0]) <= _WS_FILE_CAP and total + len(got[0]) <= _WS_TOTAL_CAP:
+            out[path] = got[0]
+            total += len(got[0])
+    with tf or contextlib.nullcontext():
+        sub, pats = _ws_rules(tf) if tf is not None else ("", ())
+        for m in tf.getmembers() if tf is not None else ():
             if not m.isreg():
                 continue
             path = m.name[2:] if m.name.startswith("./") else m.name
             path = _ws_view(path, sub, pats)
-            if path is None:
+            if path is None or path in since:      # the app's newer copy is above
                 continue
             if m.size > _WS_FILE_CAP or total + m.size > _WS_TOTAL_CAP:
                 continue                       # oversized: served via the single-member fallback
@@ -17221,10 +17292,10 @@ async def _newest_captures(sid: str) -> dict[str, tuple[str, bool]]:
     return (await _capture_state(sid))[0]
 
 
-async def _capture_state(sid: str, stamps: dict[str, float] | None = None
+async def _capture_state(sid: str, stamps: dict[str, float] | None = None, sizes: dict[str, int] | None = None
                          ) -> tuple[dict[str, tuple[str, bool]], dict[str, float]]:
     """(_newest_captures, the tombstones: path -> when it was removed). `stamps`, when given, is
-    filled with when each returned capture was written.
+    filled with when each returned capture was written, and `sizes` with its bytes where its record says them.
 
     Every capture is read, by following the listing to its end (_blob_list_all): a first page of the
     listing left any file past it out of the restore and the by-path read without a word. The
@@ -17262,6 +17333,10 @@ async def _capture_state(sid: str, stamps: dict[str, float] | None = None
         if str(fname) in newest and ts < newest[str(fname)]:
             continue
         newest[str(fname)] = ts
+        if sizes is not None:
+            sizes.pop(str(fname), None)
+            if isinstance(meta.get("bytes"), int):
+                sizes[str(fname)] = meta["bytes"]
         out[str(fname)] = (it["file_id"].rsplit("/", 1)[-1][: -len(".meta")],
                            meta.get("source") == "app")
     if tombs:
@@ -17347,9 +17422,10 @@ def _history_prompt(turns: list[dict], new_prompt: str) -> str:
             "</conversation_so_far>\n\n" + new_prompt)
 
 
-async def _cfile_by_name(sid: str) -> dict[str, str]:
-    """filename -> newest captured `cfile_…` id. The file routes want only the id."""
-    return {name: cid for name, (cid, _app) in (await _newest_captures(sid)).items()}
+async def _cfile_by_name(sid: str, state=None) -> dict[str, str]:
+    """filename -> newest captured `cfile_…` id. The file routes want only the id. `state`: _capture_state's answer,
+    when the caller has just read it."""
+    return {name: cid for name, (cid, _app) in (state[0] if state else await _newest_captures(sid)).items()}
 
 
 async def _reapply_app_writes(sid: str, mid_turn_at: float = 0.0) -> int:
@@ -17407,11 +17483,18 @@ async def _container_file_bytes(container_id: str, file_id: str) -> tuple[bytes,
             media = mimetypes.guess_type(path)[0] or "application/octet-stream"
             return data, media, path
         tf = await _workspace_tar(container_id)
+        newer = (await _app_writes_since(container_id, tf)).get(path)
+        if newer and (got := await _container_file_bytes(container_id, newer)) is not None:
+            if tf is not None:
+                tf.close()
+            return got                    # one that can't be read leaves the archive's own copy, below
         if tf is None:
             return None
         with tf:
-            sub, _pats = _ws_rules(tf)
+            sub, pats = _ws_rules(tf)
             member = _ws_member(path, sub)
+            if member in _OUTRANKING_DOC_NAMES and member in pats:
+                return None                       # not in the listing, so not by a made-up id either
             for name in (f"./{member}", member):
                 try:
                     m = tf.getmember(name)
@@ -17448,7 +17531,7 @@ async def session_workspace_files(sid: str, request: Request, changed: bool = Fa
     (GET /v1/containers/{sid}/files/{file_id}/content) serves.
 
     - default: EVERY user-visible file in the agent's working directory (the full accumulated
-      set across all turns, from the last checkpoint).
+      set across all turns, from the last checkpoint, and what an app has written since).
     - ?changed=true: only the files the agent created/modified in the MOST RECENT turn.
     """
     await _owned_session(request, sid)   # V1C02-004: session-scoped files, org-owned only
@@ -17474,30 +17557,49 @@ async def session_workspace_files(sid: str, request: Request, changed: bool = Fa
         # response captured (at most RESP_MAX_FILES), which is what this list can name.
         return {"session_id": sid, "changed": True, "count": len(files), "produced": max(produced_n, len(files)), "files": files}
     tf = await _workspace_tar(sid)
-    if tf is None:
+    if tf is None and sid not in _APP_WRITE_AT:
+        raise HTTPException(404, "no workspace for this session yet — run a task first")
+    stamps: dict[str, float] = {}
+    sizes: dict[str, int] = {}
+    state = await _capture_state(sid, stamps, sizes)
+    since = await _app_writes_since(sid, tf, state, stamps)      # put there after the checkpoint
+    if tf is None and not since:
         raise HTTPException(404, "no workspace for this session yet — run a task first")
     # Captured-output ids by filename (so listed entries reuse the id the response already cited).
     # THE SHARED RESOLVER, not a second copy of it. This route used to walk the metas itself and
     # keep the FIRST id per filename while the by-path read kept the NEWEST, so the listing could
     # hand out the id of a superseded capture and the two routes disagreed about the same file.
-    cfile_by_name = await _cfile_by_name(sid)
+    cfile_by_name = await _cfile_by_name(sid, state)
+    rows: dict[str, int] = {}
+    for path, cid in list(since.items()):
+        size = sizes.get(path)
+        if size is None:                      # a copy from before its size was kept with it
+            got = await _container_file_bytes(sid, cid)
+            if got is None:                   # it can't be read: the archive's own copy is listed, by its own id
+                del since[path]
+                cfile_by_name.pop(path, None)
+                continue
+            size = len(got[0])
+        rows[path] = size
+    if tf is not None:
+        with tf:
+            sub, pats = _ws_rules(tf)
+            for m in tf.getmembers():
+                if not m.isreg():
+                    continue
+                path = m.name[2:] if m.name.startswith("./") else m.name
+                path = _ws_view(path, sub, pats)
+                if path is not None and path not in since:
+                    rows[path] = m.size
     files = []
-    with tf:
-        sub, pats = _ws_rules(tf)
-        for m in tf.getmembers():
-            if not m.isreg():
-                continue
-            path = m.name[2:] if m.name.startswith("./") else m.name
-            path = _ws_view(path, sub, pats)
-            if path is None:
-                continue
-            fid = cfile_by_name.get(path) or _wf_id(path)
-            files.append({"object": "file", "id": fid, "container_id": sid,
-                          "filename": path.rsplit("/", 1)[-1],
-                          "path": path, "bytes": m.size,
-                          "media_type": mimetypes.guess_type(path)[0] or "application/octet-stream",
-                          "file_id": fid,
-                          "download_url": _file_url(sid, fid)})
+    for path, size in rows.items():
+        fid = cfile_by_name.get(path) or _wf_id(path)
+        files.append({"object": "file", "id": fid, "container_id": sid,
+                      "filename": path.rsplit("/", 1)[-1],
+                      "path": path, "bytes": size,
+                      "media_type": mimetypes.guess_type(path)[0] or "application/octet-stream",
+                      "file_id": fid,
+                      "download_url": _file_url(sid, fid)})
     files.sort(key=lambda f: f["path"])
     return {"session_id": sid, "count": len(files), "files": files}
 
@@ -17592,14 +17694,19 @@ async def session_files_archive(sid: str, request: Request, changed: bool = Fals
                                     + ", ".join(gone))
             else:
                 tf = await _workspace_tar(sid)
-                if tf is None:
+                since = await _app_writes_since(sid, tf)      # put there after the checkpoint
+                if tf is None and not since:
                     raise HTTPException(404, "no workspace for this session yet — run a task first")
+                for path, cid in since.items():
+                    got = await _container_file_bytes(sid, cid)
+                    if got is not None:
+                        _add_bytes(path, got[0])
 
                 def _zip_workspace() -> tuple[int, int]:
                     # Pure sync file work (disk tar in, disk zip out) — runs in a worker thread so
                     # GB-scale gzip-decompress + deflate never stalls the event loop (SSE streams,
                     # turn relays, and health probes keep flowing).
-                    n, tot = 0, 0
+                    n, tot = 0, total
                     with tf:
                         sub, pats = _ws_rules(tf)
                         for m in tf.getmembers():
@@ -17626,9 +17733,9 @@ async def session_files_archive(sid: str, request: Request, changed: bool = Fals
                             n += 1
                     return n, tot
 
-                _n, _tot = await asyncio.to_thread(_zip_workspace)
-                nput += _n
-                total += _tot
+                if tf is not None:
+                    _n, total = await asyncio.to_thread(_zip_workspace)
+                    nput += _n
         if not nput:
             # the protocol's own code for a file that is not there (errors.md §3.1), not the generic one
             raise uhp_error(404, "file_not_found", "There are no files to put in an archive.")
@@ -17746,6 +17853,7 @@ async def write_session_file(sid: str, path: str, body: WorkspaceWrite, request:
 
     async with _ws_change_lock(sid):
         await _ws_busy_now(sid)
+        await _app_write_stamp(sid)
         ok = await BACKING.workspace.write(sid, path, data)
         if ok:
             _ws_changed(sid)
@@ -20564,6 +20672,7 @@ async def _media_project(sid: str, scene: dict | None = None) -> None:
         if not (doc.get("elements") or doc.get("timeline", {}).get("shots")):
             _media_project_due.discard(sid)
             return                       # nothing to project yet; don't create an empty artifact
+        await _app_write_stamp(sid)
         ok = await BACKING.workspace.write(sid, _MEDIA_SCENE_FILE,
                                            json.dumps(doc, indent=2).encode())
         if ok:
