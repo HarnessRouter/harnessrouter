@@ -190,7 +190,7 @@ class World:
             self.runner.append((method, path, sid, body))
             if path == "/exec" and method == "GET":
                 return httpx.Response(200, json={"available": self.sandboxed, "reason": "" if self.sandboxed else
-                                                 "this instance runs tasks without a sandbox, so it runs no commands"})
+                                                 "commands are not run here, because tasks here have no sandbox"})
             if path == "/exec":
                 answer = self.exec_answer(body)
                 return answer if isinstance(answer, httpx.Response) else httpx.Response(200, json=answer)
@@ -300,7 +300,7 @@ def test_the_instance_serves_no_call_until_its_operator_turns_them_on(w):
     assert w.azure == [] and w.rth.requests == [] and w.plugs == [] and w.calls() == {}
 
 
-def test_calls_are_on_as_shipped_and_off_when_the_operator_says_so():
+def test_calls_are_on_as_shipped_and_off_when_the_operator_says_so(realtime_plane_put_back):
     import importlib
     saved = os.environ.pop("HR_REALTIME", None)
     try:
@@ -312,8 +312,6 @@ def test_calls_are_on_as_shipped_and_off_when_the_operator_says_so():
     finally:
         if saved is not None:
             os.environ["HR_REALTIME"] = saved
-        importlib.reload(rp)
-        rp.error = lambda *a, **k: gw.uhp_error(*a, **k)       # what app.py installed at import
 
 
 def test_the_sweep_runs_whatever_the_switch_says(w):
@@ -1514,7 +1512,7 @@ CODE_SKILL = ("---\nname: codeword\ndescription: The desk's code word. Load it w
 DICE_SKILL = {"name": "dice-roller", "files": [
     {"path": "SKILL.md", "content": "---\nname: dice-roller\ndescription: Rolls dice by running a script.\n---\nRun scripts/roll.py."},
     {"path": "scripts/roll.py", "content": "print(4)\n"}]}
-NOTE = '_Note: the skill was not offered on this call: "dice-roller" (it runs scripts, and this base has no shell)._'
+NOTE = '_Note: the skill was not offered on this call: "dice-roller" (it runs scripts, and no commands can be run on this reply)._'
 
 
 def _skills_on(w, hid="chrn_a", skills=None, disabled=None):
@@ -1538,7 +1536,7 @@ def test_a_calls_skills_are_listed_in_its_instructions_and_loaded_from_a_server_
     out = w.create()
     call = out["call_id"]
     assert out["skills"] == ["codeword"]
-    assert out["skills_unavailable"] == [{"name": "dice-roller", "reason": "it runs scripts, and this base has no shell"}]
+    assert out["skills_unavailable"] == [{"name": "dice-roller", "reason": "it runs scripts, and no commands can be run on this reply"}]
     h = w.rth.body()["harness"]
     # the skills' server first, so its load_skill is the one the instructions name; the plugs server as before
     assert [s["name"] for s in h["mcp_servers"]] == ["skills", "plugs"]
@@ -1608,8 +1606,8 @@ def test_disabling_load_skill_on_the_setup_withdraws_its_skills_from_a_call_and_
     h = w.rth.body()["harness"]
     assert [s["name"] for s in h["mcp_servers"]] == ["plugs"] and "## Skills" not in h["instructions"]
     assert out["skills"] == [] and out["skills_unavailable"] == [
-        {"name": "dice-roller", "reason": "it runs scripts, and this base has no shell"},
-        {"name": "codeword", "reason": "the load_skill tool is disabled on this harness"}]
+        {"name": "dice-roller", "reason": "it runs scripts, and no commands can be run on this reply"},
+        {"name": "codeword", "reason": "the load_skill tool is switched off for this agent"}]
     (first,) = w.turns(out["session_id"])
     assert first["assistant"].startswith('_Note: the skills were not offered on this call: "dice-roller"')
 
@@ -1787,8 +1785,8 @@ def test_with_no_sandbox_a_call_has_no_run_command_and_its_thread_says_why(w):
     h = w.rth.body()["harness"]
     assert [s["name"] for s in h["mcp_servers"]] == ["plugs"] and "tool_timeout_seconds" not in h
     (first,) = w.turns(out["session_id"])
-    assert first["assistant"] == ("_Note: the run_command tool was not offered on this call: this instance runs tasks "
-                                  "without a sandbox, so it runs no commands._")
+    assert first["assistant"] == ("_Note: the run_command tool was not offered on this call: commands are not run "
+                                  "here, because tasks here have no sandbox._")
     # and a runner that cannot be asked runs nothing either
     w.runner.clear()
     gw._RUNNER_SHELL.clear()

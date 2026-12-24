@@ -56,6 +56,8 @@ class Wire:
 def _connect_answers_alone(monkeypatch):
     """These stubs answer one route each, as the vendor's health route answered; the record a connection writes, reads
     back and deletes is held to real answers in test_memory_provisioning.py (the round trip)."""
+    memory_graphiti._SERVERS.clear()
+
     async def kept(engine, key, base, org):
         return ""
     monkeypatch.setattr(gw, "_memory_round_trip", kept)
@@ -246,6 +248,8 @@ def _reads_its_copy(monkeypatch):
              "nodes": {}, "deleted": [], "posted": []}
 
     def answer(method, path, params, body):
+        if path == "/check":
+            return {"ok": True, "server": memory_graphiti.SERVER}
         if method == "POST" and path == "/nodes":
             n = {"uuid": "n_s", "name": body["name"], "summary": body["summary"], "labels": body["labels"], "attributes": body["attributes"]}
             state["nodes"]["n_s"] = n
@@ -482,9 +486,9 @@ def test_a_search_of_one_memory_never_returns_anothers_file_or_a_kept_version(wi
             return {"success": True, "metadata": {"results": [{"path": theirs, "scores": {"keyword": 9}}, {"path": kept, "scores": {"keyword": 9}}, {"path": mine, "scores": {"keyword": 1}}]}}
         if path == "/stat":
             reads.append(body["path"])
-            return {"metadata": {"exists": True, "frontmatter": {"hr_type": "note"}}}
+            return {"success": True, "metadata": {"exists": True, "frontmatter": {"hr_type": "note"}}}
         if path == "/load":
-            return {"answer": "---\n---\nwords"}
+            return {"success": True, "answer": "---\n---\nwords"}
         return {"success": True}
     wired(memory_reme, answer)
     out = run(memory_reme.ReMe("http://vendor.test").recall("hmem_a", {"query": "", "text": "words"}))

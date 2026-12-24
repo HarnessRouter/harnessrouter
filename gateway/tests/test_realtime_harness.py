@@ -665,7 +665,7 @@ def test_no_usage_reported_is_no_figure_not_zero():
 
 
 # ── the instance's choice of provider ───────────────────────────────────────────────────────────
-def test_calls_are_relayed_by_a_harness_unless_the_instance_says_azure():
+def test_calls_are_relayed_by_a_harness_unless_the_instance_says_azure(realtime_plane_put_back):
     saved = {k: os.environ.pop(k, None) for k in ("HR_REALTIME_PROVIDER", "HR_REALTIME_HARNESS_URL", "HR_REALTIME_HARNESS_PUBLIC_URL")}
     try:
         m = importlib.reload(rp)
@@ -681,7 +681,6 @@ def test_calls_are_relayed_by_a_harness_unless_the_instance_says_azure():
             os.environ.pop(k, None)
             if v is not None:
                 os.environ[k] = v
-        importlib.reload(rp)
 
 
 def test_the_direct_provider_still_answers_a_webrtc_address_and_runs_tools_here(monkeypatch):

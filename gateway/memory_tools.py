@@ -783,6 +783,10 @@ async def doc_section(seam: Seam, *, kept_after: bool = True, person: bool = Fal
             if e.code != "memory_unsupported":       # an engine that keeps none is no fault; one that didn't answer is said
                 lines.append(STANDING_UNREAD)
                 print(f"[memories] standing instructions not read for a task: code={e.code}", flush=True)
+        lost = int((p.get("partial") or {}).get("unread") or 0)
+        if lost:
+            lines.append(f"  ({lost} of the records kept here couldn't be read, so if a standing instruction might apply to what you "
+                         "do, tell the person that.)")
         recs = p.get("records") or []
         # only what a person set stands; what an agent set is placed with what was recalled, as data (_noted_line)
         said = [x for x in (_standing_line(r) for r in recs if set_by_a_person(r)) if x]

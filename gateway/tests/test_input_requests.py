@@ -311,6 +311,93 @@ def test_a_question_and_its_answer_over_the_api(api, monkeypatch):
     assert r.status_code == 409 and r.json()["error"]["code"] == "input_not_pending"
 
 
+def _opts(*pairs):
+    return [{"id": i, "label": label} for i, label in pairs]
+
+
+@pytest.mark.parametrize("options, kind, ids", [
+    (_opts(("yes", "Cancel"), ("no", "Delete it")), "choice", ["option_1", "option_2"]),
+    (_opts(("yes", "No"), ("no", "Yes")), "choice", ["option_1", "option_2"]),           # swapped
+    (_opts(("yes", "是"), ("no", "否")), "choice", ["option_1", "option_2"]),
+    (_opts(("YES", "Ja"), ("no", "No, keep it")), "choice", ["option_1", "no"]),
+    (_opts(("option_2", "Keep"), ("yes", "Nothing")), "choice", ["option_2", "option_2_"]),   # the neutral id is taken
+    (_opts(("no", "Not now"), ("later", "Later")), "choice", ["option_1", "later"]),       # "no" as a word, not a start
+    (_opts(("yes", "Yes, delete it"), ("no", "no")), "confirm", ["yes", "no"]),
+    (_opts(("staging", "Staging"), ("production", "Production")), "confirm", ["staging", "production"]),
+])
+@pytest.mark.parametrize("in_a_form", [False, True])
+def test_an_id_says_yes_or_no_only_where_the_label_does(options, kind, ids, in_a_form):
+    given = json.dumps(options)
+    for asked in ("confirm", "choice"):
+        q = {"kind": asked, "prompt": "Delete the old files?", "options": options}
+        req = {"kind": "form", "questions": [{"id": "q1", **q}, {"id": "q2", "kind": "free_text", "prompt": "Why?"}]} \
+            if in_a_form else q
+        item = gw._ir_clean(req)
+        got = item["questions"][0] if in_a_form else item
+        assert got["kind"] == (kind if asked == "confirm" else "choice")
+        assert [o["id"] for o in got["options"]] == ids
+        assert [o["label"] for o in got["options"]] == [o["label"] for o in options] and "allow_other" not in got
+        assert json.dumps(options) == given                                          # what was reported isn't rewritten
+
+
+def test_a_yes_under_another_label_is_answered_and_told_by_its_label(blobs):
+    tr = _tr()
+    tr.set_input_request({"kind": "confirm", "prompt": "Delete it?", "options": _opts(("yes", "Cancel"), ("no", "Delete"))})
+    prev = _prev(tr.pending_input())
+    rid = tr.input_request["id"]
+    e = _refused(prev, {"input_request_id": rid, "answer": "yes"})
+    assert e.status_code == 422
+    acc = _accept(prev, {"input_request_id": rid, "answer": "option_1"})
+    assert gw._answer_prompt(acc, None) == 'Answer to your question "Delete it?": "option_1" ("Cancel")'
+
+
+CITIES = _opts(("lisbon", "Lisbon"), ("porto", "Porto (north)"), ("north", "Faro (north)"), ("x", "(x)"))
+READ = "- Lisbon\n- Porto (north)\n- Faro (north)\n- (x)"
+GIVEN = "- Lisbon (lisbon)\n- Porto (north) (porto)\n- Faro (north) (north)\n- (x) (x)"
+
+
+@pytest.mark.parametrize("question, read, given", [
+    ({"kind": "choice", "prompt": "Which city (lisbon)?", "description": "- Lisbon (lisbon)", "options": CITIES},
+     f"Which city (lisbon)?\n- Lisbon (lisbon)\n{READ}", f"Which city (lisbon)?\n- Lisbon (lisbon)\n{GIVEN}"),
+    ({"kind": "confirm", "prompt": "Book it?"}, "Book it?\n- Yes\n- No", "Book it?\n- Yes (yes)\n- No (no)"),
+    ({"kind": "form", "title": "Your trip", "questions": [
+        {"id": "q1", "kind": "choice", "prompt": "Which city?", "multiple": True, "options": CITIES},
+        {"id": "q2", "kind": "free_text", "prompt": "Anything else?"}]},
+     f"Your trip\n1. Which city?\n{READ}\n2. Anything else?", f"Your trip\n1. Which city?\n{GIVEN}\n2. Anything else?"),
+], ids=["choice", "confirm", "form"])
+def test_a_question_read_back_shows_its_labels_alone(api, monkeypatch, question, read, given):
+    """In the task's history and on a share link; the response, the record and what a model is handed keep the ids."""
+    async def runner(translator, **kw):
+        translator.feed({"type": "assistant", "message": {"content": [{"type": "text", "text": "I looked (x)."}]}})
+        translator.incomplete_reason = "input_required"
+        translator.set_input_request(question)
+        return "incomplete", [], {"status": "incomplete"}
+    monkeypatch.setattr(gw, "_resp_execute", runner)
+    first = api.post("/v1/responses", json={"input": "ask me", "metadata": {"harness_id": _harness(api)}}).json()
+    sid = first["metadata"]["session_id"]
+
+    async def shared(token):
+        return sid
+    monkeypatch.setattr(gw, "_share_sid", shared)
+    for _ in range(2):                                   # a read leaves the record as it was for the next one
+        for url in (f"/v1/sessions/{sid}/turns", "/share/shrtok/turns"):
+            assert api.get(url).json()["turns"][0]["assistant"] == f"I looked (x).\n\n{read}", url
+    assert asyncio.run(gw._session_turns_data(sid, strict=True))["turns"][0]["assistant"] == f"I looked (x).\n\n{given}"
+    for out in (first["output"], api.get(f"/v1/responses/{first['id']}").json()["output"]):
+        assert out[-1]["type"] == "input_request" and out[-2]["content"][0]["text"] == given
+
+
+def test_words_that_are_not_the_question_are_shown_as_they_are():
+    def message(text):
+        return {"type": "message", "content": [{"type": "output_text", "text": text, "annotations": []}]}
+    item = {"id": "ir_1", "type": "input_request", "kind": "choice", "prompt": "Which city?", "options": CITIES}
+    words = gw._input_request_text(item)
+    for output in ([message(words)],                                      # no question after it
+                   [message(words + " Thanks."), item],                   # more than its words
+                   [message(words), {"type": "function_call", "name": "t", "arguments": "{}"}, item], [item], []):
+        assert gw._output_as_read(output) == output
+
+
 def test_other_input_voids_the_question_and_the_response_says_so(api, monkeypatch):
     fake = _FakeRunner()
     monkeypatch.setattr(gw, "_resp_execute", fake)

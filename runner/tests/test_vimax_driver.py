@@ -556,3 +556,84 @@ def test_the_install_check_says_what_another_vimax_lacks(monkeypatch):
     with pytest.raises(RuntimeError) as e:
         drv.check(SRC)
     assert "PromptPart" in str(e.value)
+
+
+# ── a turn the system or the runner ends ───────────────────────────────────────────────────────
+def test_the_request_is_kept_from_the_start_of_the_turn(tmp_path):
+    seen = []
+
+    class Looks(Script):
+        async def complete(self, messages, tools):
+            seen.append([json.loads(p.read_text()) for p in (tmp_path / ".harness" / "vimax").glob("*/history.json")])
+            return await super().complete(messages, tools)
+    _, first = turn(tmp_path, Looks("ok"), prompt="a film about a fox")
+    note = {"role": "assistant", "content": drv.STOPPED_NOTE}
+    assert seen == [[[{"role": "user", "content": "a film about a fox"}, note]]]
+    llm = Looks("ok")
+    turn(tmp_path, llm, prompt="longer", resume_session_id=first["session_id"])
+    assert seen[1][0][-2:] == [{"role": "user", "content": "longer"}, note] and len(seen[1][0]) == 4
+    # and the model is never shown the line: what was written is replaced when the turn ends
+    assert not any(m["content"] == drv.STOPPED_NOTE for m in llm.seen[0]["messages"])
+    assert drv.STOPPED_NOTE not in drv.history_path(tmp_path, first["session_id"]).read_text()
+
+
+def test_a_turn_that_ran_out_of_memory_says_so_and_keeps_its_request(tmp_path, monkeypatch):
+    import vimax_backend
+    agent_runtime, _p, _a = drv.load_vimax(SRC)
+    real = agent_runtime.build_runtime
+
+    def runtime(*a, **k):
+        loop = real(*a, **k)
+
+        async def out_of_memory(_text):
+            raise MemoryError
+            yield
+        loop.stream_events = out_of_memory
+        return loop
+    monkeypatch.setattr(agent_runtime, "build_runtime", runtime)
+    _, result = turn(tmp_path, Script("ok"))
+    assert (result["subtype"], result["reason"], result["result"]) == ("error", "out_of_memory", vimax_backend.OUT_OF_MEMORY)
+    assert drv.load_history(tmp_path, result["session_id"])[0][-1]["content"] == drv.STOPPED_NOTE
+
+
+def test_a_sigterm_after_the_turn_stopped_does_not_cost_its_result(tmp_path, monkeypatch):
+    """The runner stops the process at an accepted question, while the driver saves the conversation."""
+    import signal
+    import vimax_products
+    real, sent = vimax_products.publish, []
+
+    def publish(cwd):
+        os.kill(os.getpid(), signal.SIGTERM)
+        time.sleep(0.05)
+        sent.append(1)
+        return real(cwd)
+    monkeypatch.setattr(vimax_products, "publish", publish)
+    ask = {"kind": "confirm", "prompt": "Render now?"}
+    _events, result = turn(tmp_path, Script(("call", "ask_user", ask)), input_requests=True)
+    assert sent == [1] and result["reason"] == "input_required" and result["input_request"]["prompt"] == "Render now?"
+    assert signal.getsignal(signal.SIGTERM) == signal.SIG_DFL
+
+
+def test_a_conversation_that_cannot_be_saved_costs_a_sentence_and_not_the_answer(tmp_path):
+    (tmp_path / ".harness").write_text("a file where the folder goes")
+    events, result = turn(tmp_path, Script("Here it is."))
+    assert result["subtype"] == "success" and result["result"].startswith("Here it is.")
+    assert [e["text"] for e in events if e.get("subtype") == "notice"] == [drv.NOT_SAVED]
+
+
+def test_half_a_surrogate_pair_costs_neither_the_turn_nor_the_rest_of_the_conversation(tmp_path):
+    """JSON can carry one and a file cannot. In the model's answer, in a call of its, in what the person writes, and in a
+    conversation that already holds one."""
+    llm = Script(("call", "write_file", {"path": "a.txt", "content": "a \ud83d fox"}), "A caf\u00e9 \ud83d scene.")
+    _events, first = turn(tmp_path, llm)
+    assert first["subtype"] == "success" and first["result"].startswith("A caf\u00e9 ? scene.")
+    assert (tmp_path / "a.txt").read_text(encoding="utf-8") == "a ? fox"
+    saved = tmp_path / ".harness" / "vimax" / first["session_id"] / "history.json"
+    old = json.loads(saved.read_text(encoding="utf-8"))
+    assert old[1]["content"].startswith("A caf\u00e9 ? scene.")
+    old[1]["content"] = "then \ud83d"
+    saved.write_text(json.dumps(old), encoding="utf-8")
+    events, second = turn(tmp_path, Script("Done."), prompt="again \ud83d", resume_session_id=first["session_id"])
+    assert second["subtype"] == "success" and not [e for e in events if e.get("subtype") == "notice"]
+    said = [m["content"] for m in json.loads(saved.read_text(encoding="utf-8"))]
+    assert said[1] == "then ?" and said[2].startswith("again ?") and said[3].startswith("Done.")

@@ -40,11 +40,8 @@ ANSWER = json.dumps(ask_user_mcp.answer(ASKED, NONCE))
 FIX = pathlib.Path(__file__).resolve().parent / "fixtures"
 
 
-def _rec(backend: str, cwd: pathlib.Path | None = None, nonce: str = NONCE) -> dict:
-    rec = {"asks": True, "ask_nonce": nonce, "backend": backend}
-    if cwd is not None:
-        rec["ask_record"] = rs._ask_record_path(str(cwd), nonce)
-    return rec
+def _rec(backend: str, nonce: str = NONCE) -> dict:
+    return {"asks": True, "ask_nonce": nonce, "backend": backend}
 
 
 def _watch(events: list[dict], rec: dict, cwd: str = "/nonexistent") -> dict | None:
@@ -135,9 +132,9 @@ def test_fx_reads_the_question_from_the_record_since_its_stream_has_outcomes_onl
                            state)
     evs += rs._fx_to_claude({"type": "tool_end", "call_id": "c1", "name": "toolbox", "status": "completed"}, state)
     assert evs[-1]["message"]["content"][0]["content"] == "completed"
-    assert _watch(evs, _rec("fx", tmp_path), str(tmp_path)) == ASKED
+    assert _watch(evs, _rec("fx"), str(tmp_path)) == ASKED
     # the same stream on a base that does show its output is not read from the record
-    assert _watch(evs, _rec("opencode", tmp_path), str(tmp_path)) is None
+    assert _watch(evs, _rec("opencode"), str(tmp_path)) is None
 
 
 # ── what is not a question ───────────────────────────────────────────────────────────────────────
@@ -167,10 +164,12 @@ def test_a_result_cut_short_is_read_from_the_record(tmp_path):
     record.parent.mkdir(parents=True)
     record.write_text(ANSWER)
     cut = ANSWER[:ANSWER.index(NONCE) + len(NONCE) + 20]      # the nonce comes first, so a cut keeps it
-    assert _watch([_result_ev(cut)], _rec("opencode", tmp_path), str(tmp_path)) == ASKED
+    assert _watch([_result_ev(cut)], _rec("opencode"), str(tmp_path)) == ASKED
     # a record of another turn is not this one's
     record.write_text(json.dumps(ask_user_mcp.answer(ASKED, "other-turn")))
-    assert _watch([_result_ev(cut)], _rec("opencode", tmp_path), str(tmp_path)) is None
+    assert _watch([_result_ev(cut)], _rec("opencode"), str(tmp_path)) == {}        # asked, and not to be read back
+    # a result that only mentions the nonce is no answer, cut or not
+    assert _watch([_result_ev("ask_user_mcp.py --turn " + NONCE)], _rec("opencode"), str(tmp_path)) is None
 
 
 def test_a_record_that_is_a_link_is_not_followed(tmp_path):
@@ -179,7 +178,7 @@ def test_a_record_that_is_a_link_is_not_followed(tmp_path):
     record = pathlib.Path(rs._ask_record_path(str(tmp_path), NONCE))
     record.parent.mkdir(parents=True)
     record.symlink_to(elsewhere)
-    assert rs._ask_record_question(str(record), str(tmp_path), NONCE) is None
+    assert rs._ask_record_question(str(tmp_path), NONCE) is None
 
 
 # ── the whole turn, through _run_turn_bg ─────────────────────────────────────────────────────────
@@ -206,8 +205,7 @@ def _run(tmp_path, script: str, normalize=rs._claude_passthrough, backend="claud
     path = tmp_path / "stream.py"
     path.write_text(script)
     _turns[turn_id] = {"status": "running", "events": [], "result": "", "done": False, "started": time.time(),
-                       "backend": backend, "model": "m", "asks": True, "ask_nonce": NONCE,
-                       "ask_record": rs._ask_record_path(str(tmp_path), NONCE)}
+                       "backend": backend, "model": "m", "asks": True, "ask_nonce": NONCE}
     try:
         rs._run_turn_bg(turn_id, [sys.executable, str(path)], os.environ.copy(), str(tmp_path), normalize, "m",
                         timeout_seconds=30)
@@ -254,7 +252,7 @@ def test_an_fx_turn_through_the_runner_ends_on_ask_user_read_from_its_record(tmp
     path.write_text(f"import sys\nsys.stdout.write({lines!r})\nsys.stdout.flush()\n")
     turn_id = "fx-ask-" + uuid.uuid4().hex
     _turns[turn_id] = {"status": "running", "events": [], "result": "", "done": False, "started": time.time(),
-                       "backend": "fx", "model": "m", "asks": True, "ask_nonce": NONCE, "ask_record": str(record)}
+                       "backend": "fx", "model": "m", "asks": True, "ask_nonce": NONCE}
     try:
         rs._run_turn_bg(turn_id, [sys.executable, str(path)], os.environ.copy(), str(tmp_path), rs._fx_to_claude,
                         "m", timeout_seconds=30)
@@ -281,7 +279,17 @@ def test_the_question_server_answers_the_client_s_own_protocol_version():
 
 # ── hermes, polling its database ─────────────────────────────────────────────────────────────────
 
-def test_a_hermes_turn_ends_on_the_answer_in_its_database(monkeypatch, tmp_path):
+def _said_so(rec: dict) -> None:
+    """Done, with the sentence as the answer and in the transcript."""
+    assert rec["status"] == "done" and not rec.get("reason") and not rec.get("input_request") and not rec.get("error")
+    final = [e for e in rec["events"] if e.get("type") == "result"][-1]
+    assert rec["result"] == final["result"] == rs._ASK_UNSHOWN and final["subtype"] == "success"
+    said = [e for e in rec["events"] if e.get("type") == "assistant" and rs._ASK_UNSHOWN in json.dumps(e)]
+    assert len(said) == 1
+
+
+@pytest.mark.parametrize("answer", ["whole", "cut"])
+def test_a_hermes_turn_ends_on_the_answer_in_its_database(monkeypatch, tmp_path, answer):
     db_file = tmp_path / "state.db"
     db = sqlite3.connect(db_file)
     db.execute("CREATE TABLE sessions (id TEXT PRIMARY KEY, started_at REAL)")
@@ -292,7 +300,7 @@ def test_a_hermes_turn_ends_on_the_answer_in_its_database(monkeypatch, tmp_path)
             "function": {"name": "mcp_harnessrouter_ask_user", "arguments": json.dumps(FORM_IN)}}
     for role, content, calls, cid in (("user", "write the report", None, None),
                                       ("assistant", "", json.dumps([call]), None),
-                                      ("tool", ANSWER, None, "call_1")):
+                                      ("tool", ANSWER if answer == "whole" else ANSWER[:120], None, "call_1")):
         db.execute("INSERT INTO messages (session_id, role, content, tool_calls, tool_call_id) "
                    "VALUES ('sess-1', ?, ?, ?, ?)", (role, content, calls, cid))
     db.commit()
@@ -311,8 +319,7 @@ def test_a_hermes_turn_ends_on_the_answer_in_its_database(monkeypatch, tmp_path)
                         lambda cmd, **kw: real_popen([sys.executable, "-c", "import time; time.sleep(30)"],
                                                      **{k: v for k, v in kw.items() if k in keep}))
     turn_id = "hermes-ask-" + uuid.uuid4().hex
-    _turns[turn_id] = {"events": [], "done": False, "backend": "hermes", "asks": True, "ask_nonce": NONCE,
-                       "ask_record": rs._ask_record_path(str(tmp_path), NONCE)}
+    _turns[turn_id] = {"events": [], "done": False, "backend": "hermes", "asks": True, "ask_nonce": NONCE}
     t0 = time.time()
     try:
         rs._run_hermes_bg(turn_id, str(tmp_path), {**os.environ, "HERMES_HOME": str(tmp_path),
@@ -322,6 +329,8 @@ def test_a_hermes_turn_ends_on_the_answer_in_its_database(monkeypatch, tmp_path)
     finally:
         _turns.pop(turn_id, None)
     assert time.time() - t0 < 10, "hermes was left to run on past the question"
+    if answer == "cut":
+        return _said_so(rec)
     assert rec["status"] == "incomplete" and rec["reason"] == "input_required" and rec["input_request"] == ASKED
     final = [e for e in rec["events"] if e.get("type") == "result"][-1]
     assert final["subtype"] == "incomplete" and final["is_error"] is False and final["input_request"] == ASKED
@@ -370,23 +379,26 @@ CODEX_ASKED = {"kind": "form", "prompt": "Language; Token", "questions": [
     {"id": "q2", "kind": "secret", "prompt": "The API token?", "header": "Token"}]}
 
 
-def _appserver(tmp_path, mode: str, asks: bool = True) -> dict:
+def _appserver(tmp_path, mode: str, asks: bool = True, answer: str = ANSWER) -> dict:
     bindir = tmp_path / "bin"
     bindir.mkdir(exist_ok=True)
     fake = bindir / "codex"
     fake.write_text(f"#!{sys.executable}\n" + _FAKE_APPSERVER)
     fake.chmod(0o755)
     env = {**os.environ, "PATH": f"{bindir}:{os.environ.get('PATH', '')}", "FAKE_MODE": mode,
-           "FAKE_ANSWER": ANSWER, "CODEX_HOME": str(tmp_path / "codex-home")}
+           "FAKE_ANSWER": answer, "CODEX_HOME": str(tmp_path / "codex-home")}
     turn_id = "appserver-ask-" + uuid.uuid4().hex
     _turns[turn_id] = {"status": "running", "events": [], "result": "", "done": False, "started": time.time(),
-                       "backend": "codex", "model": "m", "asks": asks, "ask_nonce": NONCE if asks else "",
-                       "ask_record": rs._ask_record_path(str(tmp_path), NONCE) if asks else ""}
+                       "backend": "codex", "model": "m", "asks": asks, "ask_nonce": NONCE if asks else ""}
     try:
         rs._run_codex_appserver_bg(turn_id, str(tmp_path), env, "m", "go", None, 30)
         return _turns[turn_id]
     finally:
         _turns.pop(turn_id, None)
+
+
+def test_codex_on_the_app_server_says_so_when_the_answer_cannot_be_read_back(tmp_path):
+    _said_so(_appserver(tmp_path, "mcp", answer=ANSWER[:120]))
 
 
 def test_codex_on_the_app_server_ends_at_ask_users_answer(tmp_path):

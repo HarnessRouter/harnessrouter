@@ -126,8 +126,8 @@ def test_a_note_reme_drew_from_a_conversation_never_stands(monkeypatch):
             if front is None:
                 return {"success": False, "metadata": {"exists": False}}
             if path == "/stat":
-                return {"metadata": {"exists": True, "frontmatter": front}}
-            return {"answer": "---\n" + "\n".join(f"{k}: {json.dumps(v)}" for k, v in front.items()) + "\n---\n\n" + said}
+                return {"success": True, "metadata": {"exists": True, "frontmatter": front}}
+            return {"success": True, "answer": "---\n" + "\n".join(f"{k}: {json.dumps(v)}" for k, v in front.items()) + "\n---\n\n" + said}
         if path == "/list":
             return {"success": True, "metadata": {"items": list(files)}}
         return {"success": True}

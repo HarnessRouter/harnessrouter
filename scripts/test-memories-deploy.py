@@ -9,6 +9,7 @@
 The whole flow, with Docker, is run by hand: see the Memories section of docs/self-hosting-guide.md."""
 import os
 import re
+import shutil
 import stat
 import subprocess
 import sys
@@ -89,6 +90,50 @@ for eng in ("MEM0", "GRAPHITI", "HINDSIGHT", "REME"):
     check(f"${{OPENAI_API_KEY:-${{{eng}_MODEL_KEY:-}}}}" in compose, f"{eng.lower()} calls models with its own credential, or your own key")
 check(re.search(r"networks:\n  default:\n    name: \$\{HR_MEMORIES_NAME:-harnessrouter-memories\}\n    external: true", compose) is not None,
       "the network is made by up.sh and kept when the engines stop")
+# what Hindsight keeps beside its facts: no model call is recorded, the sweep that clears an earlier setup's stays on
+# (it runs only while tracing is), and a finished request's words go after a day
+hindsight = compose.partition("\n  hindsight:\n")[2].partition("\n  # Address: http://mem0")[0]
+for name, value in (("LLM_TRACE_ENABLED", "true"), ("LLM_TRACE_EXCLUDE_SCOPES", "*"), ("LLM_TRACE_RETENTION_DAYS", "1"),
+                    ("LLM_TRACE_DELETE_WITH_DOCUMENT", "true"), ("OPERATION_RETENTION_DAYS", "1")):
+    check(re.findall(rf"^      HINDSIGHT_API_{name}: (.*)$", hindsight, re.M) == [f'"{value}"'], f"hindsight runs with {name}={value}")
+build = src.find("    compose $PROFILES build || die ")
+check(0 < build < src.find('( umask 077') < src.find("\ncompose $PROFILES up -d "), "up.sh builds the engines made here before it changes anything")
+with tempfile.TemporaryDirectory() as tmp:
+    # a docker that answers for a HarnessRouter container and fails every build: up.sh stops there, having changed nothing
+    here = os.path.join(os.path.realpath(tmp), "my memories")
+    shutil.copytree(os.path.join(ROOT, "deploy", "memories"), here, ignore=shutil.ignore_patterns(".env"))
+    docker, asked = os.path.join(tmp, "docker"), os.path.join(tmp, "asked")
+    with open(docker, "w") as f:
+        f.write("""#!/bin/sh
+{ for a in "$@"; do printf '%s|' "$a"; done; echo "$HR_MEMORIES_NAME"; } >> "$ASKED"
+case "$*" in
+  *" build") exit 17 ;;
+  "image inspect "*) case " $IMAGES " in *" $3 "*) ;; *) exit 1 ;; esac ;;
+  *State.Running*) echo true ;;
+esac
+""")
+    os.chmod(docker, 0o755)
+    env = {**os.environ, "PATH": tmp + os.pathsep + os.environ["PATH"], "ASKED": asked, "HR_CONTAINER": "hr"}
+
+    def failed(engines: list, images: str, **more) -> tuple[list, str]:
+        open(asked, "w").close()
+        got = subprocess.run(["bash", os.path.join(here, "up.sh"), *engines], capture_output=True, text=True, env={**env, "IMAGES": images, **more})
+        check(got.returncode == 1 and "nothing was changed: the engines that were running still run" in got.stderr, "a build that fails is said, with what still runs")
+        return [x for x in open(asked).read().splitlines() if not x.startswith("image|")], got.stderr
+
+    calls, said = failed(["graphiti"], "harnessrouter-memories-graphiti")
+    check("|build|" in calls[-1] and not any("|up|" in c or "network|create" in c for c in calls)
+          and not os.path.exists(os.path.join(here, ".env")), "and nothing was started, written or made after it")
+    TO_START = "To start the engines as they were, run:"
+    check(TO_START not in said, "a first start has nothing to go back to")
+    open(os.path.join(here, ".env"), "w").close()
+    check(TO_START not in failed(["graphiti", "mem0"], "harnessrouter-memories-graphiti")[1], "nor one whose other image was never made")
+    open(os.path.join(here, "docker-compose.override.yml"), "w").close()
+    built, said = failed(["graphiti", "reme"], "my-stack-graphiti", HR_MEMORIES_NAME="my-stack")
+    command = said.partition(TO_START)[2].strip()
+    open(asked, "w").close()
+    check(command.count("\n") == 0 and subprocess.run(["bash", "-c", command], env=env).returncode == 0, "otherwise the command that starts them is said, on one line")
+    check(open(asked).read().splitlines() == [built[-1].replace("|build|", "|up|-d|")], "and it is up.sh's own: the same folder, files, name and engines")
 for eng, port in (("mem0", 8000), ("graphiti", 8000), ("hindsight", 8888), ("reme", 2333)):
     check(f"{eng}) echo http://{eng}:{port}" in src, f"up.sh's address for {eng} is :{port}")
 

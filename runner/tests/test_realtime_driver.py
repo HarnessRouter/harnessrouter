@@ -503,7 +503,7 @@ def test_a_skill_that_runs_scripts_is_not_offered_and_the_turn_says_which(tmp_pa
             _skill(tmp_path, "refunds", {"SKILL.md": REFUNDS, "references/policy.md": "Thirty days."})])
         told, offered = fake.sessions[0]["instructions"], fake.sessions[0]["tools"]
     left = [e["skills"] for e in events if e["type"] == "system" and e["subtype"] == "skills_unavailable"]
-    assert left == [[{"name": "pdf", "reason": "it runs scripts, and this base has no shell"}]]
+    assert left == [[{"name": "pdf", "reason": "it runs scripts, and no commands can be run on this reply"}]]
     assert "- refunds" in told and "pdf" not in told
     assert "load_skill" in offered and "read_skill_resource" in offered
     assert result["subtype"] == "success"
@@ -541,7 +541,7 @@ def test_a_harness_that_disables_load_skill_gets_no_skills_and_is_told_so(tmp_pa
         told, offered = fake.sessions[0]["instructions"], fake.sessions[0]["tools"]
     assert "Skills" not in told and "load_skill" not in offered
     left = [e["skills"] for e in events if e["type"] == "system" and e["subtype"] == "skills_unavailable"]
-    assert left == [[{"name": "refunds", "reason": "the load_skill tool is disabled on this harness"}]]
+    assert left == [[{"name": "refunds", "reason": "the load_skill tool is switched off for this agent"}]]
 
 
 def test_a_turn_over_its_step_budget_ends_error_max_turns_and_keeps_no_unanswered_call(tmp_path, mint, mcp_url):
@@ -1074,7 +1074,7 @@ def test_without_run_command_a_skill_that_carries_scripts_is_still_left_out(tmp_
         events, _ = turn(tmp_path, fake, mint, shell=SHELL_ON, tools_disabled=["run_command"], skills=[
             _skill(tmp_path, "dice", {"SKILL.md": REFUNDS, "scripts/roll.py": "print(4)\n"})])
     left = [e["skills"] for e in events if e["type"] == "system" and e["subtype"] == "skills_unavailable"]
-    assert left == [[{"name": "dice", "reason": "it runs scripts, and this base has no shell"}]]
+    assert left == [[{"name": "dice", "reason": "it runs scripts, and no commands can be run on this reply"}]]
 
 
 def test_an_mcp_servers_run_command_keeps_the_name_and_scripts_are_then_left_out(tmp_path, mint, monkeypatch):
@@ -1096,7 +1096,7 @@ def test_an_mcp_servers_run_command_keeps_the_name_and_scripts_are_then_left_out
     notes = [e["tools_unavailable"] for e in events if e["type"] == "system" and e["subtype"] == "notice"]
     assert notes == [[{"name": "run_command", "reason": realtime_shell.NAME_TAKEN}]]
     left = [e["skills"] for e in events if e["type"] == "system" and e["subtype"] == "skills_unavailable"]
-    assert left == [[{"name": "dice", "reason": "it runs scripts, and this base has no shell"}]]
+    assert left == [[{"name": "dice", "reason": "it runs scripts, and no commands can be run on this reply"}]]
 
 
 @pytest.mark.skipif(not LINUX, reason="non-dumpable is Linux's; CI runs it")

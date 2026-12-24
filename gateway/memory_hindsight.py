@@ -79,8 +79,21 @@ def _stamp(record: dict) -> dict:
     return {"timestamp": str(t)} if t else {}
 
 class HindsightUnavailable(mp.MemoryError):
-    def __init__(self, why: str):
+    def __init__(self, why: str, http: int = 0):
         super().__init__(502, "memory_unavailable", f"Hindsight did not answer: {mp.error_words(why)}")
+        self.http = http                # the status it answered with; 0 when it didn't answer
+
+
+NOT_READ = "This memory couldn't be read just now. Try again in a moment."
+# Statuses that say Hindsight (or what is in front of it) can't answer now, whatever was asked: never one record's fault.
+_NOT_NOW = (429, 502, 503, 504)
+
+
+class _Broken:
+    """One document among many that Hindsight can't hand over: left out and counted, never the end of the others."""
+
+    def __init__(self, rid: str, why: str):
+        self.rid, self.why = rid, why
 
 
 async def check(api_key: str, base_url: str = "") -> str:
@@ -178,7 +191,7 @@ class Hindsight(mp.Provider):
             return r
         if r.status_code in (401, 403):
             raise mp.MemoryError(503, "memory_unavailable", "Hindsight refused this workspace's key: reconnect it.")
-        raise HindsightUnavailable(f"HTTP {r.status_code}")
+        raise HindsightUnavailable(f"HTTP {r.status_code}", r.status_code)
 
     @staticmethod
     def _bank(mid: str) -> str:
@@ -228,7 +241,7 @@ class Hindsight(mp.Provider):
                 return json.loads(meta.get(k) or d)
             except ValueError:
                 return json.loads(d)
-        version = int(meta.get("hr_version") or 1)
+        version = mp.version_of(meta.get("hr_version"))
         return {"id": rid, "type": meta.get("hr_type") or "fact", "title": title,
                 "content": [{"type": "text", "text": body}] if body else [],
                 "attributes": js("hr_attributes", "{}"), "references": js("hr_refs", "[]"), "version": version,
@@ -242,16 +255,18 @@ class Hindsight(mp.Provider):
         tags = doc.get("tags") or []
         if meta.get("hr_stated"):
             return self._stated(str(doc["id"]), str(doc.get("original_text") or ""), meta, doc.get("updated_at"), "forgotten" not in tags)
-        parts = []
-        try:
-            parts = json.loads(meta.get("hr_parts") or "[]")
-        except ValueError:
-            pass
+        def js(k, d):
+            try:
+                got = json.loads(meta.get(k) or d)
+            except (TypeError, ValueError):
+                got = None
+            return got if isinstance(got, type(json.loads(d))) else json.loads(d)
+        parts = js("hr_parts", "[]")
         closed = "forgotten" in tags
         return {"id": str(doc["id"]), "type": "episode", "title": "", "content": parts or [{"type": "text", "text": str(doc.get("original_text") or "")}],
-                "attributes": json.loads(meta.get("hr_attributes") or "{}"), "references": [], "version": 1, "status": "forgotten" if closed else "active", "supersedes": None,
+                "attributes": js("hr_attributes", "{}"), "references": [], "version": 1, "status": "forgotten" if closed else "active", "supersedes": None,
                 "time": {"valid_from": None, "valid_to": None, "written_at": doc.get("created_at"), "invalidated_at": doc.get("updated_at") if closed else None},
-                "written_by": json.loads(meta.get("hr_writer") or '{"kind":"provider","id":"hindsight"}')}
+                "written_by": js("hr_writer", '{"kind":"provider","id":"hindsight"}')}
 
     def _fact_out(self, mid: str, unit: dict, entities: dict[str, str], units: dict[str, str] | None = None) -> dict:
         meta = unit.get("metadata") or {}
@@ -316,17 +331,21 @@ class Hindsight(mp.Provider):
         return PREFIX + doc_id[len(COPY):] if doc_id.startswith(COPY) else doc_id
 
     async def _read_copy(self, mid: str, rid: str, record: dict, replace: bool = False) -> None:
-        """Hindsight reads what was stated as it reads anything it is given, in the background. A copy not taken
-        costs what Hindsight would have learned from it, never the record."""
+        """Hindsight reads what was stated as it reads anything it is given, in the background. A first copy not taken costs
+        what Hindsight would have learned from it, never the record. One that replaces another must be taken: the old
+        one's facts would stay active beside the new words."""
         said = mp.said(record)
         if not said.strip():
             return
         item = {"content": said, "document_id": self._copy_of(rid), "tags": ["t:read"], "metadata": {"hr_read": rid}, **_stamp(record),
                 **({"update_mode": "replace"} if replace else {})}
         try:
-            await self._call("POST", self._bank(mid) + "/memories", body={"async": True, "items": [item]})
+            r = await self._call("POST", self._bank(mid) + "/memories", body={"async": True, "items": [item]})
+            if replace and r.status_code != 200:
+                raise HindsightUnavailable("the revision was not taken to be read")
         except mp.MemoryError:
-            pass
+            if replace:
+                raise
 
     async def _unit_ids(self, mid: str, need=()) -> dict[str, str]:
         """Each fact of the bank as the record it is read as: a stated record's own fact is that record (its document),
@@ -362,9 +381,37 @@ class Hindsight(mp.Provider):
         r = await self._call("GET", self._bank(mid) + f"/documents/{rid}")
         return r.json() if r.status_code == 200 else None
 
+    async def _doc_among(self, mid: str, rid: str) -> dict | None | _Broken:
+        """One document of several: a status that is this document's own trouble costs only it. Hindsight not answering, or
+        not now, still raises."""
+        try:
+            return await self._doc(mid, rid)
+        except HindsightUnavailable as e:
+            if not e.http or e.http in _NOT_NOW:
+                raise
+            return _Broken(rid, f"HTTP {e.http}")
+        except ValueError:
+            return _Broken(rid, "not JSON")
+
     async def _units_of(self, mid: str, rid: str) -> list[dict]:
-        r = await self._call("GET", self._bank(mid) + "/memories/list", params={"document_id": rid, "limit": 200})
-        return ((r.json() or {}).get("items") or []) if r.status_code == 200 else []
+        """Every fact of one document, or an error: a forget closes each of them, so a part never passes for the whole. A document the
+        bank doesn't know answers 200 with total 0, so a record without a copy has none; 404 is the bank itself missing."""
+        out: dict[str, dict] = {}
+        read = 0
+        while True:
+            r = await self._call("GET", self._bank(mid) + "/memories/list", params={"document_id": rid, "limit": UNIT_PAGE, "offset": read})
+            if r.status_code != 200:
+                raise HindsightUnavailable(f"HTTP {r.status_code}")
+            doc = r.json() or {}
+            items, total = doc.get("items") or [], doc.get("total")
+            if type(total) is not int:                 # without it a part can't be told from the whole
+                raise HindsightUnavailable("a record's facts came without their number")
+            read += len(items)
+            out.update((str(u["id"]), u) for u in items)
+            if len(out) >= total:
+                return list(out.values())
+            if not items or read >= total:              # a page is missing, or one came twice in place of another
+                raise HindsightUnavailable("a record's facts couldn't be read whole")
 
     # ── lifecycle ─────────────────────────────────────────────────────────────────────────────
     async def create(self, mid, memory):
@@ -462,13 +509,15 @@ class Hindsight(mp.Provider):
             version = cur["version"] + 1
             meta = self._meta(merged, writer, version, kept)
             tags = [f"t:{merged['type']}"] + (["standing"] if merged["attributes"].get("standing") else [])
+            # the copy first: it is replaced only when the words change, so a revision that failed after the record had its new
+            # words was finished by no retry. Now a failure leaves the record as it was, and asking again does both
+            if mp.said(merged) != mp.said(cur):
+                await self._read_copy(mid, rid, merged, replace=True)
             r = await self._call("POST", self._bank(mid) + "/memories", body={"async": False, "items": [
                 {"content": mp.said(merged), "document_id": rid, "metadata": meta, "tags": tags, "strategy": STATED, "update_mode": "replace",
                  **_stamp(merged)}]})
             if r.status_code != 200:
                 raise HindsightUnavailable("the revision was not stored")
-            if mp.said(merged) != mp.said(cur):
-                await self._read_copy(mid, rid, merged, replace=True)
             return self._stated(rid, mp.said(merged), meta, _now(), True)
         if rid.startswith(ENTITY):
             raise mp.MemoryError(422, "memory_unsupported", "Hindsight derives its entities: revise what they came from.")
@@ -559,13 +608,46 @@ class Hindsight(mp.Provider):
         return [*out, head]
 
     async def prime(self, mid, budget):
+        rows, broken = [], []
         r = await self._call("GET", self._bank(mid) + "/documents", params={"tags": "standing", "limit": 50})
-        rows = []
-        for d in ((r.json() or {}).get("items") or []) if r.status_code == 200 else []:
-            full = await self._doc(mid, str(d["id"]))
-            if full and "forgotten" not in (full.get("tags") or []):
+        docs = ((r.json() or {}).get("items") or []) if r.status_code == 200 else []
+        for d in docs:
+            full = await self._doc_among(mid, str(d["id"]))
+            if isinstance(full, _Broken):
+                broken.append(full)
+            elif full and "forgotten" not in (full.get("tags") or []):
                 rows.append(self._doc_out(mid, full))
-        return mp.within_budget(rows, budget)
+        out = mp.within_budget(rows, budget)
+        if broken:
+            mp.left_out("hindsight", "a task's standing instructions", [b.why for b in broken], len(docs))
+            if len(broken) == len(docs):
+                raise mp.MemoryError(503, "memory_unavailable", NOT_READ)
+            out["partial"] = {"read": len(docs) - len(broken), "of": len(docs), "unread": len(broken)}
+        return out
+
+    @staticmethod
+    def _page(rows: list[dict], unread: list[str], none_read: bool, nxt: str | None) -> dict:
+        """A page of a list; when records couldn't be read, it says so. When none of them could and there is nothing else,
+        an error."""
+        if none_read and not rows:
+            raise mp.MemoryError(503, "memory_unavailable", NOT_READ)
+        return {"records": rows, "next": nxt,
+                **({"unread": mp.unread_of(unread), "degraded": [f"read:unread:{len(unread)}"]} if unread else {})}
+
+    async def _list_episodes(self, mid, req, at, size) -> tuple[list[dict], list[str], bool, int]:
+        """A page of the conversations: (the rows, the ids that couldn't be read, whether that was every one, how many
+        conversations there are)."""
+        r = await self._call("GET", self._bank(mid) + "/documents", params={"tags": "t:episode", "limit": size, "offset": at})
+        doc = r.json() if r.status_code == 200 else {}
+        items = doc.get("items") or []
+        got = [await self._doc_among(mid, str(d["id"])) or d for d in items]
+        broken = [x for x in got if isinstance(x, _Broken)]
+        if broken:
+            mp.left_out("hindsight", "a list", [b.why for b in broken], len(items))
+        rows = [self._doc_out(mid, x) for x in got if not isinstance(x, _Broken)]
+        if req.get("include") != "all":
+            rows = [x for x in rows if x["status"] == "active"]
+        return rows, [b.rid for b in broken], bool(broken) and len(broken) == len(items), int(doc.get("total") or 0)
 
     async def list(self, mid, req):
         if req.get("as_of"):
@@ -579,12 +661,8 @@ class Hindsight(mp.Provider):
             rows = [self._entity_out(e) for e in doc.get("items") or [] if not self._is_label(e.get("canonical_name"))]
             return {"records": rows, "next": str(at + size) if at + size < int(doc.get("total") or 0) else None}
         if types == ["episode"]:
-            r = await self._call("GET", self._bank(mid) + "/documents", params={"tags": "t:episode", "limit": size, "offset": at})
-            doc = r.json() if r.status_code == 200 else {}
-            rows = [self._doc_out(mid, await self._doc(mid, str(d["id"])) or d) for d in doc.get("items") or []]
-            if req.get("include") != "all":
-                rows = [x for x in rows if x["status"] == "active"]
-            return {"records": rows, "next": str(at + size) if at + size < int(doc.get("total") or 0) else None}
+            rows, unread, none_read, total = await self._list_episodes(mid, req, at, size)
+            return self._page(rows, unread, none_read, str(at + size) if at + size < total else None)
         if not types:
             return await self._list_all(mid, req, at, size)
         return await self._list_facts(mid, req, at, size, types)
@@ -612,17 +690,22 @@ class Hindsight(mp.Provider):
         facts, with the cursor a position across them. Facts alone would hide what a person or an agent has
         to be able to see to forget it."""
         rows: list[dict] = []
-        start = 0
+        unread: list[str] = []
+        none_read, start = False, 0
         for kind in (["episode"], ["entity"], ["fact"]):
             total = await self._kind_total(mid, kind[0])
             end = start + total
-            if at + size > start and at < end and len(rows) < size:
-                offset, room = max(at - start, 0), size - len(rows)
-                page = (await self._list_facts(mid, req, offset, room, None) if kind == ["fact"] else
-                        await self.list(mid, {**req, "types": kind, "limit": room, "cursor": str(offset)}))
-                rows += page["records"]
+            if at + size > start and at < end and len(rows) + len(unread) < size:
+                offset, room = max(at - start, 0), size - len(rows) - len(unread)
+                if kind == ["episode"]:
+                    got, unread, none_read, _ = await self._list_episodes(mid, req, offset, room)
+                    rows += got
+                else:
+                    page = (await self._list_facts(mid, req, offset, room, None) if kind == ["fact"] else
+                            await self.list(mid, {**req, "types": kind, "limit": room, "cursor": str(offset)}))
+                    rows += page["records"]
             start = end
-        return {"records": rows, "next": str(at + size) if at + size < start else None}
+        return self._page(rows, unread, none_read, str(at + size) if at + size < start else None)
 
     async def _kind_total(self, mid, kind) -> int:
         if kind == "entity":
@@ -646,6 +729,7 @@ class Hindsight(mp.Provider):
             degraded.append("filters:applied_after_ranking")
         if not query and not text:
             listed = await self.list(mid, {"types": req.get("types"), "limit": max(limit, 50), "include": req.get("include")})
+            degraded += listed.get("degraded") or []
             rows = [x for x in listed["records"] if all(mp.matches(x, f) for f in later) and (not label or mp.matches(x, flt))]
             return {"results": [{"record": x, "memory_id": mid, "score": 1.0, "why": ["filters"]} for x in rows[:limit]], "degraded": degraded, "abstain": False}
         body: dict = {"query": f"{query} {text}".strip(), "budget": "mid", "max_tokens": 4096}

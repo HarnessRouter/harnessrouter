@@ -288,9 +288,18 @@ class _PgConn:
         pass
 
 
+def _any_address(monkeypatch):
+    """The stand-in connections reach no address. Loading the gateway anywhere in the run sets the check of the address
+    a connection reached, which refuses that; these tests are about the rows, so they run without it."""
+    import sql_plane
+    monkeypatch.setattr(sql_plane, "PEER_CHECK", None)
+
+
 def _stub_asyncpg(monkeypatch, conn):
     import sys
     import types
+
+    _any_address(monkeypatch)
 
     mod = types.ModuleType("asyncpg")
 
@@ -341,6 +350,8 @@ class _MysqlConn:
 def _stub_aiomysql(monkeypatch, conn):
     import sys
     import types
+
+    _any_address(monkeypatch)
 
     mod = types.ModuleType("aiomysql")
 

@@ -390,6 +390,18 @@ the memory believed when that version was written.
 | `DELETE /v1/memories/{id}/records/{rid}` | **forget**: close the record and keep its trace |
 | `POST /v1/memories/{id}/erase` | **erase**: remove content for good, and report what could not be reached |
 
+A list may hold records the provider could not read. The others are answered, and `unread` says what is
+missing: `count`, how many; `record_ids`, the ids of those that can be named, which `erase` takes; and
+`message`, a sentence for a person. `degraded` says the same, and says when a listing was cut short.
+Without `unread`, every record of the page was read. When none can be read, the answer is an error.
+
+```json
+{ "object": "list", "data": [ … ], "next": null,
+  "degraded": ["read:unread:1"],
+  "unread": { "count": 1, "record_ids": ["hrec_…"],
+              "message": "One record couldn't be read. It can be erased by its id." } }
+```
+
 ### 5.1 Two ways to write
 
 `observe` and `remember` differ in who decides.
@@ -807,6 +819,9 @@ GET /v1/memories/{id}/prime?budget=4000
 - The records are newest first, taken in that order until the next would pass `budget` tokens;
   the first always fits. `tokens` is what the provider counted, an estimate it states and does not
   have to meet exactly; `truncated` is true when a standing record was left out.
+- `partial` is there only when some records could not be read, and a standing one may be among them:
+  `{ "read": 11, "of": 12, "unread": 1 }`. A server that runs the agent tells it so. When none can be
+  read, the answer is an error.
 - It reads the memory alone. `depth` widens it as it widens `recall`
   ([§6.2](#62-the-request)), and a server priming an agent reads each memory of the agent's
   granted listing ([§9](#9-an-agent-and-its-memories)) at depth 0, the budget divided between them:

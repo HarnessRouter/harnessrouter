@@ -2,6 +2,12 @@
 
 All notable changes to the Unified Harness Protocol.
 
+## 2026-12-24, clarification: a form that asks for a secret
+
+[Tasks §3.2.1](versions/2026-10-19/tasks.md#321-question-sets-and-richer-questions). A `form` with a `secret`
+question is answered with `answers` only. A plain-string `answer` to the whole set is refused `422`, and the
+request stays pending: those words go into the conversation, and a secret inside a form is kept out of it.
+
 ## Conformance suite 2026.10.19.post14 (2026-12-19)
 
 Two new checks, T-16 and T-17, on a server that reports `input_request_forms`:
@@ -18,6 +24,17 @@ own words (`allow_other`). Before, it was a word outside the options, which such
 
 Verdicts: a server without `input_request_forms` is judged as before. A server with it is judged on
 T-16 and T-17 too.
+
+## 2026-10-19, addition: records a provider could not read
+
+[Memories §5](versions/2026-10-19/memories.md#5-operations) and
+[§9.1](versions/2026-10-19/memories.md#91-what-a-session-does). One record that cannot be read no longer
+ends the answer that holds the others.
+
+- `GET /v1/memories/{id}/records` answers the rest, with `unread` (`count`, `record_ids`, `message`) and
+  `degraded`.
+- `GET /v1/memories/{id}/prime` answers the rest, with `partial` (`read`, `of`, `unread`).
+- Both fields are there only when something could not be read.
 
 ## 2026-10-19, addition: question sets, richer questions, and a harness that never asks (#944)
 

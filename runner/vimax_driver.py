@@ -74,8 +74,10 @@ the turn runs without is named with the reason (`system/skills_unavailable`, and
 
 A TURN ENDS ITSELF BEFORE THE RUNNER'S CAP, and a SIGTERM ends it the same way: the history is saved
 with a line that says the turn was stopped, and the result is out before the runner kills the
-process. A pipeline that was running in a thread cannot be stopped from here, so the process leaves
-without waiting for it.
+process. ViMax's pipelines run in the turn's own thread. While clips are joined there, nothing else of
+the turn runs, so the join looks at the time and at the signal itself (vimax_join.py). A request to the
+media server runs in a thread and cannot be stopped from here, so the process leaves without waiting for
+it; a join would be ended first wherever it ran (vimax_join.stop).
 """
 from __future__ import annotations
 
@@ -99,6 +101,7 @@ STOP_MARGIN_S = 3.0
 _SID_RE = re.compile(r"[A-Za-z0-9_-]{1,80}")          # fullmatch: `$` would let a trailing newline through
 # The roles ViMax's own history holds: the person, its answers, and the summary its compactor leaves.
 _ROLES = ("user", "assistant", "system")
+NOT_SAVED = ("This conversation could not be saved in the task's files, so the next message starts without it.")
 STOPPED_NOTE = "[This turn was stopped before it finished.]"
 # What a turn's reply ran, on its request in the saved conversation (see the top of this file).
 RAN_PREFIX = "[System note: the reply to this message ran"
@@ -140,6 +143,29 @@ def history_path(cwd: pathlib.Path, sid: str) -> pathlib.Path:
     return cwd / ".harness" / "vimax" / sid / "history.json"
 
 
+def writable(value):
+    """`value` with every half of a surrogate pair in its texts as a question mark. JSON can carry one and no file or request
+    can, so it ended the turn where ViMax or this driver next wrote it."""
+    if isinstance(value, str):
+        return value.encode("utf-8", "replace").decode("utf-8")
+    if isinstance(value, dict):
+        return {writable(k): writable(v) for k, v in value.items()}
+    return [writable(v) for v in value] if isinstance(value, list) else value
+
+
+def writable_answers(llm) -> None:
+    """The model's answers, their tool calls included, made `writable` as they come."""
+    complete = llm.complete
+
+    async def run(*args, **kwargs):
+        said = await complete(*args, **kwargs)
+        said.text = writable(said.text)
+        for call in said.tool_calls:
+            call.arguments = writable(call.arguments)
+        return said
+    llm.complete = run
+
+
 def well_formed(raw) -> tuple[list[dict], int]:
     """(the messages that can be put back, how many entries were left out)."""
     if not isinstance(raw, list):
@@ -147,7 +173,7 @@ def well_formed(raw) -> tuple[list[dict], int]:
     kept: list[dict] = []
     for it in raw:
         if (isinstance(it, dict) and it.get("role") in _ROLES and isinstance(it.get("content"), str)):
-            kept.append({"role": it["role"], "content": it["content"]})
+            kept.append({"role": it["role"], "content": writable(it["content"])})
     return kept, len(raw) - len(kept)
 
 
@@ -159,14 +185,18 @@ def load_history(cwd: pathlib.Path, sid: str) -> tuple[list[dict], int]:
     return well_formed(raw)
 
 
-def save_history(cwd: pathlib.Path, sid: str, history: list) -> None:
-    """Written beside and renamed, so a turn killed while writing leaves the file it had."""
+def save_history(cwd: pathlib.Path, sid: str, history: list) -> bool:
+    """Written beside and renamed, so a turn killed while writing leaves the file it had -> whether it was."""
     kept, _ = well_formed(history)
     path = history_path(cwd, sid)
-    path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps(kept, ensure_ascii=False), encoding="utf-8")
-    os.replace(tmp, path)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp.write_text(json.dumps(kept, ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp, path)
+    except OSError:
+        return False
+    return True
 
 
 def ran_record(ran: list) -> str:
@@ -380,6 +410,7 @@ def check(src: str = "") -> str:
     the base installed, so a ViMax this driver was not written for fails there and not on a turn.
     -> the folder ViMax was loaded from."""
     import tempfile
+    import vimax_join
     import vimax_media
     agent_runtime, prompts, adapters = load_vimax(src)
     refuse_media(adapters)
@@ -389,10 +420,12 @@ def check(src: str = "") -> str:
     except OSError:
         stages = ""
     joins = []
-    for name in vimax_media.JOINS:
+    for name, calls in ((vimax_join.SPLITS, ("split_video_ffmpeg(",)),
+                        *((j, ("concatenate_videoclips(", "VideoFileClip(")) for j in vimax_join.JOINS)):
         try:
-            joins.append("concatenate_videoclips(" in pathlib.Path(
-                agent_runtime.__file__).resolve().parents[1].joinpath(*name.split(".")).with_suffix(".py").read_text(encoding="utf-8"))
+            text = pathlib.Path(agent_runtime.__file__).resolve().parents[1].joinpath(
+                *name.split(".")).with_suffix(".py").read_text(encoding="utf-8")
+            joins.append(all(c in text for c in calls))
         except OSError:
             joins.append(False)
     try:
@@ -412,8 +445,9 @@ def check(src: str = "") -> str:
             ("ImageOutput.save_b64 and VideoOutput.save_bytes", outputs),
             ("the render pipeline's video_clips_start and video_clip_exists stages",
              '"video_clips_start"' in stages and '"video_clip_exists"' in stages),
-            # what vimax_media.join_in_one_size puts its own join in place of
-            ("the two places clips are joined (moviepy's concatenate_videoclips)", all(joins)),
+            # what vimax_join.connect puts its own in place of
+            ("the places clips are joined and cut (moviepy's VideoFileClip and concatenate_videoclips, split_video_ffmpeg)",
+             all(joins)),
             # what vimax_media.scope_of reads a call's scene and kind from
             ("the render pipeline's scoped progress (_scoped_progress, with a transition video's artifact)",
              "def _scoped_progress(progress, **scope):" in stages and "payload = dict(scope)" in stages
@@ -454,7 +488,7 @@ def film_for(job: dict, cwd: pathlib.Path, sid: str, emit, send=None):
     if not (isinstance(media, dict) and media.get("url")):
         return None
     server = vimax_media.MediaServer(str(media["url"]), media.get("headers") or {}, *([send] if send else []))
-    return vimax_media.Film(server, cwd / ".harness" / "vimax" / sid / "media.json",
+    return vimax_media.Film(server, cwd / ".harness" / "vimax" / sid / "media.json", root=cwd,
                             notice=lambda text: emit({"type": "system", "subtype": "notice", "text": text}),
                             # every picture and clip asked of the media server, as a tool call of the turn
                             trace=emit)
@@ -478,6 +512,7 @@ def runtime_for(job: dict, cwd: pathlib.Path, llm=None, film=None, post=None, le
         import vimax_media
         vimax_media.connect(adapters, film, *media_classes())
     loop = agent_runtime.build_runtime(cwd, llm=llm)
+    writable_answers(loop.llm)
     # ViMax reads its two prompt files from the workspace first and its own package second. The
     # workspace is the task's, where its tools write: the package's are the ones this base runs on.
     loop.prompt_builder.prompt_dir = pathlib.Path(prompts.__file__).resolve().parents[1] / "prompts"
@@ -550,7 +585,7 @@ async def _turn(job: dict, emit, llm=None, started: float | None = None, send=No
     asked = str(job.get("resume_session_id") or "")
     sid = asked if _SID_RE.fullmatch(asked) else uuid.uuid4().hex
     model = str(job.get("model") or "")
-    text = str(job.get("prompt") or "")
+    text = writable(str(job.get("prompt") or ""))
     emit({"type": "system", "subtype": "init", "session_id": sid, "model": model})
 
     started = _STARTED if started is None else started
@@ -562,6 +597,8 @@ async def _turn(job: dict, emit, llm=None, started: float | None = None, send=No
         return (started + cap - margin - time.monotonic() - 1.0) if cap else None
 
     film = film_for(job, cwd, sid, emit, send)
+    if film is not None and cap:
+        film.time_left, film.turn_seconds = time_left, cap      # joining clips takes time, and holds up the timer below
     loop, _gone, added = runtime_for(job, cwd, llm, film, post, time_left)
     if added["mcp_unavailable"]:
         emit({"type": "system", "subtype": "mcp_unavailable", "servers": added["mcp_unavailable"]})
@@ -578,6 +615,10 @@ async def _turn(job: dict, emit, llm=None, started: float | None = None, send=No
                       "be read and were left out."})
     loop.history = history
     before, kept = loop.history, len(loop.history)      # to know that the turn's own two entries are there
+
+    # Kept from the start: a turn the system ends says nothing and saves nothing, and the next one must know what was
+    # asked. What is written here is replaced when the turn ends in any way of its own.
+    save_history(cwd, sid, [*history, {"role": "user", "content": text}, {"role": "assistant", "content": STOPPED_NOTE}])
 
     stop = asyncio.Event()
     stopped: list[str] = []
@@ -654,8 +695,8 @@ async def _turn(job: dict, emit, llm=None, started: float | None = None, send=No
     finally:
         if timer is not None:
             timer.cancel()
-        if on_term:
-            aio.remove_signal_handler(signal.SIGTERM)
+        # The SIGTERM handler stays until the result is out: the runner stops the process at an accepted question, and
+        # the default action would end it here, before the conversation is saved and the films are handed over.
 
     crashed = turn.exception() if turn.done() and not turn.cancelled() else None
     out = {"type": "result", "session_id": sid, "usage": {}}
@@ -675,6 +716,10 @@ async def _turn(job: dict, emit, llm=None, started: float | None = None, send=No
             out["input_request"] = asked[0]
         loop.history.extend([{"role": "user", "content": text}, {"role": "assistant", "content": said}])
         out.update(subtype="incomplete", is_error=False, result=answer, reason=stopped[0])
+    elif isinstance(crashed, MemoryError):
+        import vimax_backend
+        out.update(subtype="error", is_error=True, reason="out_of_memory", result=vimax_backend.OUT_OF_MEMORY)
+        loop.history.extend([{"role": "user", "content": text}, {"role": "assistant", "content": STOPPED_NOTE}])
     elif crashed is not None:
         out.update(subtype="error", is_error=True, reason="harness_error",
                    result=f"The turn failed ({type(crashed).__name__}).")
@@ -688,7 +733,8 @@ async def _turn(job: dict, emit, llm=None, started: float | None = None, send=No
         out.update(subtype="success", is_error=False, result=answer)
         if loop.history is not before or len(loop.history) >= kept + 2:
             annotate(loop.history, text, ran_record(ran))
-    save_history(cwd, sid, loop.history)
+    if not save_history(cwd, sid, loop.history):
+        emit({"type": "system", "subtype": "notice", "text": NOT_SAVED})
     account = film.account() if callable(getattr(film, "account", None)) else ""
     if account:
         emit({"type": "system", "subtype": "notice", "text": account})
@@ -699,6 +745,8 @@ async def _turn(job: dict, emit, llm=None, started: float | None = None, send=No
     except Exception:  # noqa: BLE001 — a copy that failed costs the person a file in a list, never the turn's result
         pass
     emit(out)
+    if on_term:
+        aio.remove_signal_handler(signal.SIGTERM)
     return out
 
 
@@ -706,6 +754,17 @@ def run_turn(job: dict, emit=_emit, llm=None, started: float | None = None, send
     """Run one turn and emit its events; returns the result event. `send` stands in for the media
     server's wire in a test, and `post` for the wire to the harness's MCP servers."""
     return asyncio.run(_run(job, emit, llm, started, send, post))
+
+
+def _before_the_runner() -> None:
+    """When memory runs out, the system stops this process before the runner that has to say so, and an encoder it
+    started before this one (vimax_join). Best effort, and before the process is made undumpable: /proc is closed to it
+    after that."""
+    try:
+        with open("/proc/self/oom_score_adj", "w") as f:
+            f.write("500")
+    except OSError:
+        pass
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -721,6 +780,7 @@ def main(argv: list[str] | None = None) -> int:
     if not raw:
         print("usage: vimax_driver.py '<job json>' (or the job in HR_DRIVER_JOB), or --check", file=sys.stderr)
         return 2
+    _before_the_runner()
     job = json.loads(raw)
     try:
         result = asyncio.run(_run_and_leave(job))
@@ -732,12 +792,14 @@ def main(argv: list[str] | None = None) -> int:
 
 
 async def _run_and_leave(job: dict) -> dict:
-    """The turn, and then out: a pipeline still running in a thread would hold the interpreter until
-    it finished, long after the result was written and the runner's grace had passed."""
+    """The turn, and then out: a request to the media server still running in a thread would hold the
+    interpreter until it was answered, long after the result was written and the runner's grace had passed."""
     out = sys.stdout                    # the turn's own, taken before ViMax can point the name elsewhere
     result = await _run(job, _emitter(out), started=_STARTED)
     if result.get("subtype") == "incomplete":
         out.flush()
+        if "vimax_join" in sys.modules:
+            sys.modules["vimax_join"].stop()        # os._exit clears nothing up
         os._exit(0)
     return result
 

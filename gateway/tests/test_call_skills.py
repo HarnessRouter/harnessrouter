@@ -36,7 +36,7 @@ def test_a_skill_that_runs_scripts_is_left_out_with_the_typed_turns_reason():
     offered, left = cs.read([dice, tool, {"name": "codeword", "content": CODE}])
     assert [s.name for s in offered] == ["codeword"]
     assert left == [{"name": "dice-roller", "reason": cs.HAS_SCRIPTS}, {"name": "helper", "reason": cs.HAS_SCRIPTS}]
-    assert cs.HAS_SCRIPTS == "it runs scripts, and this base has no shell"
+    assert cs.HAS_SCRIPTS == "it runs scripts, and no commands can be run on this reply"
 
 
 def test_a_skill_with_no_instructions_or_none_that_can_be_read_is_left_out():
@@ -161,7 +161,7 @@ def test_a_call_for_no_such_skill_or_with_arguments_that_are_not_an_object_is_re
 def test_the_note_names_each_skill_left_out_with_its_reason_as_a_typed_reply_does():
     assert cs.note([]) == ""
     assert cs.note([{"name": "dice-roller", "reason": cs.HAS_SCRIPTS}]) == (
-        '_Note: the skill was not offered on this call: "dice-roller" (it runs scripts, and this base has no shell)._')
+        '_Note: the skill was not offered on this call: "dice-roller" (it runs scripts, and no commands can be run on this reply)._')
     many = [{"name": f"s{i}", "reason": "r"} for i in range(14)]
     said = cs.note(many)                       # every one named, with its reason whole
     assert said.startswith("_Note: the skills were not offered on this call: ") and said.endswith('"s13" (r)._')
