@@ -20169,7 +20169,7 @@ def _ask_payload(value, nonce: str, depth: int = 0) -> tuple[bool, dict | None]:
             return False, None
         try:
             items = [json.loads(value)]
-        except ValueError:
+        except (ValueError, RecursionError):        # nested deeper than any answer of the server's
             items = []
         # the answer inside a longer text: decoded from each opening bracket, the first few dozen
         dec = json.JSONDecoder()
@@ -20178,7 +20178,7 @@ def _ask_payload(value, nonce: str, depth: int = 0) -> tuple[bool, dict | None]:
                 break
             try:
                 items.append(dec.raw_decode(value, m.start())[0])
-            except ValueError:
+            except (ValueError, RecursionError):
                 continue
         for item in items:
             if isinstance(item, (dict, list)):
@@ -20244,10 +20244,16 @@ def _ask_records_clear(cwd: str) -> None:
 
 
 def _ask_record_discard(rec: dict, cwd: str) -> None:
-    """The turn is over: its record goes, as the session."""
-    if rec.get("ask_nonce"):
-        with _fs_as(_session_uid(cwd)), contextlib.suppress(OSError):
+    """The turn is over: its record goes, as the session. A record that stays never keeps a turn from ending."""
+    if not rec.get("ask_nonce"):
+        return
+    try:
+        with _fs_as(_session_uid(cwd)):
             _remove_at(pathlib.Path(cwd), pathlib.Path(_ask_record_path(cwd, rec["ask_nonce"])))
+    except FileNotFoundError:
+        pass
+    except Exception as e:  # noqa: BLE001
+        print(f"[ask] a turn's record was not removed ({type(e).__name__})", flush=True)
 
 
 def _ask_question_seen(ev: dict, state: dict) -> None:

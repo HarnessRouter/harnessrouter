@@ -293,3 +293,18 @@ def test_a_save_taken_during_the_turn_leaves_the_record_out(ws, monkeypatch, tmp
     monkeypatch.undo()
     tracked = run(["git", "-C", str(ws), "ls-tree", "-r", "--name-only", "HEAD"], capture_output=True, text=True).stdout
     assert "work.txt" in tracked.splitlines() and ".harness/ask" not in tracked
+
+
+@pytest.mark.parametrize("error", [OSError("no"), RuntimeError("no")], ids=["os", "other"])
+def test_a_record_that_is_not_removed_does_not_keep_the_turn_from_ending(ws, monkeypatch, error):
+    def no(*_a):
+        raise error
+    monkeypatch.setattr(rs, "_remove_at", no)
+    rec = {"ask_nonce": NONCE}
+    assert rs._ask_record_discard(rec, str(ws)) is None
+
+
+@pytest.mark.parametrize("text", ["[" * 200_000 + NONCE, NONCE + "[" * 200_000, '{"a":' * 200_000 + f'"{NONCE}"'],
+                         ids=["before", "after", "objects"])
+def test_an_output_nested_too_deep_is_no_question(text):
+    assert rs._ask_payload(text, NONCE) == (True, None)
