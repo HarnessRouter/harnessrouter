@@ -72,6 +72,10 @@ def ws_path_label(path) -> str:
 class GraphStore(Protocol):
     async def get(self, vid: str, label: str | None = None) -> dict | None: ...
     async def upsert(self, label: str, vid: str, props: dict, *, raise_on_fail: bool = False) -> None: ...
+    async def update_if(self, label: str, vid: str, was: dict, props: dict) -> bool:
+        """Set `props` on a vertex that exists only while every value of `was` stands, the check and the write as one;
+        True when they were set."""
+        ...
     async def add_edge(self, label: str, src: str, dst: str) -> None: ...
     async def find(self, label: str, eq: dict | None = None, neq: dict | None = None) -> list[dict]: ...
     async def find_strict(self, label: str, eq: dict | None = None, neq: dict | None = None) -> list[dict]:
@@ -268,6 +272,24 @@ class SqliteGraphStore:
         except Exception:
             if raise_on_fail:
                 raise RuntimeError("graph write failed")
+
+    async def update_if(self, label: str, vid: str, was: dict, props: dict) -> bool:
+        def _do() -> bool:
+            c = self._conn()
+            try:
+                c.execute("BEGIN IMMEDIATE")
+                row = c.execute("SELECT props FROM vertices WHERE vid=? AND label=?", (vid, label)).fetchone()
+                now = json.loads(row[0]) if row else None
+                if now is None or any(str(now.get(k) or "") != str(x) for k, x in was.items()):
+                    c.execute("ROLLBACK")
+                    return False
+                c.execute("UPDATE vertices SET props=? WHERE vid=?",
+                          (json.dumps({**now, **{k: str(x) for k, x in props.items()}}), vid))
+                c.execute("COMMIT")
+                return True
+            finally:
+                c.close()
+        return await asyncio.to_thread(_do)
 
     async def add_edge(self, label: str, src: str, dst: str) -> None:
         if not (src and dst):

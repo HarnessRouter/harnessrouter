@@ -433,7 +433,7 @@ async def _delete_task(m, rid: str) -> None:
     """As the task's delete goes: marked first, then what it left removed."""
     sid = "hsess" + rid[5:]
     await m.BACKING.graph.upsert("HarnessSession", sid, {"status": "deleted"})
-    await m._session_purge(sid, await m._vertex_get(sid))
+    await m._session_purge(sid, await m._vertex_get(sid), marks=True)
 
 
 async def _erase(m, rid: str) -> None:
@@ -454,6 +454,8 @@ async def _gone(rid: str, how: str, *replicas) -> None:
     else:
         assert WORDS.encode() not in (raw or b"") and b"Half of it" not in (raw or b"")
         assert row is None or row["status"] == "deleted"
+        assert raw or how != "task", "no marker"
+        assert not raw or set(json.loads(raw)) == {"id", "_deleted", "_task_deleted", "_deleted_at"}
 
 
 @pytest.mark.parametrize("where", ["here", "on another replica"])
