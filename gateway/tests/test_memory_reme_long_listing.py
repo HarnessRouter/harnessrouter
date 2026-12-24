@@ -134,6 +134,23 @@ def test_a_list_cut_at_the_most_is_said_by_every_reader(on):
     assert made["references"][0]["record_id"] == s.last and "[[" not in s.saved[f"digest/{MID}/{made['id']}.md"]
 
 
+@pytest.mark.parametrize("n, most", [(9, 8), (9, 16)], ids=["cut", "whole"])
+def test_a_write_that_closes_others_is_refused_when_the_list_may_be_cut(on, n, most):
+    """The value it replaces may be past the list: it would stay open beside the new one."""
+    s, p = on(n, most=most)
+    subject = "hrec_" + "9" * 32
+    s.files[f"digest/{MID}/{s.last}.md"].update(hr_attributes={"holds": "one", "predicate": "lives in", "value": "Paris"},
+                                                hr_refs=[{"rel": "subject", "record_id": subject}])
+    fact = {"type": "fact", "content": [{"type": "text", "text": "lives in Lyon"}], "references": [{"rel": "subject", "record_id": subject}],
+            "attributes": {"holds": "one", "predicate": "lives in", "value": "Lyon"}}
+    if most > n:
+        assert run(mp.remember(p, MID, fact, ME))["closed"] == [s.last]
+        return
+    with pytest.raises(mp.MemoryError) as e:
+        run(mp.remember(p, MID, fact, ME))
+    assert e.value.status == 503 and "Nothing was kept" in e.value.message and s.saved == {}
+
+
 def test_a_graph_says_its_listing_was_cut(on, monkeypatch):
     s, p = on(9, most=8)
     memory = {"id": MID, "name": "m", "provider": "reme"}

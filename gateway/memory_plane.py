@@ -1304,11 +1304,11 @@ async def _facts_about(prov: Provider, mid: str, subject: str, predicate) -> lis
     """The memory's active facts that hold one value for `subject` and `predicate`, read a page at a time, every page:
     an older value past a fixed number of pages would stay open. A cursor a provider answers twice ends the read, so a
     provider that pages wrongly can't hold it forever. It is asked for before a write that closes what it replaces, so a
-    record the provider couldn't read is an error, with nothing written."""
+    record the provider couldn't read, or a list it may have cut short, is an error, with nothing written."""
     out, cursor, seen = [], "", set()
     while True:
         page = await prov.list(mid, {"types": ["fact"], "limit": 200, "cursor": cursor, "include": "active"})
-        if page.get("unread"):
+        if page.get("unread") or any(":capped_at_" in str(d) for d in page.get("degraded") or []):
             raise MemoryError(503, "memory_unavailable", "A record of this memory couldn't be read, so what this one replaces isn't "
                               "known. Nothing was kept.")
         for r in page.get("records") or []:
