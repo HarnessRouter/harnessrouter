@@ -2,6 +2,25 @@
 
 The tables in [support-matrix.md](support-matrix.md) were produced by `scripts/support-matrix` against the self-hosted test instance (a single container, owner trust, the runner beside the gateway), one provider at a time, three workers with one harness each (one worker for the free-tier key), five scenarios per harness x model pair: first turn, follow-up, model switch inside the column, artifact, recycle. A row that failed was re-run once and the first try is kept in its notes; nothing was inherited from the hosted run.
 
+## Kimi K3.2 Flash and Hunyuan Hy4.1 Flash (2026-12-25), measured on every base that offers them, on two connections
+
+| Model | Id on OpenRouter and Vercel | List price per million tokens: in / out, cache read |
+|---|---|---|
+| kimi-k3.2-flash | `moonshotai/kimi-k3.2-flash` | $0.30 / $1.20, $0.006 |
+| hunyuan-4.1-flash | `tencent/hy4.1-flash` | $0.07 / $0.281, $0.003 |
+
+**Where they are offered.** On the 28 bases that offer Kimi K3.1 Pro and Hy4, just before them; not on ViMax. No default changed. TokenRouter's and LLMTR's lists carry neither. Kimi K3.2 Flash always thinks, so thinking Off runs it at Low.
+
+**Live turns, 2026-12-25**, on a throwaway instance (the published 0.46.15 with this catalog change), one connection at a time, with claude-haiku-4.5 as the model switched to. The same five steps as for Claude 5.6 below.
+
+| Connection | Passed, all five steps | Passed, without a tool step | Failed | Not run |
+|---|---|---|---|---|
+| OpenRouter | 54 | aider x both | none | none |
+| Vercel AI Gateway | 54 | aider x both | none | none |
+
+- cline's turns name no served model, so its four pairs passed without that check. On every other pair the record names the model asked for.
+- One conversation per pair, without a repeat. Pictures and video as input were not tried.
+
 ## Claude Opus 5.6 and Sonnet 5.6 (2026-12-23), measured on every base that offers them, on three connections
 
 **What was read.** On 2026-12-23: Anthropic's [models overview](https://platform.claude.com/docs/en/about-claude/models/overview), [pricing](https://platform.claude.com/docs/en/about-claude/pricing) and [data retention](https://platform.claude.com/docs/en/manage-claude/api-and-data-retention) pages, OpenAI's [models page](https://developers.openai.com/api/docs/models) and changelog, Google's [Gemini models](https://aistudio.google.com/docs/models) and pricing pages, and the lists of OpenRouter, Vercel, TokenRouter and LLMTR. Prices are list prices per million tokens, no markup.

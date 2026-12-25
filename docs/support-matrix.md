@@ -1212,7 +1212,7 @@ Not run in this column, 7 pairs the provider serves that the harness did not run
 
 9 pairs, 43 of 44 scenario runs passed.
 
-Not run in this column, 90 pairs the provider serves that the harness did not run, with the reason:
+Not run in this column, 92 pairs the provider serves that the harness did not run, with the reason:
 
 - codex x claude-fable-5: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x claude-fable-5-1: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -1262,11 +1262,13 @@ Not run in this column, 90 pairs the provider serves that the harness did not ru
 - codex x grok-4.7: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x hunyuan-4: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x hunyuan-4-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- codex x hunyuan-4.1-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x jev-1.13: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x jev-latest: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x kimi-k2.7-code: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x kimi-k3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x kimi-k3.1-pro: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- codex x kimi-k3.2-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x ling-3.2-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x llama-3.3-70b: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x llama-4-maverick: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -1392,7 +1394,7 @@ Not run in this column, 52 pairs the provider serves that the harness did not ru
 
 9 pairs, 43 of 44 scenario runs passed.
 
-Not run in this column, 87 pairs the provider serves that the harness did not run, with the reason:
+Not run in this column, 89 pairs the provider serves that the harness did not run, with the reason:
 
 - codex x claude-fable-5: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x claude-fable-5-1: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -1443,9 +1445,11 @@ Not run in this column, 87 pairs the provider serves that the harness did not ru
 - codex x hunyuan-3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x hunyuan-4: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x hunyuan-4-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- codex x hunyuan-4.1-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x kimi-k2.7-code: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x kimi-k3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x kimi-k3.1-pro: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- codex x kimi-k3.2-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x ling-3.0-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x mimo-v2.6-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x mimo-v2.6-pro: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -1681,7 +1685,7 @@ Not run in this column, 7 pairs the provider serves that the harness did not run
 
 61 pairs, 305 of 305 scenario runs passed.
 
-Not run in this column, 41 pairs the provider serves that the harness did not run, with the reason:
+Not run in this column, 43 pairs the provider serves that the harness did not run, with the reason:
 
 - dsh x claude-fable-5-2: not run, not run in this column
 - dsh x claude-opus-5.6: not run, not run in this column
@@ -1700,9 +1704,11 @@ Not run in this column, 41 pairs the provider serves that the harness did not ru
 - dsh x grok-4.7: not run, not run in this column
 - dsh x hunyuan-4: not run, not run in this column
 - dsh x hunyuan-4-flash: not run, not run in this column
+- dsh x hunyuan-4.1-flash: not run, not run in this column
 - dsh x jev-1.13: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - dsh x jev-latest: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - dsh x kimi-k3.1-pro: not run, not run in this column
+- dsh x kimi-k3.2-flash: not run, not run in this column
 - dsh x ling-3.2-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - dsh x mimo-v2.6-flash: not run, not run in this column
 - dsh x mimo-v2.6-pro: not run, not run in this column
@@ -1864,7 +1870,7 @@ Not run in this column, 25 pairs the provider serves that the harness did not ru
 
 58 pairs, 290 of 290 scenario runs passed.
 
-Not run in this column, 41 pairs the provider serves that the harness did not run, with the reason:
+Not run in this column, 43 pairs the provider serves that the harness did not run, with the reason:
 
 - dsh x claude-fable-5-2: not run, not run in this column
 - dsh x claude-opus-5.6: not run, not run in this column
@@ -1884,7 +1890,9 @@ Not run in this column, 41 pairs the provider serves that the harness did not ru
 - dsh x hunyuan-3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - dsh x hunyuan-4: not run, not run in this column
 - dsh x hunyuan-4-flash: not run, not run in this column
+- dsh x hunyuan-4.1-flash: not run, not run in this column
 - dsh x kimi-k3.1-pro: not run, not run in this column
+- dsh x kimi-k3.2-flash: not run, not run in this column
 - dsh x ling-3.0-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - dsh x mimo-v2.6-flash: not run, not run in this column
 - dsh x mimo-v2.6-pro: not run, not run in this column
@@ -1907,6 +1915,142 @@ Not run in this column, 41 pairs the provider serves that the harness did not ru
 - dsh x seed-2.1-turbo: not run, not run in this column
 - dsh x step-5: not run, not run in this column
 - dsh x step-5-preview: not run, not run in this column
+
+## Provider: flash-1225-openrouter
+
+| Harness | Model | First | Follow-up | Switch | Artifact | Recycle | Served by | Notes |
+|---|---|---|---|---|---|---|---|---|
+| agentzero | hunyuan-4.1-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter |  |
+| agentzero | kimi-k3.2-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter |  |
+| aider | hunyuan-4.1-flash | pass | n/a | pass (claude-haiku-4.5) | pass | pass | OpenRouter | no tool of its own: no tool step |
+| aider | kimi-k3.2-flash | pass | n/a | pass (claude-haiku-4.5) | pass | pass | OpenRouter | no tool of its own: no tool step |
+| cheetahclaws | hunyuan-4.1-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter |  |
+| cheetahclaws | kimi-k3.2-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter |  |
+| cline | hunyuan-4.1-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter | 4 turn(s) unlabelled (finding below) |
+| cline | kimi-k3.2-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter | 4 turn(s) unlabelled (finding below) |
+| dcode | hunyuan-4.1-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter |  |
+| dcode | kimi-k3.2-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter |  |
+| docker-agent | hunyuan-4.1-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter |  |
+| docker-agent | kimi-k3.2-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter |  |
+| dsh | hunyuan-4.1-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter |  |
+| dsh | kimi-k3.2-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter |  |
+| fast-agent | hunyuan-4.1-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter |  |
+| fast-agent | kimi-k3.2-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter |  |
+| fx | hunyuan-4.1-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter |  |
+| fx | kimi-k3.2-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter |  |
+| goose | hunyuan-4.1-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter |  |
+| goose | kimi-k3.2-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter |  |
+| grok | hunyuan-4.1-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter |  |
+| grok | kimi-k3.2-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter |  |
+| hermes | hunyuan-4.1-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter |  |
+| hermes | kimi-k3.2-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter |  |
+| jcode | hunyuan-4.1-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter |  |
+| jcode | kimi-k3.2-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter |  |
+| jiuwenswarm | hunyuan-4.1-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter |  |
+| jiuwenswarm | kimi-k3.2-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter |  |
+| kilo | hunyuan-4.1-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter |  |
+| kilo | kimi-k3.2-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter |  |
+| kimi | hunyuan-4.1-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter |  |
+| kimi | kimi-k3.2-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter |  |
+| mimo | hunyuan-4.1-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter |  |
+| mimo | kimi-k3.2-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter |  |
+| minimax | hunyuan-4.1-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter |  |
+| minimax | kimi-k3.2-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter |  |
+| nanobot | hunyuan-4.1-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter |  |
+| nanobot | kimi-k3.2-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter |  |
+| omp | hunyuan-4.1-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter |  |
+| omp | kimi-k3.2-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter |  |
+| opencode | hunyuan-4.1-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter |  |
+| opencode | kimi-k3.2-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter |  |
+| openhands | hunyuan-4.1-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter |  |
+| openhands | kimi-k3.2-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter |  |
+| opensquilla | hunyuan-4.1-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter |  |
+| opensquilla | kimi-k3.2-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter |  |
+| pi | hunyuan-4.1-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter |  |
+| pi | kimi-k3.2-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter |  |
+| qwen | hunyuan-4.1-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter |  |
+| qwen | kimi-k3.2-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter |  |
+| vibe | hunyuan-4.1-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter |  |
+| vibe | kimi-k3.2-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter |  |
+| zcode | hunyuan-4.1-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter |  |
+| zcode | kimi-k3.2-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter |  |
+| zeroclaw | hunyuan-4.1-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter |  |
+| zeroclaw | kimi-k3.2-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter |  |
+
+56 pairs, 268 of 268 scenario runs passed; 2 pairs served by another connection or as another model are findings, not counted.
+
+Findings, pairs served by a connection other than the one under test or as a model other than the id asked for:
+
+- cline x hunyuan-4.1-flash: 4 turn(s) report no served model, so rule 2 could not judge them
+- cline x kimi-k3.2-flash: 4 turn(s) report no served model, so rule 2 could not judge them
+
+## Provider: flash-1225-vercel
+
+| Harness | Model | First | Follow-up | Switch | Artifact | Recycle | Served by | Notes |
+|---|---|---|---|---|---|---|---|---|
+| agentzero | hunyuan-4.1-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | Vercel AI Gateway |  |
+| agentzero | kimi-k3.2-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | Vercel AI Gateway |  |
+| aider | hunyuan-4.1-flash | pass | n/a | pass (claude-haiku-4.5) | pass | pass | Vercel AI Gateway | no tool of its own: no tool step |
+| aider | kimi-k3.2-flash | pass | n/a | pass (claude-haiku-4.5) | pass | pass | Vercel AI Gateway | no tool of its own: no tool step |
+| cheetahclaws | hunyuan-4.1-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | Vercel AI Gateway |  |
+| cheetahclaws | kimi-k3.2-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | Vercel AI Gateway |  |
+| cline | hunyuan-4.1-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | Vercel AI Gateway | 4 turn(s) unlabelled (finding below) |
+| cline | kimi-k3.2-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | Vercel AI Gateway | 4 turn(s) unlabelled (finding below) |
+| dcode | hunyuan-4.1-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | Vercel AI Gateway |  |
+| dcode | kimi-k3.2-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | Vercel AI Gateway |  |
+| docker-agent | hunyuan-4.1-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | Vercel AI Gateway |  |
+| docker-agent | kimi-k3.2-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | Vercel AI Gateway |  |
+| dsh | hunyuan-4.1-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | Vercel AI Gateway |  |
+| dsh | kimi-k3.2-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | Vercel AI Gateway |  |
+| fast-agent | hunyuan-4.1-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | Vercel AI Gateway |  |
+| fast-agent | kimi-k3.2-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | Vercel AI Gateway |  |
+| fx | hunyuan-4.1-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | Vercel AI Gateway |  |
+| fx | kimi-k3.2-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | Vercel AI Gateway |  |
+| goose | hunyuan-4.1-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | Vercel AI Gateway |  |
+| goose | kimi-k3.2-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | Vercel AI Gateway |  |
+| grok | hunyuan-4.1-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | Vercel AI Gateway |  |
+| grok | kimi-k3.2-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | Vercel AI Gateway |  |
+| hermes | hunyuan-4.1-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | Vercel AI Gateway |  |
+| hermes | kimi-k3.2-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | Vercel AI Gateway |  |
+| jcode | hunyuan-4.1-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | Vercel AI Gateway |  |
+| jcode | kimi-k3.2-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | Vercel AI Gateway |  |
+| jiuwenswarm | hunyuan-4.1-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | Vercel AI Gateway |  |
+| jiuwenswarm | kimi-k3.2-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | Vercel AI Gateway |  |
+| kilo | hunyuan-4.1-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | Vercel AI Gateway |  |
+| kilo | kimi-k3.2-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | Vercel AI Gateway |  |
+| kimi | hunyuan-4.1-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | Vercel AI Gateway |  |
+| kimi | kimi-k3.2-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | Vercel AI Gateway |  |
+| mimo | hunyuan-4.1-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | Vercel AI Gateway |  |
+| mimo | kimi-k3.2-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | Vercel AI Gateway |  |
+| minimax | hunyuan-4.1-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | Vercel AI Gateway |  |
+| minimax | kimi-k3.2-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | Vercel AI Gateway |  |
+| nanobot | hunyuan-4.1-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | Vercel AI Gateway |  |
+| nanobot | kimi-k3.2-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | Vercel AI Gateway |  |
+| omp | hunyuan-4.1-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | Vercel AI Gateway |  |
+| omp | kimi-k3.2-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | Vercel AI Gateway |  |
+| opencode | hunyuan-4.1-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | Vercel AI Gateway |  |
+| opencode | kimi-k3.2-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | Vercel AI Gateway |  |
+| openhands | hunyuan-4.1-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | Vercel AI Gateway |  |
+| openhands | kimi-k3.2-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | Vercel AI Gateway |  |
+| opensquilla | hunyuan-4.1-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | Vercel AI Gateway |  |
+| opensquilla | kimi-k3.2-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | Vercel AI Gateway |  |
+| pi | hunyuan-4.1-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | Vercel AI Gateway |  |
+| pi | kimi-k3.2-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | Vercel AI Gateway |  |
+| qwen | hunyuan-4.1-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | Vercel AI Gateway |  |
+| qwen | kimi-k3.2-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | Vercel AI Gateway |  |
+| vibe | hunyuan-4.1-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | Vercel AI Gateway |  |
+| vibe | kimi-k3.2-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | Vercel AI Gateway |  |
+| zcode | hunyuan-4.1-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | Vercel AI Gateway |  |
+| zcode | kimi-k3.2-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | Vercel AI Gateway |  |
+| zeroclaw | hunyuan-4.1-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | Vercel AI Gateway |  |
+| zeroclaw | kimi-k3.2-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | Vercel AI Gateway |  |
+
+56 pairs, 268 of 268 scenario runs passed; 2 pairs served by another connection or as another model are findings, not counted.
+
+Findings, pairs served by a connection other than the one under test or as a model other than the id asked for:
+
+- cline x hunyuan-4.1-flash: 4 turn(s) report no served model, so rule 2 could not judge them
+- cline x kimi-k3.2-flash: 4 turn(s) report no served model, so rule 2 could not judge them
 
 ## Provider: gemini-cli
 
@@ -2065,7 +2209,7 @@ Not run in this column, 31 pairs the provider serves that the harness did not ru
 
 47 pairs, 235 of 235 scenario runs passed.
 
-Not run in this column, 547 pairs the provider serves that the harness did not run, with the reason:
+Not run in this column, 559 pairs the provider serves that the harness did not run, with the reason:
 
 - cline x claude-fable-5: not run, not run in this column
 - cline x claude-fable-5-1: not run, not run in this column
@@ -2117,11 +2261,13 @@ Not run in this column, 547 pairs the provider serves that the harness did not r
 - cline x grok-4.7: not run, not run in this column
 - cline x hunyuan-4: not run, not run in this column
 - cline x hunyuan-4-flash: not run, not run in this column
+- cline x hunyuan-4.1-flash: not run, not run in this column
 - cline x jev-1.13: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - cline x jev-latest: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - cline x kimi-k2.7-code: not run, not run in this column
 - cline x kimi-k3: not run, not run in this column
 - cline x kimi-k3.1-pro: not run, not run in this column
+- cline x kimi-k3.2-flash: not run, not run in this column
 - cline x ling-3.2-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - cline x llama-3.3-70b: not run, not run in this column
 - cline x llama-4-maverick: not run, not run in this column
@@ -2208,11 +2354,13 @@ Not run in this column, 547 pairs the provider serves that the harness did not r
 - dsh x grok-4.7: not run, not run in this column
 - dsh x hunyuan-4: not run, not run in this column
 - dsh x hunyuan-4-flash: not run, not run in this column
+- dsh x hunyuan-4.1-flash: not run, not run in this column
 - dsh x jev-1.13: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - dsh x jev-latest: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - dsh x kimi-k2.7-code: not run, not run in this column
 - dsh x kimi-k3: not run, not run in this column
 - dsh x kimi-k3.1-pro: not run, not run in this column
+- dsh x kimi-k3.2-flash: not run, not run in this column
 - dsh x ling-3.2-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - dsh x llama-3.3-70b: not run, not run in this column
 - dsh x llama-4-maverick: not run, not run in this column
@@ -2299,11 +2447,13 @@ Not run in this column, 547 pairs the provider serves that the harness did not r
 - hermes x grok-4.7: not run, not run in this column
 - hermes x hunyuan-4: not run, not run in this column
 - hermes x hunyuan-4-flash: not run, not run in this column
+- hermes x hunyuan-4.1-flash: not run, not run in this column
 - hermes x jev-1.13: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - hermes x jev-latest: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - hermes x kimi-k2.7-code: not run, not run in this column
 - hermes x kimi-k3: not run, not run in this column
 - hermes x kimi-k3.1-pro: not run, not run in this column
+- hermes x kimi-k3.2-flash: not run, not run in this column
 - hermes x ling-3.2-flash: not run, not run in this column
 - hermes x llama-3.3-70b: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - hermes x llama-4-maverick: not run, not run in this column
@@ -2390,11 +2540,13 @@ Not run in this column, 547 pairs the provider serves that the harness did not r
 - opencode x grok-4.7: not run, not run in this column
 - opencode x hunyuan-4: not run, not run in this column
 - opencode x hunyuan-4-flash: not run, not run in this column
+- opencode x hunyuan-4.1-flash: not run, not run in this column
 - opencode x jev-1.13: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - opencode x jev-latest: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - opencode x kimi-k2.7-code: not run, not run in this column
 - opencode x kimi-k3: not run, not run in this column
 - opencode x kimi-k3.1-pro: not run, not run in this column
+- opencode x kimi-k3.2-flash: not run, not run in this column
 - opencode x ling-3.2-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - opencode x llama-3.3-70b: not run, not run in this column
 - opencode x llama-4-maverick: not run, not run in this column
@@ -2481,11 +2633,13 @@ Not run in this column, 547 pairs the provider serves that the harness did not r
 - pi x grok-4.7: not run, not run in this column
 - pi x hunyuan-4: not run, not run in this column
 - pi x hunyuan-4-flash: not run, not run in this column
+- pi x hunyuan-4.1-flash: not run, not run in this column
 - pi x jev-1.13: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - pi x jev-latest: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - pi x kimi-k2.7-code: not run, not run in this column
 - pi x kimi-k3: not run, not run in this column
 - pi x kimi-k3.1-pro: not run, not run in this column
+- pi x kimi-k3.2-flash: not run, not run in this column
 - pi x ling-3.2-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - pi x llama-3.3-70b: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - pi x llama-4-maverick: not run, not run in this column
@@ -2572,11 +2726,13 @@ Not run in this column, 547 pairs the provider serves that the harness did not r
 - qwen x grok-4.7: not run, not run in this column
 - qwen x hunyuan-4: not run, not run in this column
 - qwen x hunyuan-4-flash: not run, not run in this column
+- qwen x hunyuan-4.1-flash: not run, not run in this column
 - qwen x jev-1.13: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - qwen x jev-latest: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - qwen x kimi-k2.7-code: not run, not run in this column
 - qwen x kimi-k3: not run, not run in this column
 - qwen x kimi-k3.1-pro: not run, not run in this column
+- qwen x kimi-k3.2-flash: not run, not run in this column
 - qwen x ling-3.2-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - qwen x llama-3.3-70b: not run, not run in this column
 - qwen x llama-4-maverick: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -3045,7 +3201,7 @@ Not run in this column, 325 pairs the provider serves that the harness did not r
 
 47 pairs, 234 of 235 scenario runs passed.
 
-Not run in this column, 529 pairs the provider serves that the harness did not run, with the reason:
+Not run in this column, 541 pairs the provider serves that the harness did not run, with the reason:
 
 - cline x claude-fable-5: not run, not run in this column
 - cline x claude-fable-5-1: not run, not run in this column
@@ -3098,9 +3254,11 @@ Not run in this column, 529 pairs the provider serves that the harness did not r
 - cline x hunyuan-3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - cline x hunyuan-4: not run, not run in this column
 - cline x hunyuan-4-flash: not run, not run in this column
+- cline x hunyuan-4.1-flash: not run, not run in this column
 - cline x kimi-k2.7-code: not run, not run in this column
 - cline x kimi-k3: not run, not run in this column
 - cline x kimi-k3.1-pro: not run, not run in this column
+- cline x kimi-k3.2-flash: not run, not run in this column
 - cline x ling-3.0-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - cline x mimo-v2.6-flash: not run, not run in this column
 - cline x mimo-v2.6-pro: not run, not run in this column
@@ -3186,9 +3344,11 @@ Not run in this column, 529 pairs the provider serves that the harness did not r
 - dsh x hunyuan-3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - dsh x hunyuan-4: not run, not run in this column
 - dsh x hunyuan-4-flash: not run, not run in this column
+- dsh x hunyuan-4.1-flash: not run, not run in this column
 - dsh x kimi-k2.7-code: not run, not run in this column
 - dsh x kimi-k3: not run, not run in this column
 - dsh x kimi-k3.1-pro: not run, not run in this column
+- dsh x kimi-k3.2-flash: not run, not run in this column
 - dsh x ling-3.0-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - dsh x mimo-v2.6-flash: not run, not run in this column
 - dsh x mimo-v2.6-pro: not run, not run in this column
@@ -3274,9 +3434,11 @@ Not run in this column, 529 pairs the provider serves that the harness did not r
 - hermes x hunyuan-3: not run, not run in this column
 - hermes x hunyuan-4: not run, not run in this column
 - hermes x hunyuan-4-flash: not run, not run in this column
+- hermes x hunyuan-4.1-flash: not run, not run in this column
 - hermes x kimi-k2.7-code: not run, not run in this column
 - hermes x kimi-k3: not run, not run in this column
 - hermes x kimi-k3.1-pro: not run, not run in this column
+- hermes x kimi-k3.2-flash: not run, not run in this column
 - hermes x ling-3.0-flash: not run, not run in this column
 - hermes x mimo-v2.6-flash: not run, not run in this column
 - hermes x mimo-v2.6-pro: not run, not run in this column
@@ -3362,9 +3524,11 @@ Not run in this column, 529 pairs the provider serves that the harness did not r
 - opencode x hunyuan-3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - opencode x hunyuan-4: not run, not run in this column
 - opencode x hunyuan-4-flash: not run, not run in this column
+- opencode x hunyuan-4.1-flash: not run, not run in this column
 - opencode x kimi-k2.7-code: not run, not run in this column
 - opencode x kimi-k3: not run, not run in this column
 - opencode x kimi-k3.1-pro: not run, not run in this column
+- opencode x kimi-k3.2-flash: not run, not run in this column
 - opencode x ling-3.0-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - opencode x mimo-v2.6-flash: not run, not run in this column
 - opencode x mimo-v2.6-pro: not run, not run in this column
@@ -3450,9 +3614,11 @@ Not run in this column, 529 pairs the provider serves that the harness did not r
 - pi x hunyuan-3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - pi x hunyuan-4: not run, not run in this column
 - pi x hunyuan-4-flash: not run, not run in this column
+- pi x hunyuan-4.1-flash: not run, not run in this column
 - pi x kimi-k2.7-code: not run, not run in this column
 - pi x kimi-k3: not run, not run in this column
 - pi x kimi-k3.1-pro: not run, not run in this column
+- pi x kimi-k3.2-flash: not run, not run in this column
 - pi x ling-3.0-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - pi x mimo-v2.6-flash: not run, not run in this column
 - pi x mimo-v2.6-pro: not run, not run in this column
@@ -3538,9 +3704,11 @@ Not run in this column, 529 pairs the provider serves that the harness did not r
 - qwen x hunyuan-3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - qwen x hunyuan-4: not run, not run in this column
 - qwen x hunyuan-4-flash: not run, not run in this column
+- qwen x hunyuan-4.1-flash: not run, not run in this column
 - qwen x kimi-k2.7-code: not run, not run in this column
 - qwen x kimi-k3: not run, not run in this column
 - qwen x kimi-k3.1-pro: not run, not run in this column
+- qwen x kimi-k3.2-flash: not run, not run in this column
 - qwen x ling-3.0-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - qwen x mimo-v2.6-flash: not run, not run in this column
 - qwen x mimo-v2.6-pro: not run, not run in this column
@@ -3940,7 +4108,7 @@ Findings, pairs served by a connection other than the one under test or as a mod
 
 - goose x hunyuan-4-preview: served as tencent/hy4-preview (the CLI reports the model it ran)
 
-Not run in this column, 48 pairs the provider serves that the harness did not run, with the reason:
+Not run in this column, 50 pairs the provider serves that the harness did not run, with the reason:
 
 - goose x claude-fable-5-2: not run, not run in this column
 - goose x claude-haiku-5.5: not run, not run in this column
@@ -3968,9 +4136,11 @@ Not run in this column, 48 pairs the provider serves that the harness did not ru
 - goose x grok-4.7: not run, not run in this column
 - goose x hunyuan-4: not run, not run in this column
 - goose x hunyuan-4-flash: not run, not run in this column
+- goose x hunyuan-4.1-flash: not run, not run in this column
 - goose x jev-1.13: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - goose x jev-latest: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - goose x kimi-k3.1-pro: not run, not run in this column
+- goose x kimi-k3.2-flash: not run, not run in this column
 - goose x ling-3.2-flash: not run, not run in this column
 - goose x mimo-v2.6-flash: not run, not run in this column
 - goose x mimo-v2.6-pro: not run, not run in this column
@@ -4140,7 +4310,7 @@ Findings, pairs served by a connection other than the one under test or as a mod
 - goose x grok-4.1-fast: served as spacexai/grok-4.1-fast-reasoning (the CLI reports the model it ran)
 - goose x hunyuan-4-preview: served as tencent/hy4-preview (the CLI reports the model it ran)
 
-Not run in this column, 45 pairs the provider serves that the harness did not run, with the reason:
+Not run in this column, 47 pairs the provider serves that the harness did not run, with the reason:
 
 - goose x claude-fable-5-2: not run, not run in this column
 - goose x claude-haiku-5.5: not run, not run in this column
@@ -4168,7 +4338,9 @@ Not run in this column, 45 pairs the provider serves that the harness did not ru
 - goose x grok-4.7: not run, not run in this column
 - goose x hunyuan-4: not run, not run in this column
 - goose x hunyuan-4-flash: not run, not run in this column
+- goose x hunyuan-4.1-flash: not run, not run in this column
 - goose x kimi-k3.1-pro: not run, not run in this column
+- goose x kimi-k3.2-flash: not run, not run in this column
 - goose x mimo-v2.6-flash: not run, not run in this column
 - goose x mimo-v2.6-pro: not run, not run in this column
 - goose x minimax-m3.1-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -5305,7 +5477,7 @@ Findings, pairs served by a connection other than the one under test or as a mod
 
 - omp x hunyuan-4-preview: served as tencent/hy4-preview (the CLI reports the model it ran)
 
-Not run in this column, 49 pairs the provider serves that the harness did not run, with the reason:
+Not run in this column, 51 pairs the provider serves that the harness did not run, with the reason:
 
 - omp x claude-fable-5-2: not run, not run in this column
 - omp x claude-haiku-5.5: not run, not run in this column
@@ -5331,9 +5503,11 @@ Not run in this column, 49 pairs the provider serves that the harness did not ru
 - omp x grok-4.7: not run, not run in this column
 - omp x hunyuan-4: not run, not run in this column
 - omp x hunyuan-4-flash: not run, not run in this column
+- omp x hunyuan-4.1-flash: not run, not run in this column
 - omp x jev-1.13: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - omp x jev-latest: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - omp x kimi-k3.1-pro: not run, not run in this column
+- omp x kimi-k3.2-flash: not run, not run in this column
 - omp x ling-3.2-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - omp x mimo-v2.6-flash: not run, not run in this column
 - omp x mimo-v2.6-pro: not run, not run in this column
@@ -5503,7 +5677,7 @@ Findings, pairs served by a connection other than the one under test or as a mod
 - omp x grok-4.1-fast: served as spacexai/grok-4.1-fast-reasoning (the CLI reports the model it ran)
 - omp x hunyuan-4-preview: served as tencent/hy4-preview (the CLI reports the model it ran)
 
-Not run in this column, 48 pairs the provider serves that the harness did not run, with the reason:
+Not run in this column, 50 pairs the provider serves that the harness did not run, with the reason:
 
 - omp x claude-fable-5-2: not run, not run in this column
 - omp x claude-haiku-5.5: not run, not run in this column
@@ -5530,7 +5704,9 @@ Not run in this column, 48 pairs the provider serves that the harness did not ru
 - omp x hunyuan-3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - omp x hunyuan-4: not run, not run in this column
 - omp x hunyuan-4-flash: not run, not run in this column
+- omp x hunyuan-4.1-flash: not run, not run in this column
 - omp x kimi-k3.1-pro: not run, not run in this column
+- omp x kimi-k3.2-flash: not run, not run in this column
 - omp x ling-3.0-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - omp x mimo-v2.6-flash: not run, not run in this column
 - omp x mimo-v2.6-pro: not run, not run in this column
@@ -6806,7 +6982,7 @@ Findings, pairs served by a connection other than the one under test or as a mod
 - zcode x claude-sonnet-5: no prompt cache reads over 56812 input tokens (every call paid full price)
 - zcode x claude-sonnet-5.5: no prompt cache reads over 56484 input tokens (every call paid full price)
 
-Not run in this column, 2167 pairs the provider serves that the harness did not run, with the reason:
+Not run in this column, 2227 pairs the provider serves that the harness did not run, with the reason:
 
 - agentzero x claude-fable-5: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - agentzero x claude-fable-5-1: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -6864,11 +7040,13 @@ Not run in this column, 2167 pairs the provider serves that the harness did not 
 - agentzero x grok-4.7: not run, not run in this column
 - agentzero x hunyuan-4: not run, not run in this column
 - agentzero x hunyuan-4-flash: not run, not run in this column
+- agentzero x hunyuan-4.1-flash: not run, not run in this column
 - agentzero x jev-1.13: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - agentzero x jev-latest: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - agentzero x kimi-k2.7-code: not run, not run in this column
 - agentzero x kimi-k3: not run, not run in this column
 - agentzero x kimi-k3.1-pro: not run, not run in this column
+- agentzero x kimi-k3.2-flash: not run, not run in this column
 - agentzero x ling-3.2-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - agentzero x llama-3.3-70b: not run, not run in this column
 - agentzero x llama-4-maverick: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -6958,11 +7136,13 @@ Not run in this column, 2167 pairs the provider serves that the harness did not 
 - aider x grok-4.7: not run, not run in this column
 - aider x hunyuan-4: not run, not run in this column
 - aider x hunyuan-4-flash: not run, not run in this column
+- aider x hunyuan-4.1-flash: not run, not run in this column
 - aider x jev-1.13: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - aider x jev-latest: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - aider x kimi-k2.7-code: not run, not run in this column
 - aider x kimi-k3: not run, not run in this column
 - aider x kimi-k3.1-pro: not run, not run in this column
+- aider x kimi-k3.2-flash: not run, not run in this column
 - aider x ling-3.2-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - aider x llama-3.3-70b: not run, not run in this column
 - aider x llama-4-maverick: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -7052,11 +7232,13 @@ Not run in this column, 2167 pairs the provider serves that the harness did not 
 - cheetahclaws x grok-4.7: not run, not run in this column
 - cheetahclaws x hunyuan-4: not run, not run in this column
 - cheetahclaws x hunyuan-4-flash: not run, not run in this column
+- cheetahclaws x hunyuan-4.1-flash: not run, not run in this column
 - cheetahclaws x jev-1.13: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - cheetahclaws x jev-latest: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - cheetahclaws x kimi-k2.7-code: not run, not run in this column
 - cheetahclaws x kimi-k3: not run, not run in this column
 - cheetahclaws x kimi-k3.1-pro: not run, not run in this column
+- cheetahclaws x kimi-k3.2-flash: not run, not run in this column
 - cheetahclaws x ling-3.2-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - cheetahclaws x llama-3.3-70b: not run, not run in this column
 - cheetahclaws x llama-4-maverick: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -7141,11 +7323,13 @@ Not run in this column, 2167 pairs the provider serves that the harness did not 
 - cline x grok-4.7: not run, not run in this column
 - cline x hunyuan-4: not run, not run in this column
 - cline x hunyuan-4-flash: not run, not run in this column
+- cline x hunyuan-4.1-flash: not run, not run in this column
 - cline x jev-1.13: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - cline x jev-latest: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - cline x kimi-k2.7-code: not run, not run in this column
 - cline x kimi-k3: not run, not run in this column
 - cline x kimi-k3.1-pro: not run, not run in this column
+- cline x kimi-k3.2-flash: not run, not run in this column
 - cline x ling-3.2-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - cline x mimo-v2.6-flash: not run, not run in this column
 - cline x mimo-v2.6-pro: not run, not run in this column
@@ -7223,11 +7407,13 @@ Not run in this column, 2167 pairs the provider serves that the harness did not 
 - codex x grok-4.7: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x hunyuan-4: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x hunyuan-4-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- codex x hunyuan-4.1-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x jev-1.13: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x jev-latest: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x kimi-k2.7-code: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x kimi-k3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x kimi-k3.1-pro: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- codex x kimi-k3.2-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x ling-3.2-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x llama-3.3-70b: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x llama-4-maverick: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -7285,10 +7471,12 @@ Not run in this column, 2167 pairs the provider serves that the harness did not 
 - dcode x grok-4.7: not run, not run in this column
 - dcode x hunyuan-4: not run, not run in this column
 - dcode x hunyuan-4-flash: not run, not run in this column
+- dcode x hunyuan-4.1-flash: not run, not run in this column
 - dcode x jev-1.13: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - dcode x jev-latest: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - dcode x kimi-k2.7-code: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - dcode x kimi-k3.1-pro: not run, not run in this column
+- dcode x kimi-k3.2-flash: not run, not run in this column
 - dcode x ling-3.2-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - dcode x llama-3.3-70b: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - dcode x llama-4-maverick: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -7336,9 +7524,11 @@ Not run in this column, 2167 pairs the provider serves that the harness did not 
 - docker-agent x grok-4.7: not run, not run in this column
 - docker-agent x hunyuan-4: not run, not run in this column
 - docker-agent x hunyuan-4-flash: not run, not run in this column
+- docker-agent x hunyuan-4.1-flash: not run, not run in this column
 - docker-agent x jev-1.13: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - docker-agent x jev-latest: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - docker-agent x kimi-k3.1-pro: not run, not run in this column
+- docker-agent x kimi-k3.2-flash: not run, not run in this column
 - docker-agent x ling-3.2-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - docker-agent x llama-3.3-70b: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - docker-agent x llama-4-maverick: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -7393,9 +7583,11 @@ Not run in this column, 2167 pairs the provider serves that the harness did not 
 - dsh x grok-4.7: not run, not run in this column
 - dsh x hunyuan-4: not run, not run in this column
 - dsh x hunyuan-4-flash: not run, not run in this column
+- dsh x hunyuan-4.1-flash: not run, not run in this column
 - dsh x jev-1.13: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - dsh x jev-latest: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - dsh x kimi-k3.1-pro: not run, not run in this column
+- dsh x kimi-k3.2-flash: not run, not run in this column
 - dsh x ling-3.2-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - dsh x llama-3.3-70b: not run, not run in this column
 - dsh x llama-4-maverick: not run, not run in this column
@@ -7448,10 +7640,12 @@ Not run in this column, 2167 pairs the provider serves that the harness did not 
 - fast-agent x grok-4.7: not run, not run in this column
 - fast-agent x hunyuan-4: not run, not run in this column
 - fast-agent x hunyuan-4-flash: not run, not run in this column
+- fast-agent x hunyuan-4.1-flash: not run, not run in this column
 - fast-agent x jev-1.13: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - fast-agent x jev-latest: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - fast-agent x kimi-k2.7-code: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - fast-agent x kimi-k3.1-pro: not run, not run in this column
+- fast-agent x kimi-k3.2-flash: not run, not run in this column
 - fast-agent x ling-3.2-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - fast-agent x llama-3.3-70b: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - fast-agent x llama-4-maverick: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -7487,8 +7681,10 @@ Not run in this column, 2167 pairs the provider serves that the harness did not 
 - fx x gpt-6.1-terra: not run, the model answers on the Responses API only and this harness speaks chat/completions only
 - fx x gpt-6.2-astra: not run, the model answers on the Responses API only and this harness speaks chat/completions only
 - fx x gpt-6.3-astra: not run, the model answers on the Responses API only and this harness speaks chat/completions only
+- fx x hunyuan-4.1-flash: not run, not run in this column
 - fx x jev-1.13: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - fx x jev-latest: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- fx x kimi-k3.2-flash: not run, not run in this column
 - fx x ling-3.2-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - fx x llama-4-maverick: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - fx x minimax-m3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -7554,11 +7750,13 @@ Not run in this column, 2167 pairs the provider serves that the harness did not 
 - goose x grok-4.7: not run, not run in this column
 - goose x hunyuan-4: not run, not run in this column
 - goose x hunyuan-4-flash: not run, not run in this column
+- goose x hunyuan-4.1-flash: not run, not run in this column
 - goose x jev-1.13: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - goose x jev-latest: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - goose x kimi-k2.7-code: not run, not run in this column
 - goose x kimi-k3: not run, not run in this column
 - goose x kimi-k3.1-pro: not run, not run in this column
+- goose x kimi-k3.2-flash: not run, not run in this column
 - goose x ling-3.2-flash: not run, not run in this column
 - goose x llama-3.3-70b: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - goose x llama-4-maverick: not run, not run in this column
@@ -7651,11 +7849,13 @@ Not run in this column, 2167 pairs the provider serves that the harness did not 
 - grok x grok-4.7: not run, not run in this column
 - grok x hunyuan-4: not run, not run in this column
 - grok x hunyuan-4-flash: not run, not run in this column
+- grok x hunyuan-4.1-flash: not run, not run in this column
 - grok x jev-1.13: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - grok x jev-latest: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - grok x kimi-k2.7-code: not run, not run in this column
 - grok x kimi-k3: not run, not run in this column
 - grok x kimi-k3.1-pro: not run, not run in this column
+- grok x kimi-k3.2-flash: not run, not run in this column
 - grok x ling-3.2-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - grok x llama-3.3-70b: not run, not run in this column
 - grok x llama-4-maverick: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -7718,9 +7918,11 @@ Not run in this column, 2167 pairs the provider serves that the harness did not 
 - hermes x grok-4.7: not run, not run in this column
 - hermes x hunyuan-4: not run, not run in this column
 - hermes x hunyuan-4-flash: not run, not run in this column
+- hermes x hunyuan-4.1-flash: not run, not run in this column
 - hermes x jev-1.13: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - hermes x jev-latest: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - hermes x kimi-k3.1-pro: not run, not run in this column
+- hermes x kimi-k3.2-flash: not run, not run in this column
 - hermes x ling-3.2-flash: not run, not run in this column
 - hermes x mimo-v2.6-flash: not run, not run in this column
 - hermes x mimo-v2.6-pro: not run, not run in this column
@@ -7796,11 +7998,13 @@ Not run in this column, 2167 pairs the provider serves that the harness did not 
 - jcode x grok-4.7: not run, not run in this column
 - jcode x hunyuan-4: not run, not run in this column
 - jcode x hunyuan-4-flash: not run, not run in this column
+- jcode x hunyuan-4.1-flash: not run, not run in this column
 - jcode x jev-1.13: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - jcode x jev-latest: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - jcode x kimi-k2.7-code: not run, not run in this column
 - jcode x kimi-k3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - jcode x kimi-k3.1-pro: not run, not run in this column
+- jcode x kimi-k3.2-flash: not run, not run in this column
 - jcode x ling-3.2-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - jcode x llama-3.3-70b: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - jcode x llama-4-maverick: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -7846,8 +8050,10 @@ Not run in this column, 2167 pairs the provider serves that the harness did not 
 - jiuwenswarm x gpt-6.1-terra: not run, the model answers on the Responses API only and this harness speaks chat/completions only
 - jiuwenswarm x gpt-6.2-astra: not run, the model answers on the Responses API only and this harness speaks chat/completions only
 - jiuwenswarm x gpt-6.3-astra: not run, the model answers on the Responses API only and this harness speaks chat/completions only
+- jiuwenswarm x hunyuan-4.1-flash: not run, not run in this column
 - jiuwenswarm x jev-1.13: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - jiuwenswarm x jev-latest: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- jiuwenswarm x kimi-k3.2-flash: not run, not run in this column
 - jiuwenswarm x ling-3.2-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - jiuwenswarm x llama-4-maverick: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - jiuwenswarm x minimax-m3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -7913,11 +8119,13 @@ Not run in this column, 2167 pairs the provider serves that the harness did not 
 - kilo x grok-4.7: not run, not run in this column
 - kilo x hunyuan-4: not run, not run in this column
 - kilo x hunyuan-4-flash: not run, not run in this column
+- kilo x hunyuan-4.1-flash: not run, not run in this column
 - kilo x jev-1.13: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - kilo x jev-latest: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - kilo x kimi-k2.7-code: not run, not run in this column
 - kilo x kimi-k3: not run, not run in this column
 - kilo x kimi-k3.1-pro: not run, not run in this column
+- kilo x kimi-k3.2-flash: not run, not run in this column
 - kilo x ling-3.2-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - kilo x llama-3.3-70b: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - kilo x llama-4-maverick: not run, not run in this column
@@ -8007,11 +8215,13 @@ Not run in this column, 2167 pairs the provider serves that the harness did not 
 - kimi x grok-4.7: not run, not run in this column
 - kimi x hunyuan-4: not run, not run in this column
 - kimi x hunyuan-4-flash: not run, not run in this column
+- kimi x hunyuan-4.1-flash: not run, not run in this column
 - kimi x jev-1.13: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - kimi x jev-latest: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - kimi x kimi-k2.7-code: not run, not run in this column
 - kimi x kimi-k3: not run, not run in this column
 - kimi x kimi-k3.1-pro: not run, not run in this column
+- kimi x kimi-k3.2-flash: not run, not run in this column
 - kimi x ling-3.2-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - kimi x llama-3.3-70b: not run, not run in this column
 - kimi x llama-4-maverick: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -8104,11 +8314,13 @@ Not run in this column, 2167 pairs the provider serves that the harness did not 
 - mimo x grok-4.7: not run, not run in this column
 - mimo x hunyuan-4: not run, not run in this column
 - mimo x hunyuan-4-flash: not run, not run in this column
+- mimo x hunyuan-4.1-flash: not run, not run in this column
 - mimo x jev-1.13: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - mimo x jev-latest: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - mimo x kimi-k2.7-code: not run, not run in this column
 - mimo x kimi-k3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - mimo x kimi-k3.1-pro: not run, not run in this column
+- mimo x kimi-k3.2-flash: not run, not run in this column
 - mimo x ling-3.2-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - mimo x llama-3.3-70b: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - mimo x llama-4-maverick: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -8201,11 +8413,13 @@ Not run in this column, 2167 pairs the provider serves that the harness did not 
 - minimax x grok-4.7: not run, not run in this column
 - minimax x hunyuan-4: not run, not run in this column
 - minimax x hunyuan-4-flash: not run, not run in this column
+- minimax x hunyuan-4.1-flash: not run, not run in this column
 - minimax x jev-1.13: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - minimax x jev-latest: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - minimax x kimi-k2.7-code: not run, not run in this column
 - minimax x kimi-k3: not run, not run in this column
 - minimax x kimi-k3.1-pro: not run, not run in this column
+- minimax x kimi-k3.2-flash: not run, not run in this column
 - minimax x ling-3.2-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - minimax x llama-3.3-70b: not run, not run in this column
 - minimax x llama-4-maverick: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -8298,11 +8512,13 @@ Not run in this column, 2167 pairs the provider serves that the harness did not 
 - nanobot x grok-4.7: not run, not run in this column
 - nanobot x hunyuan-4: not run, not run in this column
 - nanobot x hunyuan-4-flash: not run, not run in this column
+- nanobot x hunyuan-4.1-flash: not run, not run in this column
 - nanobot x jev-1.13: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - nanobot x jev-latest: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - nanobot x kimi-k2.7-code: not run, not run in this column
 - nanobot x kimi-k3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - nanobot x kimi-k3.1-pro: not run, not run in this column
+- nanobot x kimi-k3.2-flash: not run, not run in this column
 - nanobot x ling-3.2-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - nanobot x llama-3.3-70b: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - nanobot x llama-4-maverick: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -8390,11 +8606,13 @@ Not run in this column, 2167 pairs the provider serves that the harness did not 
 - omp x grok-4.7: not run, not run in this column
 - omp x hunyuan-4: not run, not run in this column
 - omp x hunyuan-4-flash: not run, not run in this column
+- omp x hunyuan-4.1-flash: not run, not run in this column
 - omp x jev-1.13: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - omp x jev-latest: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - omp x kimi-k2.7-code: not run, not run in this column
 - omp x kimi-k3: not run, not run in this column
 - omp x kimi-k3.1-pro: not run, not run in this column
+- omp x kimi-k3.2-flash: not run, not run in this column
 - omp x ling-3.2-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - omp x llama-3.3-70b: not run, not run in this column
 - omp x llama-4-maverick: not run, not run in this column
@@ -8457,9 +8675,11 @@ Not run in this column, 2167 pairs the provider serves that the harness did not 
 - opencode x grok-4.7: not run, not run in this column
 - opencode x hunyuan-4: not run, not run in this column
 - opencode x hunyuan-4-flash: not run, not run in this column
+- opencode x hunyuan-4.1-flash: not run, not run in this column
 - opencode x jev-1.13: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - opencode x jev-latest: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - opencode x kimi-k3.1-pro: not run, not run in this column
+- opencode x kimi-k3.2-flash: not run, not run in this column
 - opencode x ling-3.2-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - opencode x mimo-v2.6-flash: not run, not run in this column
 - opencode x mimo-v2.6-pro: not run, not run in this column
@@ -8534,11 +8754,13 @@ Not run in this column, 2167 pairs the provider serves that the harness did not 
 - openhands x grok-4.7: not run, not run in this column
 - openhands x hunyuan-4: not run, not run in this column
 - openhands x hunyuan-4-flash: not run, not run in this column
+- openhands x hunyuan-4.1-flash: not run, not run in this column
 - openhands x jev-1.13: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - openhands x jev-latest: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - openhands x kimi-k2.7-code: not run, not run in this column
 - openhands x kimi-k3: not run, not run in this column
 - openhands x kimi-k3.1-pro: not run, not run in this column
+- openhands x kimi-k3.2-flash: not run, not run in this column
 - openhands x ling-3.2-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - openhands x llama-3.3-70b: not run, not run in this column
 - openhands x llama-4-maverick: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -8632,11 +8854,13 @@ Not run in this column, 2167 pairs the provider serves that the harness did not 
 - opensquilla x grok-4.7: not run, not run in this column
 - opensquilla x hunyuan-4: not run, not run in this column
 - opensquilla x hunyuan-4-flash: not run, not run in this column
+- opensquilla x hunyuan-4.1-flash: not run, not run in this column
 - opensquilla x jev-1.13: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - opensquilla x jev-latest: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - opensquilla x kimi-k2.7-code: not run, not run in this column
 - opensquilla x kimi-k3: not run, not run in this column
 - opensquilla x kimi-k3.1-pro: not run, not run in this column
+- opensquilla x kimi-k3.2-flash: not run, not run in this column
 - opensquilla x ling-3.2-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - opensquilla x llama-3.3-70b: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - opensquilla x llama-4-maverick: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -8699,9 +8923,11 @@ Not run in this column, 2167 pairs the provider serves that the harness did not 
 - pi x grok-4.7: not run, not run in this column
 - pi x hunyuan-4: not run, not run in this column
 - pi x hunyuan-4-flash: not run, not run in this column
+- pi x hunyuan-4.1-flash: not run, not run in this column
 - pi x jev-1.13: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - pi x jev-latest: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - pi x kimi-k3.1-pro: not run, not run in this column
+- pi x kimi-k3.2-flash: not run, not run in this column
 - pi x ling-3.2-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - pi x mimo-v2.6-flash: not run, not run in this column
 - pi x mimo-v2.6-pro: not run, not run in this column
@@ -8752,9 +8978,11 @@ Not run in this column, 2167 pairs the provider serves that the harness did not 
 - qwen x grok-4.7: not run, not run in this column
 - qwen x hunyuan-4: not run, not run in this column
 - qwen x hunyuan-4-flash: not run, not run in this column
+- qwen x hunyuan-4.1-flash: not run, not run in this column
 - qwen x jev-1.13: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - qwen x jev-latest: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - qwen x kimi-k3.1-pro: not run, not run in this column
+- qwen x kimi-k3.2-flash: not run, not run in this column
 - qwen x ling-3.2-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - qwen x mimo-v2.6-flash: not run, not run in this column
 - qwen x mimo-v2.6-pro: not run, not run in this column
@@ -8798,9 +9026,11 @@ Not run in this column, 2167 pairs the provider serves that the harness did not 
 - vibe x grok-4.7: not run, not run in this column
 - vibe x hunyuan-4: not run, not run in this column
 - vibe x hunyuan-4-flash: not run, not run in this column
+- vibe x hunyuan-4.1-flash: not run, not run in this column
 - vibe x jev-1.13: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - vibe x jev-latest: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - vibe x kimi-k3.1-pro: not run, not run in this column
+- vibe x kimi-k3.2-flash: not run, not run in this column
 - vibe x ling-3.2-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - vibe x llama-3.3-70b: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - vibe x llama-4-maverick: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -8834,8 +9064,10 @@ Not run in this column, 2167 pairs the provider serves that the harness did not 
 - vimax x gpt-6.2-astra: not run, the model answers on the Responses API only and this harness speaks chat/completions only
 - vimax x gpt-6.3-astra: not run, the model answers on the Responses API only and this harness speaks chat/completions only
 - vimax x grok-4.6: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- vimax x hunyuan-4.1-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - vimax x jev-1.13: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - vimax x jev-latest: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- vimax x kimi-k3.2-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - vimax x ling-3.2-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - vimax x llama-3.3-70b: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - vimax x llama-4-maverick: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -8865,8 +9097,10 @@ Not run in this column, 2167 pairs the provider serves that the harness did not 
 - zcode x gpt-6.1-terra: not run, the model answers on the Responses API only and this harness speaks chat/completions only
 - zcode x gpt-6.2-astra: not run, the model answers on the Responses API only and this harness speaks chat/completions only
 - zcode x gpt-6.3-astra: not run, the model answers on the Responses API only and this harness speaks chat/completions only
+- zcode x hunyuan-4.1-flash: not run, not run in this column
 - zcode x jev-1.13: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - zcode x jev-latest: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- zcode x kimi-k3.2-flash: not run, not run in this column
 - zcode x ling-3.2-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - zcode x llama-4-maverick: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - zcode x minimax-m3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -8934,11 +9168,13 @@ Not run in this column, 2167 pairs the provider serves that the harness did not 
 - zeroclaw x grok-4.7: not run, not run in this column
 - zeroclaw x hunyuan-4: not run, not run in this column
 - zeroclaw x hunyuan-4-flash: not run, not run in this column
+- zeroclaw x hunyuan-4.1-flash: not run, not run in this column
 - zeroclaw x jev-1.13: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - zeroclaw x jev-latest: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - zeroclaw x kimi-k2.7-code: not run, not run in this column
 - zeroclaw x kimi-k3: not run, not run in this column
 - zeroclaw x kimi-k3.1-pro: not run, not run in this column
+- zeroclaw x kimi-k3.2-flash: not run, not run in this column
 - zeroclaw x ling-3.2-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - zeroclaw x llama-3.3-70b: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - zeroclaw x llama-4-maverick: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -11246,7 +11482,7 @@ Findings, pairs served by a connection other than the one under test or as a mod
 - zcode x claude-sonnet-5.5: no prompt cache reads over 56377 input tokens (every call paid full price)
 - zeroclaw x claude-sonnet-5.5: no prompt cache reads over 172396 input tokens (every call paid full price)
 
-Not run in this column, 2273 pairs the provider serves that the harness did not run, with the reason:
+Not run in this column, 2335 pairs the provider serves that the harness did not run, with the reason:
 
 - agentzero x claude-fable-5: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - agentzero x claude-fable-5-1: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -11304,9 +11540,11 @@ Not run in this column, 2273 pairs the provider serves that the harness did not 
 - agentzero x hunyuan-3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - agentzero x hunyuan-4: not run, not run in this column
 - agentzero x hunyuan-4-flash: not run, not run in this column
+- agentzero x hunyuan-4.1-flash: not run, not run in this column
 - agentzero x kimi-k2.7-code: not run, not run in this column
 - agentzero x kimi-k3: not run, not run in this column
 - agentzero x kimi-k3.1-pro: not run, not run in this column
+- agentzero x kimi-k3.2-flash: not run, not run in this column
 - agentzero x ling-3.0-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - agentzero x mimo-v2.6-flash: not run, not run in this column
 - agentzero x mimo-v2.6-pro: not run, not run in this column
@@ -11394,9 +11632,11 @@ Not run in this column, 2273 pairs the provider serves that the harness did not 
 - aider x hunyuan-3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - aider x hunyuan-4: not run, not run in this column
 - aider x hunyuan-4-flash: not run, not run in this column
+- aider x hunyuan-4.1-flash: not run, not run in this column
 - aider x kimi-k2.7-code: not run, not run in this column
 - aider x kimi-k3: not run, not run in this column
 - aider x kimi-k3.1-pro: not run, not run in this column
+- aider x kimi-k3.2-flash: not run, not run in this column
 - aider x ling-3.0-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - aider x mimo-v2.6-flash: not run, not run in this column
 - aider x mimo-v2.6-pro: not run, not run in this column
@@ -11483,9 +11723,11 @@ Not run in this column, 2273 pairs the provider serves that the harness did not 
 - cheetahclaws x hunyuan-3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - cheetahclaws x hunyuan-4: not run, not run in this column
 - cheetahclaws x hunyuan-4-flash: not run, not run in this column
+- cheetahclaws x hunyuan-4.1-flash: not run, not run in this column
 - cheetahclaws x kimi-k2.7-code: not run, not run in this column
 - cheetahclaws x kimi-k3: not run, not run in this column
 - cheetahclaws x kimi-k3.1-pro: not run, not run in this column
+- cheetahclaws x kimi-k3.2-flash: not run, not run in this column
 - cheetahclaws x ling-3.0-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - cheetahclaws x mimo-v2.6-flash: not run, not run in this column
 - cheetahclaws x mimo-v2.6-pro: not run, not run in this column
@@ -11577,9 +11819,11 @@ Not run in this column, 2273 pairs the provider serves that the harness did not 
 - claude-code x hunyuan-3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - claude-code x hunyuan-4: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - claude-code x hunyuan-4-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- claude-code x hunyuan-4.1-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - claude-code x kimi-k2.7-code: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - claude-code x kimi-k3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - claude-code x kimi-k3.1-pro: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- claude-code x kimi-k3.2-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - claude-code x ling-3.0-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - claude-code x mimo-v2.6-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - claude-code x mimo-v2.6-pro: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -11662,9 +11906,11 @@ Not run in this column, 2273 pairs the provider serves that the harness did not 
 - cline x hunyuan-3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - cline x hunyuan-4: not run, not run in this column
 - cline x hunyuan-4-flash: not run, not run in this column
+- cline x hunyuan-4.1-flash: not run, not run in this column
 - cline x kimi-k2.7-code: not run, not run in this column
 - cline x kimi-k3: not run, not run in this column
 - cline x kimi-k3.1-pro: not run, not run in this column
+- cline x kimi-k3.2-flash: not run, not run in this column
 - cline x ling-3.0-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - cline x mimo-v2.6-flash: not run, not run in this column
 - cline x mimo-v2.6-pro: not run, not run in this column
@@ -11741,9 +11987,11 @@ Not run in this column, 2273 pairs the provider serves that the harness did not 
 - codex x hunyuan-3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x hunyuan-4: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x hunyuan-4-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- codex x hunyuan-4.1-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x kimi-k2.7-code: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x kimi-k3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x kimi-k3.1-pro: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- codex x kimi-k3.2-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x ling-3.0-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x mimo-v2.6-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x mimo-v2.6-pro: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -11799,8 +12047,10 @@ Not run in this column, 2273 pairs the provider serves that the harness did not 
 - dcode x hunyuan-3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - dcode x hunyuan-4: not run, not run in this column
 - dcode x hunyuan-4-flash: not run, not run in this column
+- dcode x hunyuan-4.1-flash: not run, not run in this column
 - dcode x kimi-k2.7-code: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - dcode x kimi-k3.1-pro: not run, not run in this column
+- dcode x kimi-k3.2-flash: not run, not run in this column
 - dcode x ling-3.0-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - dcode x mimo-v2.6-flash: not run, not run in this column
 - dcode x mimo-v2.6-pro: not run, not run in this column
@@ -11846,7 +12096,9 @@ Not run in this column, 2273 pairs the provider serves that the harness did not 
 - docker-agent x hunyuan-3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - docker-agent x hunyuan-4: not run, not run in this column
 - docker-agent x hunyuan-4-flash: not run, not run in this column
+- docker-agent x hunyuan-4.1-flash: not run, not run in this column
 - docker-agent x kimi-k3.1-pro: not run, not run in this column
+- docker-agent x kimi-k3.2-flash: not run, not run in this column
 - docker-agent x ling-3.0-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - docker-agent x mimo-v2.6-flash: not run, not run in this column
 - docker-agent x mimo-v2.6-pro: not run, not run in this column
@@ -11918,9 +12170,11 @@ Not run in this column, 2273 pairs the provider serves that the harness did not 
 - dsh x hunyuan-3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - dsh x hunyuan-4: not run, not run in this column
 - dsh x hunyuan-4-flash: not run, not run in this column
+- dsh x hunyuan-4.1-flash: not run, not run in this column
 - dsh x kimi-k2.7-code: not run, not run in this column
 - dsh x kimi-k3: not run, not run in this column
 - dsh x kimi-k3.1-pro: not run, not run in this column
+- dsh x kimi-k3.2-flash: not run, not run in this column
 - dsh x ling-3.0-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - dsh x mimo-v2.6-flash: not run, not run in this column
 - dsh x mimo-v2.6-pro: not run, not run in this column
@@ -11975,8 +12229,10 @@ Not run in this column, 2273 pairs the provider serves that the harness did not 
 - fast-agent x hunyuan-3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - fast-agent x hunyuan-4: not run, not run in this column
 - fast-agent x hunyuan-4-flash: not run, not run in this column
+- fast-agent x hunyuan-4.1-flash: not run, not run in this column
 - fast-agent x kimi-k2.7-code: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - fast-agent x kimi-k3.1-pro: not run, not run in this column
+- fast-agent x kimi-k3.2-flash: not run, not run in this column
 - fast-agent x ling-3.0-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - fast-agent x mimo-v2.6-flash: not run, not run in this column
 - fast-agent x mimo-v2.6-pro: not run, not run in this column
@@ -12011,6 +12267,8 @@ Not run in this column, 2273 pairs the provider serves that the harness did not 
 - fx x gpt-6.2-astra: not run, the model answers on the Responses API only and this harness speaks chat/completions only
 - fx x gpt-6.3-astra: not run, the model answers on the Responses API only and this harness speaks chat/completions only
 - fx x hunyuan-3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- fx x hunyuan-4.1-flash: not run, not run in this column
+- fx x kimi-k3.2-flash: not run, not run in this column
 - fx x ling-3.0-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - fx x minimax-m3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - fx x minimax-m3.1-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -12075,9 +12333,11 @@ Not run in this column, 2273 pairs the provider serves that the harness did not 
 - goose x hunyuan-3: not run, not run in this column
 - goose x hunyuan-4: not run, not run in this column
 - goose x hunyuan-4-flash: not run, not run in this column
+- goose x hunyuan-4.1-flash: not run, not run in this column
 - goose x kimi-k2.7-code: not run, not run in this column
 - goose x kimi-k3: not run, not run in this column
 - goose x kimi-k3.1-pro: not run, not run in this column
+- goose x kimi-k3.2-flash: not run, not run in this column
 - goose x ling-3.0-flash: not run, not run in this column
 - goose x mimo-v2.6-flash: not run, not run in this column
 - goose x mimo-v2.6-pro: not run, not run in this column
@@ -12168,9 +12428,11 @@ Not run in this column, 2273 pairs the provider serves that the harness did not 
 - grok x hunyuan-3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - grok x hunyuan-4: not run, not run in this column
 - grok x hunyuan-4-flash: not run, not run in this column
+- grok x hunyuan-4.1-flash: not run, not run in this column
 - grok x kimi-k2.7-code: not run, not run in this column
 - grok x kimi-k3: not run, not run in this column
 - grok x kimi-k3.1-pro: not run, not run in this column
+- grok x kimi-k3.2-flash: not run, not run in this column
 - grok x ling-3.0-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - grok x mimo-v2.6-flash: not run, not run in this column
 - grok x mimo-v2.6-pro: not run, not run in this column
@@ -12250,8 +12512,10 @@ Not run in this column, 2273 pairs the provider serves that the harness did not 
 - hermes x hunyuan-3: not run, not run in this column
 - hermes x hunyuan-4: not run, not run in this column
 - hermes x hunyuan-4-flash: not run, not run in this column
+- hermes x hunyuan-4.1-flash: not run, not run in this column
 - hermes x kimi-k3: not run, not run in this column
 - hermes x kimi-k3.1-pro: not run, not run in this column
+- hermes x kimi-k3.2-flash: not run, not run in this column
 - hermes x mimo-v2.6-flash: not run, not run in this column
 - hermes x mimo-v2.6-pro: not run, not run in this column
 - hermes x minimax-m3: not run, not run in this column
@@ -12332,9 +12596,11 @@ Not run in this column, 2273 pairs the provider serves that the harness did not 
 - jcode x hunyuan-3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - jcode x hunyuan-4: not run, not run in this column
 - jcode x hunyuan-4-flash: not run, not run in this column
+- jcode x hunyuan-4.1-flash: not run, not run in this column
 - jcode x kimi-k2.7-code: not run, not run in this column
 - jcode x kimi-k3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - jcode x kimi-k3.1-pro: not run, not run in this column
+- jcode x kimi-k3.2-flash: not run, not run in this column
 - jcode x ling-3.0-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - jcode x mimo-v2.6-flash: not run, not run in this column
 - jcode x mimo-v2.6-pro: not run, not run in this column
@@ -12379,6 +12645,8 @@ Not run in this column, 2273 pairs the provider serves that the harness did not 
 - jiuwenswarm x gpt-6.2-astra: not run, the model answers on the Responses API only and this harness speaks chat/completions only
 - jiuwenswarm x gpt-6.3-astra: not run, the model answers on the Responses API only and this harness speaks chat/completions only
 - jiuwenswarm x hunyuan-3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- jiuwenswarm x hunyuan-4.1-flash: not run, not run in this column
+- jiuwenswarm x kimi-k3.2-flash: not run, not run in this column
 - jiuwenswarm x ling-3.0-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - jiuwenswarm x minimax-m3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - jiuwenswarm x minimax-m3.1-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -12443,9 +12711,11 @@ Not run in this column, 2273 pairs the provider serves that the harness did not 
 - kilo x hunyuan-3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - kilo x hunyuan-4: not run, not run in this column
 - kilo x hunyuan-4-flash: not run, not run in this column
+- kilo x hunyuan-4.1-flash: not run, not run in this column
 - kilo x kimi-k2.7-code: not run, not run in this column
 - kilo x kimi-k3: not run, not run in this column
 - kilo x kimi-k3.1-pro: not run, not run in this column
+- kilo x kimi-k3.2-flash: not run, not run in this column
 - kilo x ling-3.0-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - kilo x mimo-v2.6-flash: not run, not run in this column
 - kilo x mimo-v2.6-pro: not run, not run in this column
@@ -12533,9 +12803,11 @@ Not run in this column, 2273 pairs the provider serves that the harness did not 
 - kimi x hunyuan-3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - kimi x hunyuan-4: not run, not run in this column
 - kimi x hunyuan-4-flash: not run, not run in this column
+- kimi x hunyuan-4.1-flash: not run, not run in this column
 - kimi x kimi-k2.7-code: not run, not run in this column
 - kimi x kimi-k3: not run, not run in this column
 - kimi x kimi-k3.1-pro: not run, not run in this column
+- kimi x kimi-k3.2-flash: not run, not run in this column
 - kimi x ling-3.0-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - kimi x mimo-v2.6-flash: not run, not run in this column
 - kimi x mimo-v2.6-pro: not run, not run in this column
@@ -12625,9 +12897,11 @@ Not run in this column, 2273 pairs the provider serves that the harness did not 
 - mimo x hunyuan-3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - mimo x hunyuan-4: not run, not run in this column
 - mimo x hunyuan-4-flash: not run, not run in this column
+- mimo x hunyuan-4.1-flash: not run, not run in this column
 - mimo x kimi-k2.7-code: not run, not run in this column
 - mimo x kimi-k3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - mimo x kimi-k3.1-pro: not run, not run in this column
+- mimo x kimi-k3.2-flash: not run, not run in this column
 - mimo x ling-3.0-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - mimo x mimo-v2.6-flash: not run, not run in this column
 - mimo x mimo-v2.6-pro: not run, not run in this column
@@ -12718,9 +12992,11 @@ Not run in this column, 2273 pairs the provider serves that the harness did not 
 - minimax x hunyuan-3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - minimax x hunyuan-4: not run, not run in this column
 - minimax x hunyuan-4-flash: not run, not run in this column
+- minimax x hunyuan-4.1-flash: not run, not run in this column
 - minimax x kimi-k2.7-code: not run, not run in this column
 - minimax x kimi-k3: not run, not run in this column
 - minimax x kimi-k3.1-pro: not run, not run in this column
+- minimax x kimi-k3.2-flash: not run, not run in this column
 - minimax x ling-3.0-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - minimax x mimo-v2.6-flash: not run, not run in this column
 - minimax x mimo-v2.6-pro: not run, not run in this column
@@ -12810,9 +13086,11 @@ Not run in this column, 2273 pairs the provider serves that the harness did not 
 - nanobot x hunyuan-3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - nanobot x hunyuan-4: not run, not run in this column
 - nanobot x hunyuan-4-flash: not run, not run in this column
+- nanobot x hunyuan-4.1-flash: not run, not run in this column
 - nanobot x kimi-k2.7-code: not run, not run in this column
 - nanobot x kimi-k3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - nanobot x kimi-k3.1-pro: not run, not run in this column
+- nanobot x kimi-k3.2-flash: not run, not run in this column
 - nanobot x ling-3.0-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - nanobot x mimo-v2.6-flash: not run, not run in this column
 - nanobot x mimo-v2.6-pro: not run, not run in this column
@@ -12897,9 +13175,11 @@ Not run in this column, 2273 pairs the provider serves that the harness did not 
 - omp x hunyuan-3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - omp x hunyuan-4: not run, not run in this column
 - omp x hunyuan-4-flash: not run, not run in this column
+- omp x hunyuan-4.1-flash: not run, not run in this column
 - omp x kimi-k2.7-code: not run, not run in this column
 - omp x kimi-k3: not run, not run in this column
 - omp x kimi-k3.1-pro: not run, not run in this column
+- omp x kimi-k3.2-flash: not run, not run in this column
 - omp x ling-3.0-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - omp x mimo-v2.6-flash: not run, not run in this column
 - omp x mimo-v2.6-pro: not run, not run in this column
@@ -12979,9 +13259,11 @@ Not run in this column, 2273 pairs the provider serves that the harness did not 
 - opencode x hunyuan-3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - opencode x hunyuan-4: not run, not run in this column
 - opencode x hunyuan-4-flash: not run, not run in this column
+- opencode x hunyuan-4.1-flash: not run, not run in this column
 - opencode x kimi-k2.7-code: not run, not run in this column
 - opencode x kimi-k3: not run, not run in this column
 - opencode x kimi-k3.1-pro: not run, not run in this column
+- opencode x kimi-k3.2-flash: not run, not run in this column
 - opencode x ling-3.0-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - opencode x mimo-v2.6-flash: not run, not run in this column
 - opencode x mimo-v2.6-pro: not run, not run in this column
@@ -13059,9 +13341,11 @@ Not run in this column, 2273 pairs the provider serves that the harness did not 
 - openhands x hunyuan-3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - openhands x hunyuan-4: not run, not run in this column
 - openhands x hunyuan-4-flash: not run, not run in this column
+- openhands x hunyuan-4.1-flash: not run, not run in this column
 - openhands x kimi-k2.7-code: not run, not run in this column
 - openhands x kimi-k3: not run, not run in this column
 - openhands x kimi-k3.1-pro: not run, not run in this column
+- openhands x kimi-k3.2-flash: not run, not run in this column
 - openhands x ling-3.0-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - openhands x mimo-v2.6-flash: not run, not run in this column
 - openhands x mimo-v2.6-pro: not run, not run in this column
@@ -13153,9 +13437,11 @@ Not run in this column, 2273 pairs the provider serves that the harness did not 
 - opensquilla x hunyuan-3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - opensquilla x hunyuan-4: not run, not run in this column
 - opensquilla x hunyuan-4-flash: not run, not run in this column
+- opensquilla x hunyuan-4.1-flash: not run, not run in this column
 - opensquilla x kimi-k2.7-code: not run, not run in this column
 - opensquilla x kimi-k3: not run, not run in this column
 - opensquilla x kimi-k3.1-pro: not run, not run in this column
+- opensquilla x kimi-k3.2-flash: not run, not run in this column
 - opensquilla x ling-3.0-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - opensquilla x mimo-v2.6-flash: not run, not run in this column
 - opensquilla x mimo-v2.6-pro: not run, not run in this column
@@ -13235,9 +13521,11 @@ Not run in this column, 2273 pairs the provider serves that the harness did not 
 - pi x hunyuan-3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - pi x hunyuan-4: not run, not run in this column
 - pi x hunyuan-4-flash: not run, not run in this column
+- pi x hunyuan-4.1-flash: not run, not run in this column
 - pi x kimi-k2.7-code: not run, not run in this column
 - pi x kimi-k3: not run, not run in this column
 - pi x kimi-k3.1-pro: not run, not run in this column
+- pi x kimi-k3.2-flash: not run, not run in this column
 - pi x ling-3.0-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - pi x mimo-v2.6-flash: not run, not run in this column
 - pi x mimo-v2.6-pro: not run, not run in this column
@@ -13311,9 +13599,11 @@ Not run in this column, 2273 pairs the provider serves that the harness did not 
 - qwen x hunyuan-3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - qwen x hunyuan-4: not run, not run in this column
 - qwen x hunyuan-4-flash: not run, not run in this column
+- qwen x hunyuan-4.1-flash: not run, not run in this column
 - qwen x kimi-k2.7-code: not run, not run in this column
 - qwen x kimi-k3: not run, not run in this column
 - qwen x kimi-k3.1-pro: not run, not run in this column
+- qwen x kimi-k3.2-flash: not run, not run in this column
 - qwen x ling-3.0-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - qwen x mimo-v2.6-flash: not run, not run in this column
 - qwen x mimo-v2.6-pro: not run, not run in this column
@@ -13361,7 +13651,9 @@ Not run in this column, 2273 pairs the provider serves that the harness did not 
 - vibe x hunyuan-3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - vibe x hunyuan-4: not run, not run in this column
 - vibe x hunyuan-4-flash: not run, not run in this column
+- vibe x hunyuan-4.1-flash: not run, not run in this column
 - vibe x kimi-k3.1-pro: not run, not run in this column
+- vibe x kimi-k3.2-flash: not run, not run in this column
 - vibe x ling-3.0-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - vibe x mimo-v2.6-flash: not run, not run in this column
 - vibe x mimo-v2.6-pro: not run, not run in this column
@@ -13394,6 +13686,8 @@ Not run in this column, 2273 pairs the provider serves that the harness did not 
 - vimax x gpt-6.2-astra: not run, the model answers on the Responses API only and this harness speaks chat/completions only
 - vimax x gpt-6.3-astra: not run, the model answers on the Responses API only and this harness speaks chat/completions only
 - vimax x hunyuan-3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- vimax x hunyuan-4.1-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- vimax x kimi-k3.2-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - vimax x ling-3.0-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - vimax x minimax-m3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - vimax x minimax-m3.1-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -13418,6 +13712,8 @@ Not run in this column, 2273 pairs the provider serves that the harness did not 
 - zcode x gpt-6.2-astra: not run, the model answers on the Responses API only and this harness speaks chat/completions only
 - zcode x gpt-6.3-astra: not run, the model answers on the Responses API only and this harness speaks chat/completions only
 - zcode x hunyuan-3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- zcode x hunyuan-4.1-flash: not run, not run in this column
+- zcode x kimi-k3.2-flash: not run, not run in this column
 - zcode x ling-3.0-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - zcode x minimax-m3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - zcode x minimax-m3.1-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -13484,9 +13780,11 @@ Not run in this column, 2273 pairs the provider serves that the harness did not 
 - zeroclaw x hunyuan-3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - zeroclaw x hunyuan-4: not run, not run in this column
 - zeroclaw x hunyuan-4-flash: not run, not run in this column
+- zeroclaw x hunyuan-4.1-flash: not run, not run in this column
 - zeroclaw x kimi-k2.7-code: not run, not run in this column
 - zeroclaw x kimi-k3: not run, not run in this column
 - zeroclaw x kimi-k3.1-pro: not run, not run in this column
+- zeroclaw x kimi-k3.2-flash: not run, not run in this column
 - zeroclaw x ling-3.0-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - zeroclaw x mimo-v2.6-flash: not run, not run in this column
 - zeroclaw x mimo-v2.6-pro: not run, not run in this column

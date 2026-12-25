@@ -353209,5 +353209,4345 @@
   ],
   "substituted": [],
   "unlabelled": 0
+ },
+ "flash-1225-openrouter|agentzero|hunyuan-4.1-flash": {
+  "provider": "flash-1225-openrouter",
+  "harness": "agentzero",
+  "model": "hunyuan-4.1-flash",
+  "at": "2026-12-25T19:20:50Z",
+  "first": {
+   "ok": true,
+   "s": 15,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 19,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-haiku-4.5",
+   "ok": true,
+   "s": 9,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 17,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 13,
+   "why": ""
+  },
+  "connection": "integration:OpenRouter",
+  "served": [
+   "anthropic/claude-haiku-4.5",
+   "tencent/hy4.1-flash"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "flash-1225-openrouter|agentzero|kimi-k3.2-flash": {
+  "provider": "flash-1225-openrouter",
+  "harness": "agentzero",
+  "model": "kimi-k3.2-flash",
+  "at": "2026-12-25T19:14:27Z",
+  "first": {
+   "ok": true,
+   "s": 15,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 15,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-haiku-4.5",
+   "ok": true,
+   "s": 10,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 13,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 11,
+   "why": ""
+  },
+  "connection": "integration:OpenRouter",
+  "served": [
+   "anthropic/claude-haiku-4.5",
+   "moonshotai/kimi-k3.2-flash"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "flash-1225-openrouter|aider|hunyuan-4.1-flash": {
+  "provider": "flash-1225-openrouter",
+  "harness": "aider",
+  "model": "hunyuan-4.1-flash",
+  "at": "2026-12-25T19:20:28Z",
+  "first": {
+   "ok": true,
+   "s": 13,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-haiku-4.5",
+   "ok": true,
+   "s": 11,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 11,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 11,
+   "why": ""
+  },
+  "connection": "integration:OpenRouter",
+  "served": [
+   "anthropic/claude-haiku-4.5",
+   "tencent/hy4.1-flash"
+  ],
+  "substituted": [],
+  "unlabelled": 0,
+  "note": "no tool of its own: no tool step"
+ },
+ "flash-1225-openrouter|aider|kimi-k3.2-flash": {
+  "provider": "flash-1225-openrouter",
+  "harness": "aider",
+  "model": "kimi-k3.2-flash",
+  "at": "2026-12-25T19:14:08Z",
+  "first": {
+   "ok": true,
+   "s": 12,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-haiku-4.5",
+   "ok": true,
+   "s": 10,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 11,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 12,
+   "why": ""
+  },
+  "connection": "integration:OpenRouter",
+  "served": [
+   "anthropic/claude-haiku-4.5",
+   "moonshotai/kimi-k3.2-flash"
+  ],
+  "substituted": [],
+  "unlabelled": 0,
+  "note": "no tool of its own: no tool step"
+ },
+ "flash-1225-openrouter|cheetahclaws|hunyuan-4.1-flash": {
+  "provider": "flash-1225-openrouter",
+  "harness": "cheetahclaws",
+  "model": "hunyuan-4.1-flash",
+  "at": "2026-12-25T19:20:31Z",
+  "first": {
+   "ok": true,
+   "s": 7,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 10,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-haiku-4.5",
+   "ok": true,
+   "s": 4,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 10,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 6,
+   "why": ""
+  },
+  "connection": "integration:OpenRouter",
+  "served": [
+   "anthropic/claude-haiku-4.5",
+   "tencent/hy4.1-flash"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "flash-1225-openrouter|cheetahclaws|kimi-k3.2-flash": {
+  "provider": "flash-1225-openrouter",
+  "harness": "cheetahclaws",
+  "model": "kimi-k3.2-flash",
+  "at": "2026-12-25T19:13:51Z",
+  "first": {
+   "ok": true,
+   "s": 7,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 6,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-haiku-4.5",
+   "ok": true,
+   "s": 4,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 8,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 4,
+   "why": ""
+  },
+  "connection": "integration:OpenRouter",
+  "served": [
+   "anthropic/claude-haiku-4.5",
+   "moonshotai/kimi-k3.2-flash"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "flash-1225-openrouter|cline|hunyuan-4.1-flash": {
+  "provider": "flash-1225-openrouter",
+  "harness": "cline",
+  "model": "hunyuan-4.1-flash",
+  "at": "2026-12-25T19:21:11Z",
+  "first": {
+   "ok": true,
+   "s": 6,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 8,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-haiku-4.5",
+   "ok": true,
+   "s": 5,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 13,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 9,
+   "why": ""
+  },
+  "connection": "integration:OpenRouter",
+  "served": [],
+  "substituted": [],
+  "unlabelled": 4
+ },
+ "flash-1225-openrouter|cline|kimi-k3.2-flash": {
+  "provider": "flash-1225-openrouter",
+  "harness": "cline",
+  "model": "kimi-k3.2-flash",
+  "at": "2026-12-25T19:14:03Z",
+  "first": {
+   "ok": true,
+   "s": 8,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 8,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-haiku-4.5",
+   "ok": true,
+   "s": 6,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 11,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 7,
+   "why": ""
+  },
+  "connection": "integration:OpenRouter",
+  "served": [],
+  "substituted": [],
+  "unlabelled": 4
+ },
+ "flash-1225-openrouter|dcode|hunyuan-4.1-flash": {
+  "provider": "flash-1225-openrouter",
+  "harness": "dcode",
+  "model": "hunyuan-4.1-flash",
+  "at": "2026-12-25T19:22:02Z",
+  "first": {
+   "ok": true,
+   "s": 20,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 19,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-haiku-4.5",
+   "ok": true,
+   "s": 14,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 19,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 17,
+   "why": ""
+  },
+  "connection": "integration:OpenRouter",
+  "served": [
+   "anthropic/claude-haiku-4.5",
+   "tencent/hy4.1-flash"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "flash-1225-openrouter|dcode|kimi-k3.2-flash": {
+  "provider": "flash-1225-openrouter",
+  "harness": "dcode",
+  "model": "kimi-k3.2-flash",
+  "at": "2026-12-25T19:15:16Z",
+  "first": {
+   "ok": true,
+   "s": 19,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 17,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-haiku-4.5",
+   "ok": true,
+   "s": 14,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 17,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 17,
+   "why": ""
+  },
+  "connection": "integration:OpenRouter",
+  "served": [
+   "anthropic/claude-haiku-4.5",
+   "moonshotai/kimi-k3.2-flash"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "flash-1225-openrouter|docker-agent|hunyuan-4.1-flash": {
+  "provider": "flash-1225-openrouter",
+  "harness": "docker-agent",
+  "model": "hunyuan-4.1-flash",
+  "at": "2026-12-25T19:20:57Z",
+  "first": {
+   "ok": true,
+   "s": 5,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 5,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-haiku-4.5",
+   "ok": true,
+   "s": 2,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 8,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 4,
+   "why": ""
+  },
+  "connection": "integration:OpenRouter",
+  "served": [
+   "anthropic/claude-haiku-4.5",
+   "tencent/hy4.1-flash"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "flash-1225-openrouter|docker-agent|kimi-k3.2-flash": {
+  "provider": "flash-1225-openrouter",
+  "harness": "docker-agent",
+  "model": "kimi-k3.2-flash",
+  "at": "2026-12-25T19:14:25Z",
+  "first": {
+   "ok": true,
+   "s": 4,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 5,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-haiku-4.5",
+   "ok": true,
+   "s": 2,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 5,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 4,
+   "why": ""
+  },
+  "connection": "integration:OpenRouter",
+  "served": [
+   "anthropic/claude-haiku-4.5",
+   "moonshotai/kimi-k3.2-flash"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "flash-1225-openrouter|dsh|hunyuan-4.1-flash": {
+  "provider": "flash-1225-openrouter",
+  "harness": "dsh",
+  "model": "hunyuan-4.1-flash",
+  "at": "2026-12-25T19:21:29Z",
+  "first": {
+   "ok": true,
+   "s": 8,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 9,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-haiku-4.5",
+   "ok": true,
+   "s": 5,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 8,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 6,
+   "why": ""
+  },
+  "connection": "integration:OpenRouter",
+  "served": [
+   "anthropic/claude-haiku-4.5",
+   "tencent/hy4.1-flash"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "flash-1225-openrouter|dsh|kimi-k3.2-flash": {
+  "provider": "flash-1225-openrouter",
+  "harness": "dsh",
+  "model": "kimi-k3.2-flash",
+  "at": "2026-12-25T19:14:41Z",
+  "first": {
+   "ok": true,
+   "s": 5,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 7,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-haiku-4.5",
+   "ok": true,
+   "s": 5,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 7,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 5,
+   "why": ""
+  },
+  "connection": "integration:OpenRouter",
+  "served": [
+   "anthropic/claude-haiku-4.5",
+   "moonshotai/kimi-k3.2-flash"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "flash-1225-openrouter|fast-agent|hunyuan-4.1-flash": {
+  "provider": "flash-1225-openrouter",
+  "harness": "fast-agent",
+  "model": "hunyuan-4.1-flash",
+  "at": "2026-12-25T19:21:56Z",
+  "first": {
+   "ok": true,
+   "s": 14,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 12,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-haiku-4.5",
+   "ok": true,
+   "s": 9,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 11,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 10,
+   "why": ""
+  },
+  "connection": "integration:OpenRouter",
+  "served": [
+   "anthropic/claude-haiku-4.5",
+   "tencent/hy4.1-flash"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "flash-1225-openrouter|fast-agent|kimi-k3.2-flash": {
+  "provider": "flash-1225-openrouter",
+  "harness": "fast-agent",
+  "model": "kimi-k3.2-flash",
+  "at": "2026-12-25T19:15:23Z",
+  "first": {
+   "ok": true,
+   "s": 13,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 11,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-haiku-4.5",
+   "ok": true,
+   "s": 9,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 12,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 10,
+   "why": ""
+  },
+  "connection": "integration:OpenRouter",
+  "served": [
+   "anthropic/claude-haiku-4.5",
+   "moonshotai/kimi-k3.2-flash"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "flash-1225-openrouter|fx|hunyuan-4.1-flash": {
+  "provider": "flash-1225-openrouter",
+  "harness": "fx",
+  "model": "hunyuan-4.1-flash",
+  "at": "2026-12-25T19:21:30Z",
+  "first": {
+   "ok": true,
+   "s": 3,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 5,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-haiku-4.5",
+   "ok": true,
+   "s": 2,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 4,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 2,
+   "why": ""
+  },
+  "connection": "integration:OpenRouter",
+  "served": [
+   "anthropic/claude-haiku-4.5",
+   "tencent/hy4.1-flash"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "flash-1225-openrouter|fx|kimi-k3.2-flash": {
+  "provider": "flash-1225-openrouter",
+  "harness": "fx",
+  "model": "kimi-k3.2-flash",
+  "at": "2026-12-25T19:14:45Z",
+  "first": {
+   "ok": true,
+   "s": 2,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 5,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-haiku-4.5",
+   "ok": true,
+   "s": 1,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 3,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 2,
+   "why": ""
+  },
+  "connection": "integration:OpenRouter",
+  "served": [
+   "anthropic/claude-haiku-4.5",
+   "moonshotai/kimi-k3.2-flash"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "flash-1225-openrouter|goose|hunyuan-4.1-flash": {
+  "provider": "flash-1225-openrouter",
+  "harness": "goose",
+  "model": "hunyuan-4.1-flash",
+  "at": "2026-12-25T19:21:53Z",
+  "first": {
+   "ok": true,
+   "s": 5,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 5,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-haiku-4.5",
+   "ok": true,
+   "s": 2,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 5,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 4,
+   "why": ""
+  },
+  "connection": "integration:OpenRouter",
+  "served": [
+   "anthropic/claude-haiku-4.5",
+   "tencent/hy4.1-flash"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "flash-1225-openrouter|goose|kimi-k3.2-flash": {
+  "provider": "flash-1225-openrouter",
+  "harness": "goose",
+  "model": "kimi-k3.2-flash",
+  "at": "2026-12-25T19:15:00Z",
+  "first": {
+   "ok": true,
+   "s": 4,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 4,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-haiku-4.5",
+   "ok": true,
+   "s": 2,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 5,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 2,
+   "why": ""
+  },
+  "connection": "integration:OpenRouter",
+  "served": [
+   "anthropic/claude-haiku-4.5",
+   "moonshotai/kimi-k3.2-flash"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "flash-1225-openrouter|grok|hunyuan-4.1-flash": {
+  "provider": "flash-1225-openrouter",
+  "harness": "grok",
+  "model": "hunyuan-4.1-flash",
+  "at": "2026-12-25T19:21:45Z",
+  "first": {
+   "ok": true,
+   "s": 3,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 3,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-haiku-4.5",
+   "ok": true,
+   "s": 2,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 3,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 2,
+   "why": ""
+  },
+  "connection": "integration:OpenRouter",
+  "served": [
+   "anthropic/claude-haiku-4.5",
+   "tencent/hy4.1-flash"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "flash-1225-openrouter|grok|kimi-k3.2-flash": {
+  "provider": "flash-1225-openrouter",
+  "harness": "grok",
+  "model": "kimi-k3.2-flash",
+  "at": "2026-12-25T19:15:05Z",
+  "first": {
+   "ok": true,
+   "s": 3,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 5,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-haiku-4.5",
+   "ok": true,
+   "s": 2,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 4,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 3,
+   "why": ""
+  },
+  "connection": "integration:OpenRouter",
+  "served": [
+   "anthropic/claude-haiku-4.5",
+   "moonshotai/kimi-k3.2-flash"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "flash-1225-openrouter|hermes|hunyuan-4.1-flash": {
+  "provider": "flash-1225-openrouter",
+  "harness": "hermes",
+  "model": "hunyuan-4.1-flash",
+  "at": "2026-12-25T19:23:02Z",
+  "first": {
+   "ok": true,
+   "s": 14,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 15,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-haiku-4.5",
+   "ok": true,
+   "s": 12,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 19,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 14,
+   "why": ""
+  },
+  "connection": "integration:OpenRouter",
+  "served": [
+   "anthropic/claude-haiku-4.5",
+   "tencent/hy4.1-flash"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "flash-1225-openrouter|hermes|kimi-k3.2-flash": {
+  "provider": "flash-1225-openrouter",
+  "harness": "hermes",
+  "model": "kimi-k3.2-flash",
+  "at": "2026-12-25T19:16:11Z",
+  "first": {
+   "ok": true,
+   "s": 11,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 13,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-haiku-4.5",
+   "ok": true,
+   "s": 13,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 17,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 13,
+   "why": ""
+  },
+  "connection": "integration:OpenRouter",
+  "served": [
+   "anthropic/claude-haiku-4.5",
+   "moonshotai/kimi-k3.2-flash"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "flash-1225-openrouter|jcode|hunyuan-4.1-flash": {
+  "provider": "flash-1225-openrouter",
+  "harness": "jcode",
+  "model": "hunyuan-4.1-flash",
+  "at": "2026-12-25T19:22:20Z",
+  "first": {
+   "ok": true,
+   "s": 4,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 7,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-haiku-4.5",
+   "ok": true,
+   "s": 2,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 7,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 5,
+   "why": ""
+  },
+  "connection": "integration:OpenRouter",
+  "served": [
+   "anthropic/claude-haiku-4.5",
+   "tencent/hy4.1-flash"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "flash-1225-openrouter|jcode|kimi-k3.2-flash": {
+  "provider": "flash-1225-openrouter",
+  "harness": "jcode",
+  "model": "kimi-k3.2-flash",
+  "at": "2026-12-25T19:15:24Z",
+  "first": {
+   "ok": true,
+   "s": 3,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 4,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-haiku-4.5",
+   "ok": true,
+   "s": 2,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 4,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 3,
+   "why": ""
+  },
+  "connection": "integration:OpenRouter",
+  "served": [
+   "anthropic/claude-haiku-4.5",
+   "moonshotai/kimi-k3.2-flash"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "flash-1225-openrouter|jiuwenswarm|hunyuan-4.1-flash": {
+  "provider": "flash-1225-openrouter",
+  "harness": "jiuwenswarm",
+  "model": "hunyuan-4.1-flash",
+  "at": "2026-12-25T19:24:19Z",
+  "first": {
+   "ok": true,
+   "s": 23,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 30,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-haiku-4.5",
+   "ok": true,
+   "s": 29,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 31,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 28,
+   "why": ""
+  },
+  "connection": "integration:OpenRouter",
+  "served": [
+   "anthropic/claude-haiku-4.5",
+   "tencent/hy4.1-flash"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "flash-1225-openrouter|jiuwenswarm|kimi-k3.2-flash": {
+  "provider": "flash-1225-openrouter",
+  "harness": "jiuwenswarm",
+  "model": "kimi-k3.2-flash",
+  "at": "2026-12-25T19:17:58Z",
+  "first": {
+   "ok": true,
+   "s": 33,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 32,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-haiku-4.5",
+   "ok": true,
+   "s": 31,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 32,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 31,
+   "why": ""
+  },
+  "connection": "integration:OpenRouter",
+  "served": [
+   "anthropic/claude-haiku-4.5",
+   "moonshotai/kimi-k3.2-flash"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "flash-1225-openrouter|kilo|hunyuan-4.1-flash": {
+  "provider": "flash-1225-openrouter",
+  "harness": "kilo",
+  "model": "hunyuan-4.1-flash",
+  "at": "2026-12-25T19:24:12Z",
+  "first": {
+   "ok": true,
+   "s": 22,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 25,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-haiku-4.5",
+   "ok": true,
+   "s": 25,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 30,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 25,
+   "why": ""
+  },
+  "connection": "integration:OpenRouter",
+  "served": [
+   "anthropic/claude-haiku-4.5",
+   "tencent/hy4.1-flash"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "flash-1225-openrouter|kilo|kimi-k3.2-flash": {
+  "provider": "flash-1225-openrouter",
+  "harness": "kilo",
+  "model": "kimi-k3.2-flash",
+  "at": "2026-12-25T19:17:34Z",
+  "first": {
+   "ok": true,
+   "s": 26,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 29,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-haiku-4.5",
+   "ok": true,
+   "s": 24,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 26,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 24,
+   "why": ""
+  },
+  "connection": "integration:OpenRouter",
+  "served": [
+   "anthropic/claude-haiku-4.5",
+   "moonshotai/kimi-k3.2-flash"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "flash-1225-openrouter|kimi|hunyuan-4.1-flash": {
+  "provider": "flash-1225-openrouter",
+  "harness": "kimi",
+  "model": "hunyuan-4.1-flash",
+  "at": "2026-12-25T19:22:53Z",
+  "first": {
+   "ok": true,
+   "s": 6,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 8,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-haiku-4.5",
+   "ok": true,
+   "s": 5,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 6,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 6,
+   "why": ""
+  },
+  "connection": "integration:OpenRouter",
+  "served": [
+   "anthropic/claude-haiku-4.5",
+   "tencent/hy4.1-flash"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "flash-1225-openrouter|kimi|kimi-k3.2-flash": {
+  "provider": "flash-1225-openrouter",
+  "harness": "kimi",
+  "model": "kimi-k3.2-flash",
+  "at": "2026-12-25T19:16:01Z",
+  "first": {
+   "ok": true,
+   "s": 8,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 8,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-haiku-4.5",
+   "ok": true,
+   "s": 6,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 7,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 6,
+   "why": ""
+  },
+  "connection": "integration:OpenRouter",
+  "served": [
+   "anthropic/claude-haiku-4.5",
+   "moonshotai/kimi-k3.2-flash"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "flash-1225-openrouter|mimo|hunyuan-4.1-flash": {
+  "provider": "flash-1225-openrouter",
+  "harness": "mimo",
+  "model": "hunyuan-4.1-flash",
+  "at": "2026-12-25T19:24:07Z",
+  "first": {
+   "ok": true,
+   "s": 15,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 16,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-haiku-4.5",
+   "ok": true,
+   "s": 13,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 13,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 14,
+   "why": ""
+  },
+  "connection": "integration:OpenRouter",
+  "served": [
+   "anthropic/claude-haiku-4.5",
+   "tencent/hy4.1-flash"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "flash-1225-openrouter|mimo|kimi-k3.2-flash": {
+  "provider": "flash-1225-openrouter",
+  "harness": "mimo",
+  "model": "kimi-k3.2-flash",
+  "at": "2026-12-25T19:17:14Z",
+  "first": {
+   "ok": true,
+   "s": 13,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 16,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-haiku-4.5",
+   "ok": true,
+   "s": 13,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 16,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 11,
+   "why": ""
+  },
+  "connection": "integration:OpenRouter",
+  "served": [
+   "anthropic/claude-haiku-4.5",
+   "moonshotai/kimi-k3.2-flash"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "flash-1225-openrouter|minimax|hunyuan-4.1-flash": {
+  "provider": "flash-1225-openrouter",
+  "harness": "minimax",
+  "model": "hunyuan-4.1-flash",
+  "at": "2026-12-25T19:23:45Z",
+  "first": {
+   "ok": true,
+   "s": 8,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 8,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-haiku-4.5",
+   "ok": true,
+   "s": 8,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 9,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 6,
+   "why": ""
+  },
+  "connection": "integration:OpenRouter",
+  "served": [
+   "anthropic/claude-haiku-4.5",
+   "tencent/hy4.1-flash"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "flash-1225-openrouter|minimax|kimi-k3.2-flash": {
+  "provider": "flash-1225-openrouter",
+  "harness": "minimax",
+  "model": "kimi-k3.2-flash",
+  "at": "2026-12-25T19:17:00Z",
+  "first": {
+   "ok": true,
+   "s": 8,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 11,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-haiku-4.5",
+   "ok": true,
+   "s": 7,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 13,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 7,
+   "why": ""
+  },
+  "connection": "integration:OpenRouter",
+  "served": [
+   "anthropic/claude-haiku-4.5",
+   "moonshotai/kimi-k3.2-flash"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "flash-1225-openrouter|nanobot|hunyuan-4.1-flash": {
+  "provider": "flash-1225-openrouter",
+  "harness": "nanobot",
+  "model": "hunyuan-4.1-flash",
+  "at": "2026-12-25T19:24:21Z",
+  "first": {
+   "ok": true,
+   "s": 6,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 7,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-haiku-4.5",
+   "ok": true,
+   "s": 6,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 8,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 7,
+   "why": ""
+  },
+  "connection": "integration:OpenRouter",
+  "served": [
+   "anthropic/claude-haiku-4.5",
+   "tencent/hy4.1-flash"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "flash-1225-openrouter|nanobot|kimi-k3.2-flash": {
+  "provider": "flash-1225-openrouter",
+  "harness": "nanobot",
+  "model": "kimi-k3.2-flash",
+  "at": "2026-12-25T19:17:43Z",
+  "first": {
+   "ok": true,
+   "s": 8,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 7,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-haiku-4.5",
+   "ok": true,
+   "s": 7,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 9,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 8,
+   "why": ""
+  },
+  "connection": "integration:OpenRouter",
+  "served": [
+   "anthropic/claude-haiku-4.5",
+   "moonshotai/kimi-k3.2-flash"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "flash-1225-openrouter|omp|hunyuan-4.1-flash": {
+  "provider": "flash-1225-openrouter",
+  "harness": "omp",
+  "model": "hunyuan-4.1-flash",
+  "at": "2026-12-25T19:24:49Z",
+  "first": {
+   "ok": true,
+   "s": 5,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 9,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-haiku-4.5",
+   "ok": true,
+   "s": 8,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 9,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 7,
+   "why": ""
+  },
+  "connection": "integration:OpenRouter",
+  "served": [
+   "anthropic/claude-haiku-4.5",
+   "tencent/hy4.1-flash"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "flash-1225-openrouter|omp|kimi-k3.2-flash": {
+  "provider": "flash-1225-openrouter",
+  "harness": "omp",
+  "model": "kimi-k3.2-flash",
+  "at": "2026-12-25T19:18:07Z",
+  "first": {
+   "ok": true,
+   "s": 17,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 10,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-haiku-4.5",
+   "ok": true,
+   "s": 6,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 10,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 7,
+   "why": ""
+  },
+  "connection": "integration:OpenRouter",
+  "served": [
+   "anthropic/claude-haiku-4.5",
+   "moonshotai/kimi-k3.2-flash"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "flash-1225-openrouter|opencode|hunyuan-4.1-flash": {
+  "provider": "flash-1225-openrouter",
+  "harness": "opencode",
+  "model": "hunyuan-4.1-flash",
+  "at": "2026-12-25T19:25:17Z",
+  "first": {
+   "ok": true,
+   "s": 12,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 14,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-haiku-4.5",
+   "ok": true,
+   "s": 10,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 14,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 12,
+   "why": ""
+  },
+  "connection": "integration:OpenRouter",
+  "served": [
+   "anthropic/claude-haiku-4.5",
+   "tencent/hy4.1-flash"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "flash-1225-openrouter|opencode|kimi-k3.2-flash": {
+  "provider": "flash-1225-openrouter",
+  "harness": "opencode",
+  "model": "kimi-k3.2-flash",
+  "at": "2026-12-25T19:18:38Z",
+  "first": {
+   "ok": true,
+   "s": 11,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 13,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-haiku-4.5",
+   "ok": true,
+   "s": 10,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 16,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 10,
+   "why": ""
+  },
+  "connection": "integration:OpenRouter",
+  "served": [
+   "anthropic/claude-haiku-4.5",
+   "moonshotai/kimi-k3.2-flash"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "flash-1225-openrouter|openhands|hunyuan-4.1-flash": {
+  "provider": "flash-1225-openrouter",
+  "harness": "openhands",
+  "model": "hunyuan-4.1-flash",
+  "at": "2026-12-25T19:25:58Z",
+  "first": {
+   "ok": true,
+   "s": 21,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 22,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-haiku-4.5",
+   "ok": true,
+   "s": 17,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 20,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 17,
+   "why": ""
+  },
+  "connection": "integration:OpenRouter",
+  "served": [
+   "anthropic/claude-haiku-4.5",
+   "tencent/hy4.1-flash"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "flash-1225-openrouter|openhands|kimi-k3.2-flash": {
+  "provider": "flash-1225-openrouter",
+  "harness": "openhands",
+  "model": "kimi-k3.2-flash",
+  "at": "2026-12-25T19:19:30Z",
+  "first": {
+   "ok": true,
+   "s": 27,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 22,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-haiku-4.5",
+   "ok": true,
+   "s": 19,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 21,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 16,
+   "why": ""
+  },
+  "connection": "integration:OpenRouter",
+  "served": [
+   "anthropic/claude-haiku-4.5",
+   "moonshotai/kimi-k3.2-flash"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "flash-1225-openrouter|opensquilla|hunyuan-4.1-flash": {
+  "provider": "flash-1225-openrouter",
+  "harness": "opensquilla",
+  "model": "hunyuan-4.1-flash",
+  "at": "2026-12-25T19:26:01Z",
+  "first": {
+   "ok": true,
+   "s": 25,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 20,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-haiku-4.5",
+   "ok": true,
+   "s": 16,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 21,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 17,
+   "why": ""
+  },
+  "connection": "integration:OpenRouter",
+  "served": [
+   "anthropic/claude-haiku-4.5",
+   "tencent/hy4.1-flash"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "flash-1225-openrouter|opensquilla|kimi-k3.2-flash": {
+  "provider": "flash-1225-openrouter",
+  "harness": "opensquilla",
+  "model": "kimi-k3.2-flash",
+  "at": "2026-12-25T19:19:39Z",
+  "first": {
+   "ok": true,
+   "s": 24,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 20,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-haiku-4.5",
+   "ok": true,
+   "s": 18,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 19,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 17,
+   "why": ""
+  },
+  "connection": "integration:OpenRouter",
+  "served": [
+   "anthropic/claude-haiku-4.5",
+   "moonshotai/kimi-k3.2-flash"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "flash-1225-openrouter|pi|hunyuan-4.1-flash": {
+  "provider": "flash-1225-openrouter",
+  "harness": "pi",
+  "model": "hunyuan-4.1-flash",
+  "at": "2026-12-25T19:25:39Z",
+  "first": {
+   "ok": true,
+   "s": 11,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 11,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-haiku-4.5",
+   "ok": true,
+   "s": 3,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 10,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 12,
+   "why": ""
+  },
+  "connection": "integration:OpenRouter",
+  "served": [
+   "anthropic/claude-haiku-4.5",
+   "tencent/hy4.1-flash"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "flash-1225-openrouter|pi|kimi-k3.2-flash": {
+  "provider": "flash-1225-openrouter",
+  "harness": "pi",
+  "model": "kimi-k3.2-flash",
+  "at": "2026-12-25T19:18:41Z",
+  "first": {
+   "ok": true,
+   "s": 11,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 4,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-haiku-4.5",
+   "ok": true,
+   "s": 3,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 5,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 9,
+   "why": ""
+  },
+  "connection": "integration:OpenRouter",
+  "served": [
+   "anthropic/claude-haiku-4.5",
+   "moonshotai/kimi-k3.2-flash"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "flash-1225-openrouter|qwen|hunyuan-4.1-flash": {
+  "provider": "flash-1225-openrouter",
+  "harness": "qwen",
+  "model": "hunyuan-4.1-flash",
+  "at": "2026-12-25T19:26:06Z",
+  "first": {
+   "ok": true,
+   "s": 9,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 11,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-haiku-4.5",
+   "ok": true,
+   "s": 6,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 11,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 10,
+   "why": ""
+  },
+  "connection": "integration:OpenRouter",
+  "served": [
+   "anthropic/claude-haiku-4.5",
+   "tencent/hy4.1-flash"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "flash-1225-openrouter|qwen|kimi-k3.2-flash": {
+  "provider": "flash-1225-openrouter",
+  "harness": "qwen",
+  "model": "kimi-k3.2-flash",
+  "at": "2026-12-25T19:19:31Z",
+  "first": {
+   "ok": true,
+   "s": 9,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 11,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-haiku-4.5",
+   "ok": true,
+   "s": 8,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 13,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 10,
+   "why": ""
+  },
+  "connection": "integration:OpenRouter",
+  "served": [
+   "anthropic/claude-haiku-4.5",
+   "moonshotai/kimi-k3.2-flash"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "flash-1225-openrouter|vibe|hunyuan-4.1-flash": {
+  "provider": "flash-1225-openrouter",
+  "harness": "vibe",
+  "model": "hunyuan-4.1-flash",
+  "at": "2026-12-25T19:26:27Z",
+  "first": {
+   "ok": true,
+   "s": 11,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 10,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-haiku-4.5",
+   "ok": true,
+   "s": 8,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 9,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 7,
+   "why": ""
+  },
+  "connection": "integration:OpenRouter",
+  "served": [
+   "anthropic/claude-haiku-4.5",
+   "tencent/hy4.1-flash"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "flash-1225-openrouter|vibe|kimi-k3.2-flash": {
+  "provider": "flash-1225-openrouter",
+  "harness": "vibe",
+  "model": "kimi-k3.2-flash",
+  "at": "2026-12-25T19:19:35Z",
+  "first": {
+   "ok": true,
+   "s": 10,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 12,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-haiku-4.5",
+   "ok": true,
+   "s": 9,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 10,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 9,
+   "why": ""
+  },
+  "connection": "integration:OpenRouter",
+  "served": [
+   "anthropic/claude-haiku-4.5",
+   "moonshotai/kimi-k3.2-flash"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "flash-1225-openrouter|zcode|hunyuan-4.1-flash": {
+  "provider": "flash-1225-openrouter",
+  "harness": "zcode",
+  "model": "hunyuan-4.1-flash",
+  "at": "2026-12-25T19:26:51Z",
+  "first": {
+   "ok": true,
+   "s": 11,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 12,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-haiku-4.5",
+   "ok": true,
+   "s": 8,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 10,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 8,
+   "why": ""
+  },
+  "connection": "integration:OpenRouter",
+  "served": [
+   "anthropic/claude-haiku-4.5",
+   "tencent/hy4.1-flash"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "flash-1225-openrouter|zcode|kimi-k3.2-flash": {
+  "provider": "flash-1225-openrouter",
+  "harness": "zcode",
+  "model": "kimi-k3.2-flash",
+  "at": "2026-12-25T19:20:30Z",
+  "first": {
+   "ok": true,
+   "s": 11,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 13,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-haiku-4.5",
+   "ok": true,
+   "s": 10,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 12,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 10,
+   "why": ""
+  },
+  "connection": "integration:OpenRouter",
+  "served": [
+   "anthropic/claude-haiku-4.5",
+   "moonshotai/kimi-k3.2-flash"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "flash-1225-openrouter|zeroclaw|hunyuan-4.1-flash": {
+  "provider": "flash-1225-openrouter",
+  "harness": "zeroclaw",
+  "model": "hunyuan-4.1-flash",
+  "at": "2026-12-25T19:26:24Z",
+  "first": {
+   "ok": true,
+   "s": 3,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 6,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-haiku-4.5",
+   "ok": true,
+   "s": 2,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 5,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 4,
+   "why": ""
+  },
+  "connection": "integration:OpenRouter",
+  "served": [
+   "anthropic/claude-haiku-4.5",
+   "tencent/hy4.1-flash"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "flash-1225-openrouter|zeroclaw|kimi-k3.2-flash": {
+  "provider": "flash-1225-openrouter",
+  "harness": "zeroclaw",
+  "model": "kimi-k3.2-flash",
+  "at": "2026-12-25T19:19:50Z",
+  "first": {
+   "ok": true,
+   "s": 3,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 4,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-haiku-4.5",
+   "ok": true,
+   "s": 3,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 4,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 2,
+   "why": ""
+  },
+  "connection": "integration:OpenRouter",
+  "served": [
+   "anthropic/claude-haiku-4.5",
+   "moonshotai/kimi-k3.2-flash"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "flash-1225-vercel|agentzero|hunyuan-4.1-flash": {
+  "provider": "flash-1225-vercel",
+  "harness": "agentzero",
+  "model": "hunyuan-4.1-flash",
+  "at": "2026-12-25T19:37:56Z",
+  "first": {
+   "ok": true,
+   "s": 12,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 19,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-haiku-4.5",
+   "ok": true,
+   "s": 9,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 27,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 15,
+   "why": ""
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "served": [
+   "anthropic/claude-haiku-4.5",
+   "tencent/hy4.1-flash"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "flash-1225-vercel|agentzero|kimi-k3.2-flash": {
+  "provider": "flash-1225-vercel",
+  "harness": "agentzero",
+  "model": "kimi-k3.2-flash",
+  "at": "2026-12-25T19:31:39Z",
+  "first": {
+   "ok": true,
+   "s": 13,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 19,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-haiku-4.5",
+   "ok": true,
+   "s": 9,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 17,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 10,
+   "why": ""
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "served": [
+   "anthropic/claude-haiku-4.5",
+   "moonshotai/kimi-k3.2-flash"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "flash-1225-vercel|aider|hunyuan-4.1-flash": {
+  "provider": "flash-1225-vercel",
+  "harness": "aider",
+  "model": "hunyuan-4.1-flash",
+  "at": "2026-12-25T19:37:32Z",
+  "first": {
+   "ok": true,
+   "s": 12,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-haiku-4.5",
+   "ok": true,
+   "s": 9,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 16,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 13,
+   "why": ""
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "served": [
+   "anthropic/claude-haiku-4.5",
+   "tencent/hy4.1-flash"
+  ],
+  "substituted": [],
+  "unlabelled": 0,
+  "note": "no tool of its own: no tool step"
+ },
+ "flash-1225-vercel|aider|kimi-k3.2-flash": {
+  "provider": "flash-1225-vercel",
+  "harness": "aider",
+  "model": "kimi-k3.2-flash",
+  "at": "2026-12-25T19:31:20Z",
+  "first": {
+   "ok": true,
+   "s": 13,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-haiku-4.5",
+   "ok": true,
+   "s": 11,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 14,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 12,
+   "why": ""
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "served": [
+   "anthropic/claude-haiku-4.5",
+   "moonshotai/kimi-k3.2-flash"
+  ],
+  "substituted": [],
+  "unlabelled": 0,
+  "note": "no tool of its own: no tool step"
+ },
+ "flash-1225-vercel|cheetahclaws|hunyuan-4.1-flash": {
+  "provider": "flash-1225-vercel",
+  "harness": "cheetahclaws",
+  "model": "hunyuan-4.1-flash",
+  "at": "2026-12-25T19:37:20Z",
+  "first": {
+   "ok": true,
+   "s": 6,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 7,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-haiku-4.5",
+   "ok": true,
+   "s": 4,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 8,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 6,
+   "why": ""
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "served": [
+   "anthropic/claude-haiku-4.5",
+   "tencent/hy4.1-flash"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "flash-1225-vercel|cheetahclaws|kimi-k3.2-flash": {
+  "provider": "flash-1225-vercel",
+  "harness": "cheetahclaws",
+  "model": "kimi-k3.2-flash",
+  "at": "2026-12-25T19:30:58Z",
+  "first": {
+   "ok": true,
+   "s": 6,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 6,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-haiku-4.5",
+   "ok": true,
+   "s": 4,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 7,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 4,
+   "why": ""
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "served": [
+   "anthropic/claude-haiku-4.5",
+   "moonshotai/kimi-k3.2-flash"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "flash-1225-vercel|cline|hunyuan-4.1-flash": {
+  "provider": "flash-1225-vercel",
+  "harness": "cline",
+  "model": "hunyuan-4.1-flash",
+  "at": "2026-12-25T19:38:02Z",
+  "first": {
+   "ok": true,
+   "s": 8,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 9,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-haiku-4.5",
+   "ok": true,
+   "s": 5,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 11,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 7,
+   "why": ""
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "served": [],
+  "substituted": [],
+  "unlabelled": 4
+ },
+ "flash-1225-vercel|cline|kimi-k3.2-flash": {
+  "provider": "flash-1225-vercel",
+  "harness": "cline",
+  "model": "kimi-k3.2-flash",
+  "at": "2026-12-25T19:31:12Z",
+  "first": {
+   "ok": true,
+   "s": 8,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 7,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-haiku-4.5",
+   "ok": true,
+   "s": 6,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 15,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 6,
+   "why": ""
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "served": [],
+  "substituted": [],
+  "unlabelled": 4
+ },
+ "flash-1225-vercel|dcode|hunyuan-4.1-flash": {
+  "provider": "flash-1225-vercel",
+  "harness": "dcode",
+  "model": "hunyuan-4.1-flash",
+  "at": "2026-12-25T19:38:54Z",
+  "first": {
+   "ok": true,
+   "s": 18,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 19,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-haiku-4.5",
+   "ok": true,
+   "s": 13,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 19,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 16,
+   "why": ""
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "served": [
+   "anthropic/claude-haiku-4.5",
+   "tencent/hy4.1-flash"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "flash-1225-vercel|dcode|kimi-k3.2-flash": {
+  "provider": "flash-1225-vercel",
+  "harness": "dcode",
+  "model": "kimi-k3.2-flash",
+  "at": "2026-12-25T19:32:17Z",
+  "first": {
+   "ok": true,
+   "s": 15,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 16,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-haiku-4.5",
+   "ok": true,
+   "s": 15,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 15,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 15,
+   "why": ""
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "served": [
+   "anthropic/claude-haiku-4.5",
+   "moonshotai/kimi-k3.2-flash"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "flash-1225-vercel|docker-agent|hunyuan-4.1-flash": {
+  "provider": "flash-1225-vercel",
+  "harness": "docker-agent",
+  "model": "hunyuan-4.1-flash",
+  "at": "2026-12-25T19:37:58Z",
+  "first": {
+   "ok": true,
+   "s": 4,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 5,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-haiku-4.5",
+   "ok": true,
+   "s": 3,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 7,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 4,
+   "why": ""
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "served": [
+   "anthropic/claude-haiku-4.5",
+   "tencent/hy4.1-flash"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "flash-1225-vercel|docker-agent|kimi-k3.2-flash": {
+  "provider": "flash-1225-vercel",
+  "harness": "docker-agent",
+  "model": "kimi-k3.2-flash",
+  "at": "2026-12-25T19:31:34Z",
+  "first": {
+   "ok": true,
+   "s": 4,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 4,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-haiku-4.5",
+   "ok": true,
+   "s": 2,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 5,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 4,
+   "why": ""
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "served": [
+   "anthropic/claude-haiku-4.5",
+   "moonshotai/kimi-k3.2-flash"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "flash-1225-vercel|dsh|hunyuan-4.1-flash": {
+  "provider": "flash-1225-vercel",
+  "harness": "dsh",
+  "model": "hunyuan-4.1-flash",
+  "at": "2026-12-25T19:38:36Z",
+  "first": {
+   "ok": true,
+   "s": 8,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 8,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-haiku-4.5",
+   "ok": true,
+   "s": 5,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 10,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 5,
+   "why": ""
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "served": [
+   "anthropic/claude-haiku-4.5",
+   "tencent/hy4.1-flash"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "flash-1225-vercel|dsh|kimi-k3.2-flash": {
+  "provider": "flash-1225-vercel",
+  "harness": "dsh",
+  "model": "kimi-k3.2-flash",
+  "at": "2026-12-25T19:31:55Z",
+  "first": {
+   "ok": true,
+   "s": 5,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 7,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-haiku-4.5",
+   "ok": true,
+   "s": 6,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 7,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 6,
+   "why": ""
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "served": [
+   "anthropic/claude-haiku-4.5",
+   "moonshotai/kimi-k3.2-flash"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "flash-1225-vercel|fast-agent|hunyuan-4.1-flash": {
+  "provider": "flash-1225-vercel",
+  "harness": "fast-agent",
+  "model": "hunyuan-4.1-flash",
+  "at": "2026-12-25T19:38:50Z",
+  "first": {
+   "ok": true,
+   "s": 10,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 11,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-haiku-4.5",
+   "ok": true,
+   "s": 8,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 12,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 9,
+   "why": ""
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "served": [
+   "anthropic/claude-haiku-4.5",
+   "tencent/hy4.1-flash"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "flash-1225-vercel|fast-agent|kimi-k3.2-flash": {
+  "provider": "flash-1225-vercel",
+  "harness": "fast-agent",
+  "model": "kimi-k3.2-flash",
+  "at": "2026-12-25T19:32:28Z",
+  "first": {
+   "ok": true,
+   "s": 11,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 11,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-haiku-4.5",
+   "ok": true,
+   "s": 8,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 11,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 10,
+   "why": ""
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "served": [
+   "anthropic/claude-haiku-4.5",
+   "moonshotai/kimi-k3.2-flash"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "flash-1225-vercel|fx|hunyuan-4.1-flash": {
+  "provider": "flash-1225-vercel",
+  "harness": "fx",
+  "model": "hunyuan-4.1-flash",
+  "at": "2026-12-25T19:38:28Z",
+  "first": {
+   "ok": true,
+   "s": 4,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 8,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-haiku-4.5",
+   "ok": true,
+   "s": 1,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 7,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 4,
+   "why": ""
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "served": [
+   "anthropic/claude-haiku-4.5",
+   "tencent/hy4.1-flash"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "flash-1225-vercel|fx|kimi-k3.2-flash": {
+  "provider": "flash-1225-vercel",
+  "harness": "fx",
+  "model": "kimi-k3.2-flash",
+  "at": "2026-12-25T19:31:57Z",
+  "first": {
+   "ok": true,
+   "s": 2,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 6,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-haiku-4.5",
+   "ok": true,
+   "s": 1,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 4,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 2,
+   "why": ""
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "served": [
+   "anthropic/claude-haiku-4.5",
+   "moonshotai/kimi-k3.2-flash"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "flash-1225-vercel|goose|hunyuan-4.1-flash": {
+  "provider": "flash-1225-vercel",
+  "harness": "goose",
+  "model": "hunyuan-4.1-flash",
+  "at": "2026-12-25T19:38:56Z",
+  "first": {
+   "ok": true,
+   "s": 5,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 6,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-haiku-4.5",
+   "ok": true,
+   "s": 2,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 8,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 4,
+   "why": ""
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "served": [
+   "anthropic/claude-haiku-4.5",
+   "tencent/hy4.1-flash"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "flash-1225-vercel|goose|kimi-k3.2-flash": {
+  "provider": "flash-1225-vercel",
+  "harness": "goose",
+  "model": "kimi-k3.2-flash",
+  "at": "2026-12-25T19:32:12Z",
+  "first": {
+   "ok": true,
+   "s": 3,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 4,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-haiku-4.5",
+   "ok": true,
+   "s": 2,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 4,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 2,
+   "why": ""
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "served": [
+   "anthropic/claude-haiku-4.5",
+   "moonshotai/kimi-k3.2-flash"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "flash-1225-vercel|grok|hunyuan-4.1-flash": {
+  "provider": "flash-1225-vercel",
+  "harness": "grok",
+  "model": "hunyuan-4.1-flash",
+  "at": "2026-12-25T19:39:00Z",
+  "first": {
+   "ok": true,
+   "s": 4,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 7,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-haiku-4.5",
+   "ok": true,
+   "s": 2,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 6,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 3,
+   "why": ""
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "served": [
+   "anthropic/claude-haiku-4.5",
+   "tencent/hy4.1-flash"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "flash-1225-vercel|grok|kimi-k3.2-flash": {
+  "provider": "flash-1225-vercel",
+  "harness": "grok",
+  "model": "kimi-k3.2-flash",
+  "at": "2026-12-25T19:32:20Z",
+  "first": {
+   "ok": true,
+   "s": 3,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 7,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-haiku-4.5",
+   "ok": true,
+   "s": 2,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 6,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 3,
+   "why": ""
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "served": [
+   "anthropic/claude-haiku-4.5",
+   "moonshotai/kimi-k3.2-flash"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "flash-1225-vercel|hermes|hunyuan-4.1-flash": {
+  "provider": "flash-1225-vercel",
+  "harness": "hermes",
+  "model": "hunyuan-4.1-flash",
+  "at": "2026-12-25T19:40:13Z",
+  "first": {
+   "ok": true,
+   "s": 12,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 16,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-haiku-4.5",
+   "ok": true,
+   "s": 12,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 23,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 15,
+   "why": ""
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "served": [
+   "anthropic/claude-haiku-4.5",
+   "tencent/hy4.1-flash"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "flash-1225-vercel|hermes|kimi-k3.2-flash": {
+  "provider": "flash-1225-vercel",
+  "harness": "hermes",
+  "model": "kimi-k3.2-flash",
+  "at": "2026-12-25T19:33:24Z",
+  "first": {
+   "ok": true,
+   "s": 11,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 13,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-haiku-4.5",
+   "ok": true,
+   "s": 12,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 17,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 14,
+   "why": ""
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "served": [
+   "anthropic/claude-haiku-4.5",
+   "moonshotai/kimi-k3.2-flash"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "flash-1225-vercel|jcode|hunyuan-4.1-flash": {
+  "provider": "flash-1225-vercel",
+  "harness": "jcode",
+  "model": "hunyuan-4.1-flash",
+  "at": "2026-12-25T19:39:29Z",
+  "first": {
+   "ok": true,
+   "s": 7,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 9,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-haiku-4.5",
+   "ok": true,
+   "s": 1,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 10,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 5,
+   "why": ""
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "served": [
+   "anthropic/claude-haiku-4.5",
+   "tencent/hy4.1-flash"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "flash-1225-vercel|jcode|kimi-k3.2-flash": {
+  "provider": "flash-1225-vercel",
+  "harness": "jcode",
+  "model": "kimi-k3.2-flash",
+  "at": "2026-12-25T19:32:35Z",
+  "first": {
+   "ok": true,
+   "s": 3,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 4,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-haiku-4.5",
+   "ok": true,
+   "s": 2,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 5,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 3,
+   "why": ""
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "served": [
+   "anthropic/claude-haiku-4.5",
+   "moonshotai/kimi-k3.2-flash"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "flash-1225-vercel|jiuwenswarm|hunyuan-4.1-flash": {
+  "provider": "flash-1225-vercel",
+  "harness": "jiuwenswarm",
+  "model": "hunyuan-4.1-flash",
+  "at": "2026-12-25T19:41:21Z",
+  "first": {
+   "ok": true,
+   "s": 24,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 29,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-haiku-4.5",
+   "ok": true,
+   "s": 27,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 31,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 30,
+   "why": ""
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "served": [
+   "anthropic/claude-haiku-4.5",
+   "tencent/hy4.1-flash"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "flash-1225-vercel|jiuwenswarm|kimi-k3.2-flash": {
+  "provider": "flash-1225-vercel",
+  "harness": "jiuwenswarm",
+  "model": "kimi-k3.2-flash",
+  "at": "2026-12-25T19:34:45Z",
+  "first": {
+   "ok": true,
+   "s": 24,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 30,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-haiku-4.5",
+   "ok": true,
+   "s": 28,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 34,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 25,
+   "why": ""
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "served": [
+   "anthropic/claude-haiku-4.5",
+   "moonshotai/kimi-k3.2-flash"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "flash-1225-vercel|kilo|hunyuan-4.1-flash": {
+  "provider": "flash-1225-vercel",
+  "harness": "kilo",
+  "model": "hunyuan-4.1-flash",
+  "at": "2026-12-25T19:41:04Z",
+  "first": {
+   "ok": true,
+   "s": 22,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 25,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-haiku-4.5",
+   "ok": true,
+   "s": 22,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 29,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 24,
+   "why": ""
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "served": [
+   "anthropic/claude-haiku-4.5",
+   "tencent/hy4.1-flash"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "flash-1225-vercel|kilo|kimi-k3.2-flash": {
+  "provider": "flash-1225-vercel",
+  "harness": "kilo",
+  "model": "kimi-k3.2-flash",
+  "at": "2026-12-25T19:34:35Z",
+  "first": {
+   "ok": true,
+   "s": 23,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 26,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-haiku-4.5",
+   "ok": true,
+   "s": 24,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 27,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 25,
+   "why": ""
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "served": [
+   "anthropic/claude-haiku-4.5",
+   "moonshotai/kimi-k3.2-flash"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "flash-1225-vercel|kimi|hunyuan-4.1-flash": {
+  "provider": "flash-1225-vercel",
+  "harness": "kimi",
+  "model": "hunyuan-4.1-flash",
+  "at": "2026-12-25T19:40:13Z",
+  "first": {
+   "ok": true,
+   "s": 9,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 10,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-haiku-4.5",
+   "ok": true,
+   "s": 6,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 8,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 7,
+   "why": ""
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "served": [
+   "anthropic/claude-haiku-4.5",
+   "tencent/hy4.1-flash"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "flash-1225-vercel|kimi|kimi-k3.2-flash": {
+  "provider": "flash-1225-vercel",
+  "harness": "kimi",
+  "model": "kimi-k3.2-flash",
+  "at": "2026-12-25T19:33:11Z",
+  "first": {
+   "ok": true,
+   "s": 6,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 8,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-haiku-4.5",
+   "ok": true,
+   "s": 5,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 8,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 6,
+   "why": ""
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "served": [
+   "anthropic/claude-haiku-4.5",
+   "moonshotai/kimi-k3.2-flash"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "flash-1225-vercel|mimo|hunyuan-4.1-flash": {
+  "provider": "flash-1225-vercel",
+  "harness": "mimo",
+  "model": "hunyuan-4.1-flash",
+  "at": "2026-12-25T19:41:24Z",
+  "first": {
+   "ok": true,
+   "s": 16,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 13,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-haiku-4.5",
+   "ok": true,
+   "s": 11,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 16,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 11,
+   "why": ""
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "served": [
+   "anthropic/claude-haiku-4.5",
+   "tencent/hy4.1-flash"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "flash-1225-vercel|mimo|kimi-k3.2-flash": {
+  "provider": "flash-1225-vercel",
+  "harness": "mimo",
+  "model": "kimi-k3.2-flash",
+  "at": "2026-12-25T19:34:21Z",
+  "first": {
+   "ok": true,
+   "s": 14,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 14,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-haiku-4.5",
+   "ok": true,
+   "s": 12,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 14,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 13,
+   "why": ""
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "served": [
+   "anthropic/claude-haiku-4.5",
+   "moonshotai/kimi-k3.2-flash"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "flash-1225-vercel|minimax|hunyuan-4.1-flash": {
+  "provider": "flash-1225-vercel",
+  "harness": "minimax",
+  "model": "hunyuan-4.1-flash",
+  "at": "2026-12-25T19:41:07Z",
+  "first": {
+   "ok": true,
+   "s": 11,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 11,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-haiku-4.5",
+   "ok": true,
+   "s": 5,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 14,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 10,
+   "why": ""
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "served": [
+   "anthropic/claude-haiku-4.5",
+   "tencent/hy4.1-flash"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "flash-1225-vercel|minimax|kimi-k3.2-flash": {
+  "provider": "flash-1225-vercel",
+  "harness": "minimax",
+  "model": "kimi-k3.2-flash",
+  "at": "2026-12-25T19:34:13Z",
+  "first": {
+   "ok": true,
+   "s": 9,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 11,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-haiku-4.5",
+   "ok": true,
+   "s": 8,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 12,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 6,
+   "why": ""
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "served": [
+   "anthropic/claude-haiku-4.5",
+   "moonshotai/kimi-k3.2-flash"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "flash-1225-vercel|nanobot|hunyuan-4.1-flash": {
+  "provider": "flash-1225-vercel",
+  "harness": "nanobot",
+  "model": "hunyuan-4.1-flash",
+  "at": "2026-12-25T19:41:52Z",
+  "first": {
+   "ok": true,
+   "s": 7,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 9,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-haiku-4.5",
+   "ok": true,
+   "s": 5,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 16,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 8,
+   "why": ""
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "served": [
+   "anthropic/claude-haiku-4.5",
+   "tencent/hy4.1-flash"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "flash-1225-vercel|nanobot|kimi-k3.2-flash": {
+  "provider": "flash-1225-vercel",
+  "harness": "nanobot",
+  "model": "kimi-k3.2-flash",
+  "at": "2026-12-25T19:34:53Z",
+  "first": {
+   "ok": true,
+   "s": 8,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 8,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-haiku-4.5",
+   "ok": true,
+   "s": 6,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 8,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 8,
+   "why": ""
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "served": [
+   "anthropic/claude-haiku-4.5",
+   "moonshotai/kimi-k3.2-flash"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "flash-1225-vercel|omp|hunyuan-4.1-flash": {
+  "provider": "flash-1225-vercel",
+  "harness": "omp",
+  "model": "hunyuan-4.1-flash",
+  "at": "2026-12-25T19:41:51Z",
+  "first": {
+   "ok": true,
+   "s": 7,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 10,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-haiku-4.5",
+   "ok": true,
+   "s": 7,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 9,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 8,
+   "why": ""
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "served": [
+   "anthropic/claude-haiku-4.5",
+   "tencent/hy4.1-flash"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "flash-1225-vercel|omp|kimi-k3.2-flash": {
+  "provider": "flash-1225-vercel",
+  "harness": "omp",
+  "model": "kimi-k3.2-flash",
+  "at": "2026-12-25T19:35:07Z",
+  "first": {
+   "ok": true,
+   "s": 9,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 10,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-haiku-4.5",
+   "ok": true,
+   "s": 6,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 11,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 8,
+   "why": ""
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "served": [
+   "anthropic/claude-haiku-4.5",
+   "moonshotai/kimi-k3.2-flash"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "flash-1225-vercel|opencode|hunyuan-4.1-flash": {
+  "provider": "flash-1225-vercel",
+  "harness": "opencode",
+  "model": "hunyuan-4.1-flash",
+  "at": "2026-12-25T19:42:27Z",
+  "first": {
+   "ok": true,
+   "s": 13,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 13,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-haiku-4.5",
+   "ok": true,
+   "s": 10,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 16,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 12,
+   "why": ""
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "served": [
+   "anthropic/claude-haiku-4.5",
+   "tencent/hy4.1-flash"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "flash-1225-vercel|opencode|kimi-k3.2-flash": {
+  "provider": "flash-1225-vercel",
+  "harness": "opencode",
+  "model": "kimi-k3.2-flash",
+  "at": "2026-12-25T19:35:32Z",
+  "first": {
+   "ok": true,
+   "s": 10,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 12,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-haiku-4.5",
+   "ok": true,
+   "s": 10,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 14,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 9,
+   "why": ""
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "served": [
+   "anthropic/claude-haiku-4.5",
+   "moonshotai/kimi-k3.2-flash"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "flash-1225-vercel|openhands|hunyuan-4.1-flash": {
+  "provider": "flash-1225-vercel",
+  "harness": "openhands",
+  "model": "hunyuan-4.1-flash",
+  "at": "2026-12-25T19:43:13Z",
+  "first": {
+   "ok": true,
+   "s": 22,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 25,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-haiku-4.5",
+   "ok": true,
+   "s": 18,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 22,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 20,
+   "why": ""
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "served": [
+   "anthropic/claude-haiku-4.5",
+   "tencent/hy4.1-flash"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "flash-1225-vercel|openhands|kimi-k3.2-flash": {
+  "provider": "flash-1225-vercel",
+  "harness": "openhands",
+  "model": "kimi-k3.2-flash",
+  "at": "2026-12-25T19:36:28Z",
+  "first": {
+   "ok": true,
+   "s": 21,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 22,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-haiku-4.5",
+   "ok": true,
+   "s": 18,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 22,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 18,
+   "why": ""
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "served": [
+   "anthropic/claude-haiku-4.5",
+   "moonshotai/kimi-k3.2-flash"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "flash-1225-vercel|opensquilla|hunyuan-4.1-flash": {
+  "provider": "flash-1225-vercel",
+  "harness": "opensquilla",
+  "model": "hunyuan-4.1-flash",
+  "at": "2026-12-25T19:43:40Z",
+  "first": {
+   "ok": true,
+   "s": 25,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 25,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-haiku-4.5",
+   "ok": true,
+   "s": 14,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 23,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 19,
+   "why": ""
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "served": [
+   "anthropic/claude-haiku-4.5",
+   "tencent/hy4.1-flash"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "flash-1225-vercel|opensquilla|kimi-k3.2-flash": {
+  "provider": "flash-1225-vercel",
+  "harness": "opensquilla",
+  "model": "kimi-k3.2-flash",
+  "at": "2026-12-25T19:36:32Z",
+  "first": {
+   "ok": true,
+   "s": 21,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 21,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-haiku-4.5",
+   "ok": true,
+   "s": 18,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 19,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 16,
+   "why": ""
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "served": [
+   "anthropic/claude-haiku-4.5",
+   "moonshotai/kimi-k3.2-flash"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "flash-1225-vercel|pi|hunyuan-4.1-flash": {
+  "provider": "flash-1225-vercel",
+  "harness": "pi",
+  "model": "hunyuan-4.1-flash",
+  "at": "2026-12-25T19:42:32Z",
+  "first": {
+   "ok": true,
+   "s": 13,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 5,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-haiku-4.5",
+   "ok": true,
+   "s": 2,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 6,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 12,
+   "why": ""
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "served": [
+   "anthropic/claude-haiku-4.5",
+   "tencent/hy4.1-flash"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "flash-1225-vercel|pi|kimi-k3.2-flash": {
+  "provider": "flash-1225-vercel",
+  "harness": "pi",
+  "model": "kimi-k3.2-flash",
+  "at": "2026-12-25T19:35:44Z",
+  "first": {
+   "ok": true,
+   "s": 11,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 5,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-haiku-4.5",
+   "ok": true,
+   "s": 3,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 5,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 10,
+   "why": ""
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "served": [
+   "anthropic/claude-haiku-4.5",
+   "moonshotai/kimi-k3.2-flash"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "flash-1225-vercel|qwen|hunyuan-4.1-flash": {
+  "provider": "flash-1225-vercel",
+  "harness": "qwen",
+  "model": "hunyuan-4.1-flash",
+  "at": "2026-12-25T19:43:40Z",
+  "first": {
+   "ok": true,
+   "s": 15,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 18,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-haiku-4.5",
+   "ok": true,
+   "s": 7,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 18,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 12,
+   "why": ""
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "served": [
+   "anthropic/claude-haiku-4.5",
+   "tencent/hy4.1-flash"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "flash-1225-vercel|qwen|kimi-k3.2-flash": {
+  "provider": "flash-1225-vercel",
+  "harness": "qwen",
+  "model": "kimi-k3.2-flash",
+  "at": "2026-12-25T19:36:29Z",
+  "first": {
+   "ok": true,
+   "s": 11,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 13,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-haiku-4.5",
+   "ok": true,
+   "s": 7,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 13,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 10,
+   "why": ""
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "served": [
+   "anthropic/claude-haiku-4.5",
+   "moonshotai/kimi-k3.2-flash"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "flash-1225-vercel|vibe|hunyuan-4.1-flash": {
+  "provider": "flash-1225-vercel",
+  "harness": "vibe",
+  "model": "hunyuan-4.1-flash",
+  "at": "2026-12-25T19:43:33Z",
+  "first": {
+   "ok": true,
+   "s": 9,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 13,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-haiku-4.5",
+   "ok": true,
+   "s": 10,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 14,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 12,
+   "why": ""
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "served": [
+   "anthropic/claude-haiku-4.5",
+   "tencent/hy4.1-flash"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "flash-1225-vercel|vibe|kimi-k3.2-flash": {
+  "provider": "flash-1225-vercel",
+  "harness": "vibe",
+  "model": "kimi-k3.2-flash",
+  "at": "2026-12-25T19:36:39Z",
+  "first": {
+   "ok": true,
+   "s": 10,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 13,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-haiku-4.5",
+   "ok": true,
+   "s": 7,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 12,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 9,
+   "why": ""
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "served": [
+   "anthropic/claude-haiku-4.5",
+   "moonshotai/kimi-k3.2-flash"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "flash-1225-vercel|zcode|hunyuan-4.1-flash": {
+  "provider": "flash-1225-vercel",
+  "harness": "zcode",
+  "model": "hunyuan-4.1-flash",
+  "at": "2026-12-25T19:44:08Z",
+  "first": {
+   "ok": true,
+   "s": 11,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 13,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-haiku-4.5",
+   "ok": true,
+   "s": 8,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 12,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 8,
+   "why": ""
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "served": [
+   "anthropic/claude-haiku-4.5",
+   "tencent/hy4.1-flash"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "flash-1225-vercel|zcode|kimi-k3.2-flash": {
+  "provider": "flash-1225-vercel",
+  "harness": "zcode",
+  "model": "kimi-k3.2-flash",
+  "at": "2026-12-25T19:37:25Z",
+  "first": {
+   "ok": true,
+   "s": 10,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 11,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-haiku-4.5",
+   "ok": true,
+   "s": 9,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 13,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 11,
+   "why": ""
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "served": [
+   "anthropic/claude-haiku-4.5",
+   "moonshotai/kimi-k3.2-flash"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "flash-1225-vercel|zeroclaw|hunyuan-4.1-flash": {
+  "provider": "flash-1225-vercel",
+  "harness": "zeroclaw",
+  "model": "hunyuan-4.1-flash",
+  "at": "2026-12-25T19:43:53Z",
+  "first": {
+   "ok": true,
+   "s": 4,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 5,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-haiku-4.5",
+   "ok": true,
+   "s": 2,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 4,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 3,
+   "why": ""
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "served": [
+   "anthropic/claude-haiku-4.5",
+   "tencent/hy4.1-flash"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "flash-1225-vercel|zeroclaw|kimi-k3.2-flash": {
+  "provider": "flash-1225-vercel",
+  "harness": "zeroclaw",
+  "model": "kimi-k3.2-flash",
+  "at": "2026-12-25T19:36:48Z",
+  "first": {
+   "ok": true,
+   "s": 3,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 5,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-haiku-4.5",
+   "ok": true,
+   "s": 2,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 4,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 2,
+   "why": ""
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "served": [
+   "anthropic/claude-haiku-4.5",
+   "moonshotai/kimi-k3.2-flash"
+  ],
+  "substituted": [],
+  "unlabelled": 0
  }
 }
