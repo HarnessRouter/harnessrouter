@@ -53,6 +53,8 @@ _MODEL_LEVELS: tuple[tuple[str, tuple[str, ...]], ...] = (
     (r"^grok-4\.[356]$", ("minimal", "low", "medium", "high", "xhigh")),          # cannot be turned off
     (r"^deepseek-v4(\.1)?-(flash|pro)$", ("none", "low", "medium", "high", "xhigh")),
     (r"^kimi-k3$", ("none", "low", "medium", "high")),
+    # kimi-k3.2-flash (2026-12-25, Moonshot's quickstart and both aggregators' lists): thinking is always on, low to max.
+    (r"^kimi-k3\.2-flash$", ("low", "medium", "high", "xhigh")),
     (r"^qwen3\.7-max$|^qwen3\.8-flash$", ("none", "high")),                       # on or off
     (r"^mistral-medium-3[.-]5$", ("none", "high")),
     (r"^step-3\.7-flash$", ("minimal", "low", "medium", "high", "xhigh")),        # cannot be turned off
