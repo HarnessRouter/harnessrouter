@@ -103,9 +103,11 @@ tool's usage reporting off:
 ```
 
 - **They are the setup's own variables from then on.** Adding the kit stores them on the new setup,
-  where they are listed with any others and can be changed or removed. A setup that already exists
-  keeps the variables it has: adding the kit again, or a kit whose `kit.json` changed, does not
-  write over them.
+  where they are listed with any others and can be changed or removed. A setup that already runs
+  the kit keeps the variables it has: adding the kit again, or a kit whose `kit.json` changed, does
+  not write over them, and one you removed does not come back.
+- **On a setup you already have.** A kit put on one of your own setups brings the variables that
+  setup lacks. Under a name it already has, your value stays.
 - **The same check as any setup's variables.** A name the runtime sets (`PATH`, `HOME`, anything
   starting `HR_`, a provider's own prefix) is refused, and so is a name that is not a shell
   variable's, or more than 64 of them.

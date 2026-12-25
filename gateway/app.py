@@ -25350,7 +25350,8 @@ _KIT_ENV_FILES_MAX = 200
 def _kit_launch_env(kit: dict) -> dict[str, str]:
     """The variables this kit's harness starts with (kit.json harness.env): names to literal strings,
     stored on the new harness as its `env` through the check any harness's variables go through
-    (_env_clean), where the person sees them and can change them. For a switch a kit's tool reads
+    (_env_clean), where the person sees them and can change them. A harness the person already has
+    and puts the kit on gets the ones it lacks, and keeps its own value under a name it has. For a switch a kit's tool reads
     from its environment, such as one that turns its usage reporting off.
 
     Not for secrets. kit.json is a file in a public repository and the same for everyone who adds
@@ -31253,11 +31254,17 @@ async def launch_kit(kit_id: str, request: Request, body_in: KitLaunchBody | Non
         other = _kit_id(target.get("kit"))
         if other and other != kit_id:
             raise uhp_error(409, "kit_conflict", f"That Harness runs the '{other}' kit.", "harness", {"kit": other})
+        # The kit's variables come with it to a harness it is put on: the ones that harness does not
+        # have. A name it has keeps the person's value. Read, and refused, before either write below;
+        # after this the harness is the kit's, and its variables are only the person's to change.
+        own = _parse_env(target.get("env"))
+        brought = {k: v for k, v in _kit_launch_env(kit).items() if k not in own}
+        moved = {"env": json.dumps(_env_clean({**own, **brought}))} if brought else {}
         now0 = str(int(time.time() * 1000))
         if existing:
             await _vg_upsert("Harness", str(existing["id"]), {"kit": "", "updated_at": now0})
-        await _vg_upsert("Harness", want_h, {"kit": kit_id, "updated_at": now0})
-        existing = await _vertex_get(want_h) or {**target, "kit": kit_id}
+        await _vg_upsert("Harness", want_h, {"kit": kit_id, "updated_at": now0, **moved})
+        existing = await _vertex_get(want_h) or {**target, "kit": kit_id, **moved}
         print(f"[kits] {kit_id} now runs on {want_h}", flush=True)
     if decl and not db_in and not existing:
         # Declaring launch.database is what makes it required: every panel this kit builds would
@@ -31329,8 +31336,8 @@ async def launch_kit(kit_id: str, request: Request, body_in: KitLaunchBody | Non
 
     spec = kit.get("harness") or {}
     # The kit's variables, read before anything is made: a kit whose variables are refused is not
-    # added, and leaves no environment and no harness. Only a new harness takes them: one that
-    # exists keeps its own, which the person may have changed.
+    # added, and leaves no environment and no harness. A harness that already runs the kit is not
+    # given them again (above): it keeps its own, which the person may have changed or removed.
     kit_env = _kit_launch_env(kit)
     # An explicit choice from the launch dialog wins; no choice means take the recommendation.
     # It is validated rather than trusted: a pairing nothing can serve produces a Harness whose

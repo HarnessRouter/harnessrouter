@@ -16,7 +16,7 @@ from fastapi import HTTPException
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import app as gw  # noqa: E402
-from test_kit_environment import CAD, PLAIN, REC, _envs, _launch, world  # noqa: E402,F401
+from test_kit_environment import CAD, PLAIN, REC, _envs, _launch, _Req, world  # noqa: E402,F401
 
 OFF = {"DO_NOT_TRACK": "1", "CAD_TELEMETRY": "0"}
 
@@ -133,3 +133,72 @@ def test_names_and_values_are_stored_as_the_harness_check_stores_them(world, mon
     store, _, _, _ = world
     _with(monkeypatch, _kit({" MODE ": "a b", "EMPTY": ""}))
     assert json.loads(store[_launch("vars")["harnessId"]]["env"]) == {"MODE": "a b", "EMPTY": ""}
+
+
+class _Body:
+    def __init__(self, harness):
+        self.harness, self.base, self.model, self.database = harness, "", "", None
+
+
+def _put_on(kid, hid):
+    return asyncio.run(gw.launch_kit(kid, _Req(), _Body(hid)))
+
+
+def _own_harness(store, env):
+    hid = "chrn_" + "a" * 32
+    store[hid] = {"org": "org.a", "member": "m@a", "workspace": "org.a__ws1", "name": "Mine", "base": "hermes",
+                  "kit": "", "deleted": "0", "env": json.dumps(env)}
+    return hid
+
+
+def test_a_harness_the_person_has_gets_the_variables_it_lacks_and_keeps_its_own_value_under_a_name_it_has(world, monkeypatch):
+    store, _, _, _ = world
+    _with(monkeypatch, _kit(OFF))
+    hid = _own_harness(store, {"DO_NOT_TRACK": "0", "MINE": "vault:harness-mcp-abc"})
+    out = _put_on("vars", hid)
+    assert out["harnessId"] == hid and not out["created"] and store[hid]["kit"] == "vars"
+    assert json.loads(store[hid]["env"]) == {"DO_NOT_TRACK": "0", "MINE": "vault:harness-mcp-abc", "CAD_TELEMETRY": "0"}
+
+
+def test_a_variable_removed_from_the_kits_harness_does_not_come_back_on_the_next_add(world, monkeypatch):
+    store, _, _, _ = world
+    _with(monkeypatch, _kit(OFF))
+    hid = _own_harness(store, {})
+    _put_on("vars", hid)
+    assert json.loads(store[hid]["env"]) == OFF
+    store[hid]["env"] = json.dumps({"DO_NOT_TRACK": "1"})            # the person removed CAD_TELEMETRY
+    for again in (_launch("vars"), _put_on("vars", hid)):
+        assert again["harnessId"] == hid and json.loads(store[hid]["env"]) == {"DO_NOT_TRACK": "1"}
+    first = _launch("slides")                                         # and on a harness the kit made itself
+    assert "env" in store[first["harnessId"]]
+
+
+def test_a_harness_that_has_them_all_is_not_written_to_for_its_variables(world, monkeypatch):
+    store, _, _, _ = world
+    _with(monkeypatch, _kit(OFF))
+    hid = _own_harness(store, {})
+    store[hid]["env"] = as_it_was = '{"CAD_TELEMETRY":"1","DO_NOT_TRACK":"0"}'
+    _put_on("vars", hid)
+    assert store[hid]["env"] == as_it_was and store[hid]["kit"] == "vars"     # byte for byte
+
+
+def test_a_kit_whose_variables_are_refused_is_not_put_on_a_harness_either_and_neither_harness_changes(world, monkeypatch):
+    store, _, _, _ = world
+    _with(monkeypatch, _kit(OFF))
+    first = _launch("vars")["harnessId"]
+    hid = _own_harness(store, {"MINE": "1"})
+    _with(monkeypatch, _kit({"PATH": "/x"}))
+    with pytest.raises(HTTPException) as e:
+        _put_on("vars", hid)
+    assert e.value.status_code == 400 and e.value.detail["code"] == "reserved_env_name"
+    assert store[first]["kit"] == "vars" and store[hid]["kit"] == "" and json.loads(store[hid]["env"]) == {"MINE": "1"}
+
+
+def test_more_variables_than_a_harness_takes_and_the_kit_is_not_put_on_it(world, monkeypatch):
+    store, _, _, _ = world
+    _with(monkeypatch, _kit(OFF))
+    hid = _own_harness(store, {f"V{i}": "1" for i in range(gw._ENV_MAX - 1)})
+    with pytest.raises(HTTPException) as e:
+        _put_on("vars", hid)
+    assert e.value.detail["code"] == "too_many_env" and store[hid]["kit"] == "" and len(json.loads(store[hid]["env"])) == gw._ENV_MAX - 1
+
