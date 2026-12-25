@@ -8,14 +8,17 @@
 # The server sweeps by itself when it starts and once a day; this is for looking, and for
 # restoring a harness, response, environment or upload deleted less than 30 days ago.
 set -eu
+curl -fsS -m 10 -o /dev/null http://127.0.0.1:8080/healthz 2>/dev/null || {
+  echo "hr-retention: the server isn't answering in this container. Wait until its log says it is ready, then run this again." >&2; exit 1; }
+# The server's internal key, from the file the entrypoint keeps for root (docker/entrypoint.sh, RUNNER_KEY_DIR). A link in its place is not followed.
+file=/run/harnessrouter/internal-key
+[ "$(id -u)" = 0 ] || { echo "hr-retention: run this as root, which docker exec does by default: docker exec -u root <container> hr-retention" >&2; exit 1; }
 key=""
-for f in /proc/[0-9]*/environ; do
-  key=$(tr '\0' '\n' < "$f" 2>/dev/null | sed -n 's/^HARNESS_INTERNAL_KEY=//p' | head -n 1) || true
-  [ -n "$key" ] && break
-done
-[ -n "$key" ] || { echo "hr-retention: the server is not running in this container" >&2; exit 1; }
+if [ -f "$file" ] && [ ! -L "$file" ]; then key=$(cat "$file" 2>/dev/null) || key=""; fi
+[ -n "$key" ] || { echo "hr-retention: The server's key wasn't found ($file). Restart the container, then run this again." >&2; exit 1; }
+# The key goes to curl on its input, not on its command line, which every process in the container can read.
 call() {
-  curl -sS -X POST "http://127.0.0.1:8080/internal/retention/$1" -H "x-harness-internal: $key" \
+  printf 'x-harness-internal: %s\n' "$key" | curl -sS -X POST "http://127.0.0.1:8080/internal/retention/$1" -H @- \
     -H "content-type: application/json" -d "$2" | python3 -m json.tool
 }
 case "${1:-}" in
