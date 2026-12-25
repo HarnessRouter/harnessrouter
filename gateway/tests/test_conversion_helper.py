@@ -3,6 +3,7 @@ over a real socket, and a job is a small program of the test's. What needs two u
 """
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import json
 import os
@@ -205,7 +206,7 @@ def test_a_job_that_uses_too_much_memory_is_ended_where_a_limit_is_set(helper, c
     helper.job("x=b'1'*(300<<20);time.sleep(60)")
     with pytest.raises(ch.NotDone) as e:
         ch.ask("measure", [clip], {})
-    assert e.value.why == "too_large"
+    assert e.value.why == "too_much_memory"
 
 
 @pytest.mark.parametrize("code", [
@@ -386,12 +387,12 @@ def test_in_the_image_every_conversion_is_asked_of_the_helper(through, clip, tmp
             {"text": "words: %{x}", "in_s": 0.0, "out_s": 1.0, "still": True, "start_s": 0.0, "layer": 1.0, "pos": "tl", "scale": 1.0}]}
 
 
-@pytest.mark.parametrize("why,words", [("too_large", media_plane.FILM_TOO_LARGE), ("too_long", "too long"), ("failed", "Shot 1 has no length")])
+@pytest.mark.parametrize("why,words", [("too_large", media_plane.FILM_TOO_LARGE), ("too_much_memory", media_plane.FILM_TOO_LARGE), ("too_long", "too long"), ("failed", "Shot 1 has no length")])
 def test_a_film_that_failed_says_why(through, clip, tmp_path, why, words):
     through["raises"] = ch.NotDone(why, "Shot 1 has no length" if why == "failed" else "")
     with pytest.raises(media_plane.ExportRefused, match=words) as e:
         media_plane.assemble([{"path": clip, "in_s": 0, "out_s": 1}], [], fps=24, resolution="320x240", out_path=str(tmp_path / "f.mp4"))
-    assert isinstance(e.value, media_plane.FilmTooLarge) == (why == "too_large")
+    assert isinstance(e.value, media_plane.FilmTooLarge) == (why in ("too_large", "too_much_memory"))
 
 
 def test_a_file_a_converter_cannot_read_is_as_before(through, clip):
@@ -409,6 +410,37 @@ def test_nothing_was_started_is_said_as_such(through, clip, raises, sentence):
         with pytest.raises(media_plane.ConversionRefused) as e:
             start()
         assert str(e.value) == sentence
+
+
+def test_a_document_stopped_at_its_memory_limit_is_said_as_such(through, monkeypatch):
+    async def owned(_r, _c): return "org", {}
+    async def file_bytes(_c, _f): return b"an office file", "", "plan.docx"
+    async def no_blob(_k, kb=None): return None
+    for name, v in (("_owned_session", owned), ("_container_file_bytes", file_bytes), ("_blob_get", no_blob)):
+        monkeypatch.setattr(gw, name, v)
+
+    def answer(why):
+        through["raises"] = ch.NotDone(why)
+        with pytest.raises(gw.HTTPException) as e:
+            asyncio.run(gw.container_file_pdf("s", "f", request=None))
+        return e.value.status_code, e.value.detail
+    assert answer("too_much_memory") == (422, "This document needs too much memory to preview.")
+    assert answer("too_large") == (502, "could not convert this .docx file")          # its disk or its files: not said to be memory
+
+
+def test_a_clip_stopped_at_its_memory_limit_is_said_as_such_and_a_picture_is_kept(through, clip):
+    through["raises"] = ch.NotDone("too_much_memory")
+    with pytest.raises(media_plane.MediaError) as e:
+        media_plane.grab_frame(clip)
+    assert str(e.value) == "This clip needs too much memory to read a frame from it."
+    with pytest.raises(media_plane.MediaError) as e:
+        media_plane.verify("video", b"\x00\x00\x00\x18ftypmp42" + b"\x00" * 64)
+    assert str(e.value) == "This file needs too much memory to be checked."
+    assert media_plane.verify("image", b"\x89PNG\r\n\x1a\n" + b"\x00" * 64)["width"] == 0
+
+
+def test_every_kind_with_a_memory_limit_has_its_sentence():
+    assert {k for k, j in ch.JOBS.items() if j["memory"]} == set(media_plane.TOO_MUCH_MEMORY)
 
 
 def test_the_helper_going_away_midway_is_not_running(helper, clip, monkeypatch):

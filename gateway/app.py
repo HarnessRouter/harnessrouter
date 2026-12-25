@@ -18392,6 +18392,8 @@ async def container_file_pdf(container_id: str, file_id: str, request: Request):
         raise HTTPException(501, "document preview is not available in this build")
     try:
         pdf = await asyncio.to_thread(_convert_to_pdf, data, ext)
+    except media_plane.NeedsMemory as e:
+        raise HTTPException(422, str(e)) from None
     except media_plane.ConversionRefused as e:
         raise HTTPException(501, str(e)) from None
     if pdf is None:

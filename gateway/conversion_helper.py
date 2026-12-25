@@ -440,7 +440,9 @@ class Helper:
                 peak = max(peak, self.processes(uid)[1])
                 size, count = held(at, given[0] + spec["folder"], given[1] + NAMES)
                 added, names_added = max(added, size - given[0]), max(names_added, count - given[1])
-                if added > spec["folder"] or names_added > NAMES or (spec["memory"] and peak > spec["memory"]):
+                if spec["memory"] and peak > spec["memory"]:
+                    why = "too_much_memory"
+                elif added > spec["folder"] or names_added > NAMES:
                     why = "too_large"
                 elif time.monotonic() - began > spec["seconds"]:
                     why = "too_long"
@@ -520,7 +522,8 @@ class NotRunning(Exception):
 
 
 class NotDone(Exception):
-    """The helper was asked and there is no result. `why`: failed, too_large, too_long, no_network_block or refused."""
+    """The helper was asked and there is no result. `why`: failed, too_large, too_much_memory, too_long,
+    no_network_block or refused."""
 
     def __init__(self, why: str, words: str = ""):
         super().__init__(words or why)

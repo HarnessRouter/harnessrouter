@@ -2208,11 +2208,18 @@ NOT_RUNNING = ("This file could not be converted because the conversion service 
                "try again.")
 NOT_WITH_THESE_SETTINGS = "Files can't be converted with this server's settings. The server's log says why."
 NOT_CONVERTED = "This file was not converted, because the conversion could not be kept off the network. Try again."
+TOO_MUCH_MEMORY = {"office_pdf": "This document needs too much memory to preview.",
+                   "frame": "This clip needs too much memory to read a frame from it.",
+                   "measure": "This file needs too much memory to be checked."}
 NotDone = conversion_helper.NotDone
 
 
 class ConversionRefused(MediaError):
     """No converter was started, and the sentence says why: NOT_RUNNING, NOT_WITH_THESE_SETTINGS or NOT_CONVERTED."""
+
+
+class NeedsMemory(ConversionRefused):
+    """The converter was stopped at its memory limit (conversion_helper.JOBS); the sentence is its kind's, in TOO_MUCH_MEMORY."""
 
 
 def _in_the_image() -> bool:
@@ -2240,7 +2247,7 @@ def through_helper() -> bool:
 
 def ask_helper(job: str, paths: list[str], params: dict, out: str | None = None) -> dict:
     """One job of the helper's: what it says of the result, which is written to `out`. ConversionRefused when nothing was
-    started, NotDone when the conversion itself came to nothing."""
+    started, or it was stopped at its memory limit; NotDone when the conversion itself came to nothing."""
     try:
         return conversion_helper.ask(job, paths, params, out)
     except conversion_helper.NotRunning as e:
@@ -2251,6 +2258,8 @@ def ask_helper(job: str, paths: list[str], params: dict, out: str | None = None)
             raise ConversionRefused(NOT_RUNNING) from e
         if e.why == "no_network_block":
             raise ConversionRefused(NOT_CONVERTED) from e
+        if e.why == "too_much_memory" and job in TOO_MUCH_MEMORY:
+            raise NeedsMemory(TOO_MUCH_MEMORY[job]) from e
         raise
 
 
@@ -2532,7 +2541,7 @@ def _assembled_by_helper(shots: list[dict], audio: list[dict], overlays: list[di
     try:
         return ask_helper("film", paths, params, out_path)
     except NotDone as e:
-        if e.why == "too_large":
+        if e.why in ("too_large", "too_much_memory"):
             raise FilmTooLarge(FILM_TOO_LARGE) from e
         raise ExportRefused(e.words or "The film could not be assembled." + (" It took too long." if e.why == "too_long" else "")) from e
 

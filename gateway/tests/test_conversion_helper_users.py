@@ -305,7 +305,7 @@ def test_a_job_over_its_memory_is_ended(helper, monkeypatch, how):
     helper.job(f"{take}\nsay({{'info':{{'seconds':1}}}});time.sleep(60)")
     with pytest.raises(ch.NotDone) as e:
         as_user(PRODUCT, lambda: ch.ask("measure", [helper.clip], {}))
-    assert e.value.args[0] == "too_large" and _alive(FIRST) == 0 and helper.free.qsize() == 2
+    assert e.value.args[0] == "too_much_memory" and _alive(FIRST) == 0 and helper.free.qsize() == 2
 
 
 def _alive(uid: int) -> int:
