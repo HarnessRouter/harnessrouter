@@ -10,6 +10,7 @@ import asyncio
 import io
 import json
 import os
+import tarfile
 
 import pytest
 from fastapi import HTTPException
@@ -127,3 +128,38 @@ def test_an_empty_upload_that_could_not_be_recorded_is_not_answered_with_an_id(m
     monkeypatch.setattr(gw, "_blob_put", away)
     r = _upload(TestClient(gw.app), "empty.txt", b"")
     assert r.status_code == 502, r.text
+
+
+def test_a_deleted_empty_upload_is_removed_after_30_days_with_its_record():
+    c = TestClient(gw.app)
+    fid = _upload(c, "empty.txt", b"").json()["id"]
+    assert c.delete(f"/v1/files/{fid}", headers=HEADERS).status_code == 200
+    day, deleted = 86400 * 1000, gw._now_ms()
+
+    def swept(now):
+        monkey = pytest.MonkeyPatch()
+        with monkey.context() as m:
+            m.setattr(gw, "_now_ms", lambda: now)
+            out = asyncio.run(gw._retention_sweep(False, ["uploads"]))
+        return fid in out["removed"]["uploads"]
+    assert not swept(deleted + 29 * day)
+    assert swept(deleted + 31 * day)
+    left = asyncio.run(gw._blob_list_all(f"uploads/{fid}", kb=gw.RESP_BLOB_KB))
+    assert left == []
+
+
+def test_an_empty_file_of_a_task_is_downloaded_as_0_bytes(monkeypatch):
+    sid = "hsess" + os.urandom(6).hex()
+    packed = io.BytesIO()
+    with tarfile.open(fileobj=packed, mode="w:gz") as tar:
+        tar.addfile(tarfile.TarInfo("./empty.txt"))
+    asyncio.run(gw._blob_put(gw._ws_blob(sid), packed.getvalue(), kb=gw.BLOB_KB))
+
+    async def owned(_request, _sid):
+        return "org.a", {"status": "done"}
+    monkeypatch.setattr(gw, "_owned_session", owned)
+    c = TestClient(gw.app)
+    for name, there in (("empty.txt", True), ("other.txt", False)):
+        for address in (f"/v1/containers/{sid}/files/{gw._wf_id(name)}/content", f"/v1/sessions/{sid}/files/{name}"):
+            r = c.get(address)
+            assert (r.status_code, r.content if there else b"") == (200 if there else 404, b""), address
