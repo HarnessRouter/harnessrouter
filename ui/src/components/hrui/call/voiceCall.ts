@@ -41,6 +41,7 @@ import {
   AUDIO_FAILED, MIC_INSECURE, NETWORK, NO_CONNECT, NO_LIVE, NOT_FROM_HERE, micError, placeError,
   type CallAction, type ServerEvent,
 } from './callState';
+import { countAction } from '@/lib/usage-data';
 
 const enc = encodeURIComponent;
 
@@ -152,6 +153,7 @@ export async function placeCall(harnessId: string, sessionId?: string | null, mo
     if (sid) endCall(sid);
     return { ok: false, error: NOT_FROM_HERE, retry: false };
   }
+  countAction('start_voice_call');
   const on = str(d?.model), says = str(d?.voice);
   return { ok: true, sid, connectUrl, token, maxMinutes: Number(d?.max_minutes) || 0, ...(on ? { model: on } : {}), ...(says ? { voice: says } : {}) };
 }

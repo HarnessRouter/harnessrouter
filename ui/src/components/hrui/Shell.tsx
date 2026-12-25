@@ -17,6 +17,8 @@ import { NewWorkspaceSheet, PeopleSheet, useWorkspaceSheets, WS_MENU_EVENT } fro
 import { movedTo } from './moved';
 import { letterUnread, markLetterRead } from './letter';
 import { Skel, SkHead, SkRows } from './Skel';
+import { UsageNotice, UsageSheet } from './UsageData';
+import { countPage } from '@/lib/usage-data';
 
 export const LINKS = {
   docs: 'https://harnessrouter.ai/docs',
@@ -126,6 +128,8 @@ export function HruiShell({ children }: { children: React.ReactNode; ownStyles?:
   const stars = useGithubStars();
   const op = useOperator();
   useEffect(() => { setWsOpen(false); setMeOpen(false); }, [pathname, setWsOpen, setMeOpen]);
+  useEffect(() => { countPage(pathname); }, [pathname]);
+  const [usageOpen, setUsageOpen] = useState(false);
   // an older address (a bookmark, a link in a guide or an email) opens its place in the redesign
   useEffect(() => {
     const to = movedTo(pathname, new URLSearchParams(window.location.search));
@@ -260,6 +264,7 @@ export function HruiShell({ children }: { children: React.ReactNode; ownStyles?:
           {/* the instance's sign-in: its username and password */}
           <button type="button" className={`me-row${pathname.startsWith('/profile') ? ' on' : ''}`} role="menuitem" onClick={() => go('/profile')}>{Ic.account}Profile</button>
           <button type="button" className={`me-row${pathname.startsWith('/byok') ? ' on' : ''}`} role="menuitem" onClick={() => go('/byok')}>{Ic.byok}Bring your own key</button>
+          <button type="button" className="me-row" role="menuitem" onClick={() => { meBtn.current?.focus(); setMeOpen(false); setUsageOpen(true); }}>{Ic.usage}Usage data</button>
           <a className="me-row" href={LINKS.docs} target="_blank" rel="noopener noreferrer" role="menuitem">{Ic.docs}Docs<span className="me-n" aria-hidden="true">↗</span></a>
           <hr />
           <div className="me-h me-sec" role="presentation">Get help</div>
@@ -278,6 +283,8 @@ export function HruiShell({ children }: { children: React.ReactNode; ownStyles?:
 
       {wsSheet === 'people' && known ? <PeopleSheet onClose={() => setWsSheet(null)} /> : null}
       {wsSheet === 'newws' && known ? <NewWorkspaceSheet onClose={() => setWsSheet(null)} /> : null}
+
+      {usageOpen ? <UsageSheet onClose={() => setUsageOpen(false)} /> : <UsageNotice />}
 
       <ToastHost />
     </div>

@@ -21,6 +21,7 @@ import { oobById } from '@/lib/harness';
 import { fillStep } from '@/lib/tool-steps';
 import { withText, withReasoning, withStep, withResult, createConversationStore, createResponsesDispatcher } from 'reifyui';
 import { newTurn, reduceTurn, finish, type Turn } from 'reifyui/agent-chat';
+import { countAction } from './usage-data';
 
 // The failure sentence is its own block, marked, and it stays LAST. It reaches a message on two
 // paths, the turn's own stream and the settled read of the turns feed, and the second arrival must
@@ -1139,6 +1140,7 @@ export function useConversationTurn({ harnessId, sessionId, target, onRan, onSes
               _turnStart.set(sid, startedAt);
               // Fired on session allocation, not on POST dispatch: a request that dies before it
               // gets a session never became a task.
+              if ((opts.input?.[0] as { type?: string } | undefined)?.type === 'input_response') countAction('answer_question');
               track('task_started', { ...taskFacts(), is_first_turn: wasFirstTurn,
                                       has_attachments: sent.length > 0, attachment_count: sent.length });
             }
@@ -1256,6 +1258,7 @@ export function useConversationTurn({ harnessId, sessionId, target, onRan, onSes
   function stop() {
     const sid = sessionId ?? sidRef.current;
     if (!sid || stopping) return;
+    countAction('stop_task');
     setStopping(true);
     void cancelSession(sid).then((r) => {
       const terminal = ['cancelled', 'failed', 'error', 'done', 'completed', 'incomplete', 'max_turns', 'timeout'];

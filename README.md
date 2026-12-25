@@ -328,7 +328,7 @@ Power agentic features in your product with agent harnesses, including knowledge
 - **Your infrastructure.** One Docker deployment for the Console, Gateway, and Runner.
 - **Your credentials and state.** Provider keys, sessions, files, and workspaces stay under your control. Model requests still go to your configured provider.
 - **Real workspaces.** Native filesystem, shell, and Git workflows, with separate session workspaces.
-- **No Console product analytics.** Community Edition disables the Console analytics pipeline.
+- **Your choice on usage data.** An install can send us one summary of counts a day, with no names and no content. Nothing is counted or sent before an admin has answered a notice in the Console, and `DO_NOT_TRACK=1` turns it off. [See every field](docs/usage-data.md).
 
 <a id="community-packages"></a>
 

@@ -5,6 +5,7 @@ import { harnessFetch } from '@/lib/hfetch';
 import { gwHeaders } from '@/lib/harness';
 import { getSession } from '@/lib/auth';
 import { LOCAL_MEMBER } from '@/lib/edition';
+import { countAction } from './usage-data';
 
 export type Privilege = 'read' | 'write' | 'create' | 'delete';
 
@@ -150,7 +151,11 @@ export const connectProvider = (type: string, b: { baseUrl: string; apiKey: stri
 export const listMemories = (o: { counts?: boolean; q?: string; sort?: 'recent' } = {}) =>
   call<{ data: Memory[] }>('GET', `/v1/memories${q({ counts: o.counts === false ? 'false' : undefined, q: o.q?.trim() || undefined, sort: o.sort })}`).then((d) => d.data);
 export const getMemory = (id: string) => call<Memory>('GET', M(id));
-export const createMemory = (b: { name: string; description?: string; provider: string }) => call<Memory>('POST', '/v1/memories', b);
+export const createMemory = async (b: { name: string; description?: string; provider: string }): Promise<Memory> => {
+  const m = await call<Memory>('POST', '/v1/memories', b);
+  countAction('create_memory');
+  return m;
+};
 export const updateMemory = (id: string, b: { name?: string; description?: string }) => call<Memory>('PUT', M(id), b);
 export const deleteMemory = (id: string) => call<{ memories: string[] }>('DELETE', M(id));
 

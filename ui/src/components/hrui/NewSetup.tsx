@@ -45,6 +45,7 @@ import { Handoff } from './start/Handoff';
 import { tooShort } from './start/names';
 import { useHtml } from './Markup';
 import { useVoiceCalls } from './call/voiceCall';
+import { countStep } from '@/lib/usage-data';
 
 export interface NewSetupPre { job?: string; demo?: number }
 
@@ -117,6 +118,7 @@ export function NewSetup({ pre, onClose }: { pre?: NewSetupPre; onClose: () => v
   const [pos, setPos] = useState<{ style: CSSProperties; side: boolean } | null>(null);
 
   useEffect(() => () => { gone.current = true; }, []);
+  useEffect(() => { countStep('new_harness', 'page_opened'); }, []);
   // a demo's model, once the server's catalog has landed: its own when the harness runs it. It is read again on every
   // render and keeps following the demo until the person picks a model, so a catalog or an availability that lands after
   // the sheet settled on Auto still reaches it

@@ -20,6 +20,7 @@ import { isServiceEntry } from '../setup/settingsModel';
 import { McpSheet, addrKey, authFor, isHeaderRef, newMcpId, HEADER_REF, type McpSaveInput, type McpTarget } from '../mcp/McpSheet';
 import { AddToSheet, type AddResult, type AddTarget } from './AddToSheet';
 import { Markup } from '../Markup';
+import { countAction } from '@/lib/usage-data';
 
 interface Tool { key: string; name: string; url: string; on: boolean; by: { id: string; name: string; on: boolean }[]; first: McpServer }
 
@@ -124,7 +125,7 @@ export function ToolsTab({ setups, reload, failed = false, retry }: {
         const mid = newMcpId();
         const auth = await authFor(mid, m.token, undefined, m.url);
         await saveCustom({ ...h, mcpServers: [...(h.mcpServers || []), { id: mid, name: m.name, url: m.url, transport: 'http', enabled: true, ...(auth ? { auth } : {}) }] });
-        r.done.push(id);
+        r.done.push(id); countAction('add_tool_server');
       } catch { r.failed.push({ id, why: '' }); }
     }
     await reload();

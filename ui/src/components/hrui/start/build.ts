@@ -63,6 +63,7 @@ import { BuildRefused, readServerBuild, standOf, startServerBuild, type BuildRec
 import { DEMOS } from './demos';
 import { uniqName } from './names';
 import { loadRecording, recordedMark, templateOf, type RecordedRun } from './replay';
+import { countStep } from '@/lib/usage-data';
 
 export type BuildPhase = 'composing' | 'saving' | 'done' | 'failed';
 
@@ -255,6 +256,7 @@ export function startBuild(i: BuildInput): Build {
   keep(key, { at, input: i });
   const b = fromKept(readKept(key) as Kept);
   builds.set(key, b);
+  countStep('new_harness', 'build_started');
   emit();
   return b;
 }

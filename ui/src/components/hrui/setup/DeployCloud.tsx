@@ -19,6 +19,7 @@ import { listTargets, pollDeploySignIn, startDeploySignIn, statusOne, uploadOne,
 import { toast } from '../toast';
 import { CloudUploadSheet } from './CloudUploadSheet';
 import { plain } from './settingsModel';
+import { countAction } from '@/lib/usage-data';
 
 const UP_IC = <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M7 18a4.5 4.5 0 0 1-.9-8.9A6 6 0 0 1 17.6 8 4 4 0 0 1 17 18" /><path d="M12 12v8M9 15l3-3 3 3" /></svg>;
 const OK_IC = <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M7 18a4.5 4.5 0 0 1-.9-8.9A6 6 0 0 1 17.6 8 4 4 0 0 1 17 18H7z" /><path d="M9.5 13.5l2 2 3.5-3.5" /></svg>;
@@ -69,6 +70,7 @@ export function DeployCloud({ id, name, primary = false }: { id: string; name: s
       const r = await uploadOne(id, target);
       if (!alive.current) return;
       if (!r.ok) { toast(plain(new Error(r.error || ''), `${name} could not be deployed. Try again.`)); return; }
+      countAction('upload_to_cloud');
       setStatus({ ...r.status, open_url: r.open_url || r.status?.open_url || '' });
       toast(r.action === 'create' ? `${name} is deployed to HarnessRouter Cloud.` : `${name} is updated in HarnessRouter Cloud.`);
     } catch (e) {

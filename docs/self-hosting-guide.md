@@ -1245,10 +1245,13 @@ starter kits are the same; these are the parts that need a service a single box 
   if that address is blocked, so a strict network can block that host.
 - **Real workspaces.** Agents get bash, git, and a filesystem, their native environment, not a
   sandbox emulation.
-- **No Console product telemetry.** Product analytics are disabled in the Community Edition Console.
+- **Your choice on usage data.** An install can send one summary of counts a day, with no names and no
+  content, once an admin has answered a notice in the Console. `DO_NOT_TRACK=1` or `HR_USAGE_DATA=off`
+  turns it off, and `HR_USAGE_DATA=preview` writes it to the log instead. [Every field](usage-data.md).
 - **The same UHP contract as the hosted product.** Your application can use the shared protocol
   in either edition; deployment, authentication, and provider configuration differ.
-- **Actually self-contained.** No control plane to phone home to, no managed database.
+- **Actually self-contained.** No control plane and no managed database. Nothing we run can change or
+  control your install.
 
 ## The Unified Harness Protocol
 
@@ -1374,6 +1377,7 @@ docker build -t harnessrouter --build-arg WITH_BROWSER=1 .
 |---|---|---|
 | `HR_BACKING` | `local` | SQLite + files on `/data`. No external storage. |
 | `HR_IDENTITY_MODE` | `off` | One box, one owner; an accounts system would be ceremony with nothing behind it. |
+| `HR_USAGE_DATA` | unset | `off` turns usage data off, `preview` writes each summary to the log and sends nothing. Unset, the switch in the Console decides. `DO_NOT_TRACK=1` turns it off too. See [Usage data](usage-data.md). |
 | `HR_CREDIT_GATE` | `off` | Metering is a hosted concern. |
 | `POOL_MGMT_ENDPOINT` | `http://127.0.0.1:8081` | The runner is in this container. |
 | `HR_POOL_AUTH` | `none` | No cloud identity to present to a loopback runner. |
