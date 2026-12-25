@@ -26,6 +26,8 @@ export function replyFilePath(href: string | undefined, made: readonly string[] 
   if (!href) return null;
   let written = href;
   try { written = decodeURIComponent(href); } catch { /* a stray %: the link as written */ }
+  // `./src/index.ts` and `src/./index.ts` name `src/index.ts`.
+  written = written.replace(/(^|\/)(?:\.\/)+/g, '$1');
   if (!isWorkspaceHref(href)) {
     // Extensionless names are links only when the task actually produced that relative path.
     if (/^(?:[a-z][a-z0-9+.-]*:|[/?#])/i.test(written)) return null;
@@ -38,7 +40,11 @@ export function replyFilePath(href: string | undefined, made: readonly string[] 
     const base = path.split('/').pop() || path;
     const hit = made.find((f) => f === path) || made.find((f) => (f.split('/').pop() || f) === base);
     if (hit) path = hit;
-    else if (!made.some((f) => f.startsWith(path))) return '';
+    else {
+      // A folder, not just the start of a name: `index.ts` does not hold `index.tsx`.
+      const dir = path.replace(/\/+$/, '') + '/';
+      if (!made.some((f) => f.startsWith(dir))) return '';
+    }
   }
   return path;
 }
