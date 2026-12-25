@@ -197,6 +197,10 @@ describe.each(BROKEN)('while the list is %s', (_name, breakIt) => {
       expect(await r.text()).toContain('Try again in a moment.');
       expect(r.headers.get('set-cookie')).toBeNull();
     }
+    for (const r of asked.slice(0, 4)) {   // the gate's own answer, also where next.config.ts sets no headers
+      expect(r.headers.get('x-content-type-options')).toBe('nosniff');
+      expect(r.headers.get('content-security-policy')).toMatch(/^sandbox allow-scripts; .*frame-ancestors 'none'$/);
+    }
     expect(sent).toEqual([]);
     const call = await c.gate(req('/api/harness/v1/realtime/connect?token=t', cookie, { headers: { upgrade: 'websocket' } }));
     expect(call.headers.get('x-middleware-rewrite')).not.toContain('token');

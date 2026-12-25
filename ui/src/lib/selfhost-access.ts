@@ -6,6 +6,7 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { AUTH_DISABLED, SELF_HOSTED, SESSION_COOKIE, TRY_AGAIN, type SignedIn } from '@/lib/selfhost-auth';
 import { SIGNED_IN_PATH } from '@/lib/selfhost-gate';
+import { relayContentSecurityPolicy } from '@/lib/public-artifact-response';
 
 // Static assets shipped IN the image: brand marks, icons, fonts. They are public by
 // construction — baked into a published container and containing no user data — so gating them
@@ -103,7 +104,9 @@ export async function refusal(req: NextRequest, signedIn: (cookie: string | unde
 
 /** The sign-in could not be checked just now. The cookie stays, so the same request works once it can be. */
 function tryAgain(path: string): NextResponse {
-  const headers = { 'cache-control': 'no-store', 'retry-after': '5' };
+  const headers = { 'cache-control': 'no-store', 'retry-after': '5',
+    'x-content-type-options': 'nosniff',   // these two as on every answer of the relays, which next.config.ts leaves out
+    'content-security-policy': relayContentSecurityPolicy(null, 'application/json') };
   if (path.startsWith('/api/')) return NextResponse.json({ detail: TRY_AGAIN }, { status: 503, headers });
   return new NextResponse(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><meta name="color-scheme" content="light dark"><title>HarnessRouter</title><p style="font:16px system-ui;text-align:center;margin:20vh 24px">${TRY_AGAIN}</p>`,
     { status: 503, headers: { ...headers, 'content-type': 'text/html; charset=utf-8' } });
