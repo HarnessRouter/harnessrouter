@@ -45,6 +45,16 @@ MCP_TOOLS = [{"name": "github__list_pull_requests", "description": "Open pull re
               "inputSchema": {"type": "object", "properties": {"state": {"type": "string"}}}}]
 
 
+@pytest.fixture(autouse=True)
+def _no_skills_of_the_image(tmp_path, monkeypatch):
+    """The image's own skills are whatever the machine has in its folder. Here it has none, wherever the tests run."""
+    monkeypatch.setattr(gw, "_BUILTIN_SKILLS_DIR", str(tmp_path / "no-built-in-skills"))
+    read = gw._builtin_skills           # some tests put their own in its place
+    read.cache_clear()
+    yield
+    read.cache_clear()
+
+
 class _Req:
     def __init__(self, headers=None, path="/", method="POST"):
         self.headers, self.method = headers or {}, method
