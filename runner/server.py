@@ -79,6 +79,7 @@ import struct
 import collections
 import threading
 import time
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -3195,29 +3196,68 @@ def _adopt_into(ws: str, sub: str) -> None:
             pass
 
 
-def _write_input_files(cwd: str, files: list[dict] | None) -> list[str]:
-    """Write caller-attached input files (base64) into the workspace so the agent can read them."""
+# An attachment that is not put in the workspace (_write_input_files): the turn goes on without it, the person reads the
+# first of these in the reply, the agent the second before the message, whose own line names every file as saved.
+ATTACHMENT_NOT_PLACED_WORDS = "Not every attached file could be put in place in this task's files. The agent works without: "
+ATTACHMENT_NOT_PLACED_FOR_AGENT = "Attached, but not saved in your working directory, whatever the line after this one says: "
+
+
+def _attachment_names(names: list[str]) -> str:
+    """The files' names as a sentence can carry them: each on one line, as code, without characters that show as nothing."""
+    out = []
+    for n in names:
+        shown = "".join(c for c in " ".join(n.split()) if unicodedata.category(c)[0] != "C").replace("`", "'").strip()
+        out.append(f"`{shown}`" if shown else "a file without a name")
+    return ", ".join(dict.fromkeys(out))
+
+
+def _in_repository_folder(cwd: str, name: str, dest: pathlib.Path) -> bool:
+    """Whether an attachment's first path part is .git, in any case of letters: as it is spelled, or where it leads."""
+    spelled = os.path.normpath(name.lstrip("/")).split("/")[0]
+    return ".git" in (spelled.lower(), *(p.lower() for p in dest.relative_to(pathlib.Path(cwd).resolve()).parts[:1]))
+
+
+def _write_input_files(cwd: str, files: list[dict] | None,
+                       not_placed: list[str] | None = None) -> list[str]:
+    """Write caller-attached input files (base64) into the workspace so the agent can read them. `not_placed` is
+    given the name of each file that was left out."""
     written: list[str] = []
+    kinds: dict[str, int] = {}
+
+    def left_out(name, why: str) -> None:
+        kinds[why] = kinds.get(why, 0) + 1
+        if not_placed is not None:
+            not_placed.append(str(name or ""))
+
     for f in (files or []):
         name = (f or {}).get("filename")
         b64 = (f or {}).get("content_b64")
         if not name or b64 is None:
-            continue
-        dest = _safe_join(cwd, name)
-        if dest is None:
-            continue
-        # Never into the runner's own folder, however it is spelled (the path is resolved, so a link
-        # to it is caught too): the bases keep their sessions there, and the realtime base replays
-        # .harness/realtime/<session>/items.json as the conversation. An attachment is a workspace
-        # file, not the agent's machinery.
-        if dest.relative_to(pathlib.Path(cwd).resolve()).parts[:1] == (".harness",):
+            left_out(name, "incomplete")
             continue
         try:
+            dest = _safe_join(cwd, name)
+            if dest is None:
+                left_out(name, "outside")
+                continue
+            if _in_repository_folder(cwd, name, dest):    # the task's own repository is not a place for an attachment
+                left_out(name, "repository")
+                continue
+            # Never into the runner's own folder, however it is spelled (the path is resolved, so a link
+            # to it is caught too): the bases keep their sessions there, and the realtime base replays
+            # .harness/realtime/<session>/items.json as the conversation. An attachment is a workspace
+            # file, not the agent's machinery.
+            if dest.relative_to(pathlib.Path(cwd).resolve()).parts[:1] == (".harness",):
+                left_out(name, "runner")
+                continue
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_bytes(base64.b64decode(b64))
             written.append(name)
-        except Exception:  # noqa: BLE001
-            continue
+        except Exception as e:  # noqa: BLE001 — left out, said (not_placed) and counted; the turn goes on
+            left_out(name, type(e).__name__)
+    if kinds:
+        print(f"[attachments] {sum(kinds.values())} attached file(s) not put in the workspace: "
+              + " ".join(f"{k}={n}" for k, n in sorted(kinds.items())), flush=True)
     return written
 
 
@@ -24054,7 +24094,10 @@ def _start_turn(req: TurnReq, identifier: str = "") -> dict:
     fs_uid = _session_uid(cwd)
     with _fs_as(fs_uid):
         _remove_stale_sa_file(cwd, _ws(identifier))
-        input_files = _write_input_files(cwd, req.files)   # land caller-attached files in the workspace pre-run
+        files_not_placed: list[str] = []
+        input_files = _write_input_files(cwd, req.files, files_not_placed)   # land caller-attached files in the workspace pre-run
+        if files_not_placed:
+            req.prompt = f"[{ATTACHMENT_NOT_PLACED_FOR_AGENT}{_attachment_names(files_not_placed)}]\n\n{req.prompt or ''}"
         try:
             _collected_at_turn_start(_ws(identifier))
         except Exception as e:  # noqa: BLE001 — the cursor is collection's; a turn never waits on it
@@ -24585,6 +24628,9 @@ def _start_turn(req: TurnReq, identifier: str = "") -> dict:
         if own_doc.get("note"):
             _turns[turn_id]["events"].append({"type": "system", "subtype": "notice", "_ts": time.time(),
                                               "text": own_doc["note"]})
+        if files_not_placed:   # an attachment was left out (_write_input_files): said, and the turn goes on
+            _turns[turn_id]["events"].append({"type": "system", "subtype": "notice", "_ts": time.time(),
+                                              "text": ATTACHMENT_NOT_PLACED_WORDS + _attachment_names(files_not_placed)})
         if key:
             _turn_by_key[dk] = turn_id
     if use_appserver:
