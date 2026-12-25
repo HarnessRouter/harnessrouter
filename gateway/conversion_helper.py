@@ -66,14 +66,24 @@ def _film_seconds() -> int:
         return 1800
 
 
+def _ffmpeg_memory(least: int) -> int:
+    """The memory a job of ffmpeg's may use: `least`, or what the owner lets one ffmpeg take (HR_MEDIA_FFMPEG_MAX_BYTES) where
+    that is more."""
+    raw = os.environ.get("HR_MEDIA_FFMPEG_MAX_BYTES", "").strip()
+    return max(least, int(raw)) if raw.isascii() and raw.isdigit() else least
+
+
 # A job: the time it may take as a whole (each program in it has its own, shorter one), the largest file it may write,
 # and the file it leaves. `folder`: bytes it may add to its folder in all, beside the files it was given: room for one result
-# at its largest and for what LibreOffice puts there. `memory`: bytes all its processes may use together, or 0 for no limit.
+# at its largest and for what LibreOffice puts there. `memory`: bytes all its processes may use together, or 0 for no limit. It is
+# looked at four times a second, so it ends a job that keeps growing and is no wall. Measured with two threads: a 100 MB presentation
+# 322 MB, measuring 16 MB, a 1080p frame 76 MB, a 1080p film 584 to 882 MB; 4K has four times the pixels of 1080p.
 JOBS = {
-    "office_pdf": {"seconds": 150, "file": 1 << 30, "folder": 2 << 30, "result": "in0.pdf", "memory": 0},
-    "measure": {"seconds": 90, "file": 1 << 20, "folder": 1 << 26, "result": None, "memory": 0},
-    "frame": {"seconds": 210, "file": 1 << 28, "folder": 1 << 29, "result": "frame.jpg", "memory": 0},
-    "film": {"seconds": _film_seconds() + 900, "file": 8 << 30, "folder": 9 << 30, "result": "film.mp4", "memory": 0},
+    "office_pdf": {"seconds": 150, "file": 1 << 30, "folder": 2 << 30, "result": "in0.pdf", "memory": 4 << 30},
+    "measure": {"seconds": 90, "file": 1 << 20, "folder": 1 << 26, "result": None, "memory": 1 << 30},
+    "frame": {"seconds": 210, "file": 1 << 28, "folder": 1 << 29, "result": "frame.jpg", "memory": _ffmpeg_memory(2 << 30)},
+    "film": {"seconds": _film_seconds() + 900, "file": 8 << 30, "folder": 9 << 30, "result": "film.mp4",
+             "memory": _ffmpeg_memory(6 << 30)},
 }
 WORD = re.compile(r"[a-z0-9]{1,8}")
 SIZE = re.compile(r"[1-9][0-9]{0,4}x[1-9][0-9]{0,4}")

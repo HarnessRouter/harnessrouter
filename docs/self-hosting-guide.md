@@ -666,8 +666,9 @@ To add what is missing, give the harness an [environment](#environments): Python
 through `HR_BROWSER_CDP_URL`. The agent CLIs themselves are installed onto the volume on the first start, and
 `HR_BACKENDS` chooses which.
 
-**CPU, memory and disk.** HarnessRouter sets no CPU or memory limit of its own. Every task shares what the container
-is given, and a container gets the whole machine unless `docker run` limits it (`--cpus`, `--memory`). Disk is the
+**CPU, memory and disk.** HarnessRouter sets no CPU or memory limit of its own for a task. Converting a file
+is stopped when it uses too much memory: 4 GiB for an office document's preview, 6 GiB for a film. Every task shares
+what the container is given, and a container gets the whole machine unless `docker run` limits it (`--cpus`, `--memory`). Disk is the
 `/data` volume's. Tasks run one per CPU core at once (at least two), and the rest wait their turn; set
 `HARNESS_GLOBAL_CONCURRENCY` to change the number. A process may hold 1,024 open files.
 

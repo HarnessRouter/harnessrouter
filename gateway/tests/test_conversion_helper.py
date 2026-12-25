@@ -244,6 +244,19 @@ def test_every_job_has_room_for_its_result():
     assert all(j["folder"] > j["file"] for j in ch.JOBS.values())
 
 
+def test_every_job_has_a_memory_limit_well_over_what_it_was_measured_to_use():
+    measured = {"office_pdf": 322, "measure": 16, "frame": 4 * 76, "film": 4 * 882}      # MB; a frame's and a film's for 4K
+    assert set(measured) == set(ch.JOBS) and all(ch.JOBS[k]["memory"] > 1.5 * (mb << 20) for k, mb in measured.items())
+
+
+@pytest.mark.parametrize("owner, is_", [(None, 100), ("", 100), ("50", 100), ("200", 200), (" 200 ", 200), ("2 GiB", 100), ("-5", 100)])
+def test_what_the_owner_lets_one_ffmpeg_take_is_never_cut_short(monkeypatch, owner, is_):
+    monkeypatch.delenv("HR_MEDIA_FFMPEG_MAX_BYTES", raising=False)
+    if owner is not None:
+        monkeypatch.setenv("HR_MEDIA_FFMPEG_MAX_BYTES", owner)
+    assert ch._ffmpeg_memory(100) == is_
+
+
 def test_a_file_that_is_not_plain_or_too_large_is_not_taken(helper, clip, tmp_path, monkeypatch):
     helper.job("say({'info':{'seconds':1}})")
     r, w = os.pipe()
