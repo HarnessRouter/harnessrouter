@@ -249,6 +249,7 @@ pause = asyncio.sleep                                # the pace's wait (tests pa
 claim_pause = asyncio.sleep                          # the wait for the claim, a little at a time
 UPSTREAM_CLAIM_S = 30            # the most a claim on a call's credential count is held, should its holder die
 MINT_CLAIM_S = 60                # the most a claim on a call's minting -> live commit is held, should its holder die
+MINT_WRITE_S = 30                # the most a start that broke off waits, under that claim, for its write of "live" to end
 # Dollars per million tokens, OpenAI's published Standard prices for gpt-realtime-2.1 (re-read 2026-12-02): what a
 # relayed call is billed by, from the usage the provider reports for each turn. Text in 4.00, cached 0.40, out 24.00;
 # audio in 32.00, cached 0.40, out 64.00; image in 5.00, cached 0.50. Azure's Global meters are the same figures.
@@ -2382,11 +2383,12 @@ class Service:
 
     async def _broken_off(self, sid: str, ref: dict, writing: asyncio.Future | None) -> None:
         """The request ended while its call was being marked live: nobody has its credential, so it is ended, and closed
-        on its record with nothing to bill, whether or not that write went through (it is let finish first)."""
+        on its record with nothing to bill, whether or not that write went through (it is let finish first, for
+        MINT_WRITE_S at most: one that lands later still is ended by the sweep at the call's limit)."""
         await self._end_minted(sid, ref)
         if writing is not None:
-            await asyncio.wait([writing])
-            if not writing.cancelled():
+            await asyncio.wait([writing], timeout=MINT_WRITE_S)
+            if writing.done() and not writing.cancelled():
                 writing.exception()                    # said by the request already
         cur = await self._read_mint(sid)
         if cur and str(cur.get("status")) in ("minting", LIVE):

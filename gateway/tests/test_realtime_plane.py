@@ -846,3 +846,30 @@ def test_a_call_whose_request_breaks_off_while_it_is_marked_live_is_closed_and_n
     assert f"realtime-mint::{sid}" not in w.locks
     w.now[0] = T0 + 600.0
     assert asyncio.run(w.svc.sweep()) == 0 and w.posted == []
+
+
+def test_a_broken_off_start_waits_only_so_long_for_its_write(w, monkeypatch):
+    assert rp.MINT_WRITE_S < rp.MINT_CLAIM_S
+    monkeypatch.setattr(rp, "MINT_WRITE_S", 0.02)
+    ended, real_put = _track_end(w, monkeypatch), w.svc.ports.put
+
+    async def run():
+        reached, never = asyncio.Event(), asyncio.Event()
+
+        async def put(sid, props):
+            if props.get("status") == rp.LIVE:
+                reached.set()
+                await never.wait()
+            return await real_put(sid, props)
+
+        w.svc.ports.put = put
+        task = asyncio.create_task(w.svc.create(P, HID, HV, rp.SessionBody(max_minutes=5)))
+        await reached.wait()
+        task.cancel()
+        done, _ = await asyncio.wait([task], timeout=5)
+        assert done and task.cancelled()
+
+    asyncio.run(run())
+    (sid, rec), = w.records.items()
+    assert len(ended) == 1 and (rec["status"], rec["rt_open"], rec["rt_billed_by"]) == ("failed", "0", "none")
+    assert f"realtime-mint::{sid}" not in w.locks
