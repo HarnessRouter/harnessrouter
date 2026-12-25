@@ -77,13 +77,13 @@ def _ffmpeg_memory(least: int) -> int:
 # and the file it leaves. `folder`: bytes it may add to its folder in all, beside the files it was given: room for one result
 # at its largest and for what LibreOffice puts there. `memory`: bytes all its processes may use together, or 0 for no limit. It is
 # looked at four times a second, so it ends a job that keeps growing and is no wall. Measured with two threads: a 100 MB presentation
-# 322 MB, measuring 16 MB, a 1080p frame 76 MB, a 1080p film 584 to 882 MB; 4K has four times the pixels of 1080p.
+# 322 MB, measuring 16 MB, a 1080p frame 76 MB; 4K has four times the pixels. A film has no limit here: its ffmpeg reads all its shots at
+# once, so what it needs grows with their number (1080p: 584 MB for four, 882 MB for six), and the owner's setting for one ffmpeg holds.
 JOBS = {
     "office_pdf": {"seconds": 150, "file": 1 << 30, "folder": 2 << 30, "result": "in0.pdf", "memory": 4 << 30},
     "measure": {"seconds": 90, "file": 1 << 20, "folder": 1 << 26, "result": None, "memory": 1 << 30},
     "frame": {"seconds": 210, "file": 1 << 28, "folder": 1 << 29, "result": "frame.jpg", "memory": _ffmpeg_memory(2 << 30)},
-    "film": {"seconds": _film_seconds() + 900, "file": 8 << 30, "folder": 9 << 30, "result": "film.mp4",
-             "memory": _ffmpeg_memory(6 << 30)},
+    "film": {"seconds": _film_seconds() + 900, "file": 8 << 30, "folder": 9 << 30, "result": "film.mp4", "memory": 0},
 }
 WORD = re.compile(r"[a-z0-9]{1,8}")
 SIZE = re.compile(r"[1-9][0-9]{0,4}x[1-9][0-9]{0,4}")

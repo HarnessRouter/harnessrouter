@@ -55,8 +55,8 @@ frames of its own:
 | `HR_MEDIA_FFMPEG_THREADS` | the container's CPU limit; 2 when it has none | Threads for each clip, the filters and the encoder. A larger number is faster on a large machine and takes more memory. |
 | `HR_MEDIA_FFMPEG_MAX_BYTES` | no limit on address space | The most address space one ffmpeg may take, in bytes. A film that needs more is refused with a sentence, and the gateway stays up. `2147483648` leaves room for six shots at 1080p. |
 
-In the image, a film may also use 6 GiB of memory and reading a frame 2 GiB; one that goes on growing past that is stopped,
-and the gateway stays up. A larger `HR_MEDIA_FFMPEG_MAX_BYTES` raises both.
+A film's memory grows with the number of its shots, and only this setting limits it. In the image, reading one frame is also
+stopped at 2 GiB of memory; a larger `HR_MEDIA_FFMPEG_MAX_BYTES` raises that.
 
 Every file ffmpeg opens is a local one: a file that names an address to fetch from (a playlist kept as a clip) is not
 followed.

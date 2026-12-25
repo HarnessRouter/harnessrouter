@@ -244,9 +244,10 @@ def test_every_job_has_room_for_its_result():
     assert all(j["folder"] > j["file"] for j in ch.JOBS.values())
 
 
-def test_every_job_has_a_memory_limit_well_over_what_it_was_measured_to_use():
-    measured = {"office_pdf": 322, "measure": 16, "frame": 4 * 76, "film": 4 * 882}      # MB; a frame's and a film's for 4K
-    assert set(measured) == set(ch.JOBS) and all(ch.JOBS[k]["memory"] > 1.5 * (mb << 20) for k, mb in measured.items())
+def test_a_memory_limit_is_well_over_what_the_job_was_measured_to_use_and_a_film_has_none():
+    measured = {"office_pdf": 322, "measure": 16, "frame": 4 * 76}                       # MB; a frame's for 4K
+    assert {k for k, j in ch.JOBS.items() if j["memory"]} == set(measured)               # a film's need grows with its shots
+    assert all(ch.JOBS[k]["memory"] > 3 * (mb << 20) for k, mb in measured.items())
 
 
 @pytest.mark.parametrize("owner, is_", [(None, 100), ("", 100), ("50", 100), ("200", 200), (" 200 ", 200), ("2 GiB", 100), ("-5", 100)])
