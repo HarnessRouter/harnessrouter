@@ -33,8 +33,9 @@ def task(tmp_path, monkeypatch):
     run = subprocess.run
 
     class Task:
-        client = TestClient(server.app)
+        client = TestClient(server.app, raise_server_exceptions=False)
         fails: tuple = ()
+        raises: tuple = ()
         others_folder = False           # as on a mounted volume: the folder is another user's than the runner's
 
         def checkpoint(self) -> str:
@@ -57,6 +58,8 @@ def task(tmp_path, monkeypatch):
     t = Task()
 
     def ran(args, **kw):
+        if args[:1] == ["git"] and any(f in " ".join(args) for f in t.raises):
+            raise FileNotFoundError(2, "No such file or directory", "git")
         if args[:1] == ["git"] and any(f in args for f in t.fails):
             words = "fatal: Unable to create '/w/.git/index.lock': File exists."
             return subprocess.CompletedProcess(args, 128, "" if kw.get("text") else b"", words if kw.get("text") else words.encode())
@@ -173,3 +176,10 @@ def test_with_a_user_per_session_the_owner_is_still_checked(task, monkeypatch):
     monkeypatch.setattr(server, "_session_uid", lambda ws: None)
     r = server._git(str(task.ws), "status", "--porcelain")
     assert r.returncode and "dubious ownership" in r.stderr
+
+
+@pytest.mark.parametrize("step", ["add -A", "commit -q", "rev-parse HEAD"])
+def test_a_git_that_cannot_be_started_loses_no_file(task, step):
+    (task.ws / "new.txt").write_text("made\n")
+    task.raises = (step,)
+    assert task.checkpoint() == ""

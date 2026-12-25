@@ -2829,24 +2829,31 @@ def _git_without_commit(ws: str) -> list[bytes]:
 
 
 def _git_keep(ws: str, message: str) -> str:
-    """Commit the workspace as it stands: the commit's id, or "" when `add` or `commit` failed, because the commit then on
-    HEAD lacks what is new. A repository without a commit is left out by its path; it is recorded once it has one."""
-    step, r = "add", _git(ws, *_GIT_ADD_ALL, raw=True)
-    if r.returncode:
-        left = _git_without_commit(ws)
-        if left:
-            print(f"[git] {len(left)} folder(s) left out, each a repository without a commit "
-                  f"({_git_keep_counted('left out', len(left))} since the start)", flush=True)
-            paths = [*(a.encode() for a in _GIT_ADD_ALL[3:]), *(b":(exclude,top,literal)" + p for p in left)]
-            r = _git(ws, "add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul", stdin=b"\0".join(paths), raw=True)
-    if not r.returncode:
-        step, r = "commit", _git(ws, "commit", "-q", "-m", message, "--allow-empty", raw=True)
-    if not r.returncode:
-        step, r = "rev-parse", _git(ws, "rev-parse", "HEAD", raw=True)
-        head = r.stdout.decode(errors="replace").strip()
-        if not r.returncode and re.fullmatch(r"[0-9a-f]{40}", head):
-            return head
-    said = r.stderr.decode(errors="replace")            # it can name the workspace's files: only its kind is logged
+    """Commit the workspace as it stands: the commit's id, or "" when git could not take everything in, because the commit
+    then on HEAD lacks what is new. A repository without a commit is left out by its path; it is recorded once it has one.
+    Never raises: a checkpoint keeps the files whatever git says."""
+    step, said = "add", ""
+    try:
+        r = _git(ws, *_GIT_ADD_ALL, raw=True)
+        if r.returncode:
+            left = _git_without_commit(ws)
+            if left:
+                print(f"[git] {len(left)} folder(s) left out, each a repository without a commit "
+                      f"({_git_keep_counted('left out', len(left))} since the start)", flush=True)
+                paths = [*(a.encode() for a in _GIT_ADD_ALL[3:]), *(b":(exclude,top,literal)" + p for p in left)]
+                r = _git(ws, "add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul", stdin=b"\0".join(paths), raw=True)
+        if not r.returncode:
+            step, r = "commit", _git(ws, "commit", "-q", "-m", message, "--allow-empty", raw=True)
+        if not r.returncode:
+            step = "rev-parse"
+            r = _git(ws, "rev-parse", "HEAD")
+            head = r.stdout.strip()
+            if not r.returncode and re.fullmatch(r"[0-9a-f]{40}", head):
+                return head
+        said = r.stderr if isinstance(r.stderr, str) else r.stderr.decode(errors="replace")
+    except Exception as e:  # noqa: BLE001 (the files are kept without it)
+        said = type(e).__name__
+    # git's words can name the workspace's files: only their kind is logged
     why = next((w for k, w in _GIT_KEEP_WHY if k in said), "other")
     print(f"[git] the workspace was not committed: {step} failed, {why} ({_git_keep_counted('failed')} since the start)",
           flush=True)
