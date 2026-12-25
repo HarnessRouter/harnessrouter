@@ -5570,8 +5570,11 @@ _PROVIDER_MODEL_REFUSED_RE = re.compile(r"model_not_found|model_not_allowed|mode
                                         r"not enabled|access denied|permission denied|does not exist or you do not have access)", re.I)
 # "retry after 20s", "Retry-After: 20", "try again in 1.5s", "please retry in 20 seconds", "try again in 120ms",
 # and a longer wait in hours, minutes and seconds, as OpenAI writes it: "Please try again in 7m12s."
-_PROVIDER_RETRY_AFTER_RE = re.compile(r"(?:retry[ _-]?after|(?:try again|retry) in)\W{0,3}(?:(\d+)h)?(?:(\d+)m)?"
-                                      r"(\d+(?:\.\d+)?)\s*(ms|milliseconds?|s|secs?|seconds?|m|mins?|minutes?)?\b", re.I)
+_DURATION_UNITS = r"milliseconds?|ms|hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s"
+_PROVIDER_RETRY_AFTER_RE = re.compile(r"(?:retry[ _-]?after|(?:try again|retry) in)\W{0,3}"
+                                      rf"((?:\d+(?:\.\d+)?\s*(?:{_DURATION_UNITS})(?![a-z])\s*){{1,4}}|\d+(?:\.\d+)?(?!\w))",
+                                      re.I)
+_DURATION_PART_RE = re.compile(rf"(\d+(?:\.\d+)?)\s*(?:({_DURATION_UNITS})(?![a-z]))?", re.I)
 # What each one is called in a failed response's error.detail.reason, and whether running the task again can succeed.
 _PROVIDER_FAILURE_REASONS = {"refused": ("provider_key_refused", False), "model": ("provider_model_refused", False),
                              "quota": ("provider_quota_exhausted", False), "rate_limit": ("provider_rate_limited", True)}
@@ -5620,9 +5623,12 @@ def _provider_retry_after(err: str) -> float | None:
     m = _PROVIDER_RETRY_AFTER_RE.search((err or "").split("\n", 1)[0])
     if not m:
         return None
-    h, mn, n, unit = m.group(1), m.group(2), float(m.group(3)), (m.group(4) or "s").lower()
-    n = n / 1000 if unit.startswith("ms") or unit.startswith("milli") else n * 60 if unit.startswith("m") else n
-    return int(h or 0) * 3600 + int(mn or 0) * 60 + n
+    total = 0.0
+    for part in _DURATION_PART_RE.finditer(m.group(1)):
+        n, unit = float(part.group(1)), (part.group(2) or "s").lower()
+        total += (n / 1000 if unit.startswith(("ms", "milli")) else n * 3600 if unit.startswith("h")
+                  else n * 60 if unit.startswith("m") else n)
+    return round(total, 3)
 
 
 def _provider_failure_detail(err: str, kind: str = "", extra: dict | None = None) -> dict:
