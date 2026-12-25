@@ -643,6 +643,75 @@ describe('a page opened in the middle of an answer', () => {
       await send(sid, says(2, 'm2', 'word9 '));
       expect(words(sid)).toEqual(upTo(9));
     });
+    // the new count's start, from a server that sends one, and its words `a` to `b`
+    const created = (a: number, b: number) => [{ type: 'response.created', sequence_number: 0 }, ...Array.from({ length: b - a + 1 }, (_, i) => says(i + 1, 'm2', `word${a + i} `))];
+    test.each([false, true])('the feed connects again with the new count alone and its response.created (the turn’s start first: %s)', async (start) => {
+      const sid = await followed(6);
+      await all(sid, count('m2', 7, 8));
+      mockChat.load.mockResolvedValue(running(8));
+      if (start) await send(sid, { type: 'harness.turn.started' }, true);
+      await all(sid, created(7, 18), true);
+      await tick(50);
+      expect(words(sid)).toEqual(upTo(18));
+      mockChat.load.mockResolvedValue(whole(20));             // 19 and 20 did not reach this page
+      await end(sid, 13);
+      await tick(2500);
+      expect(words(sid)).toEqual(upTo(20));
+    });
+    test('the same with a text piece as its number 0: what was said while the feed was down is there at once', async () => {
+      const sid = await followed(6);
+      await all(sid, count('m2', 7, 8));
+      mockChat.load.mockResolvedValue(running(8));
+      await send(sid, { type: 'harness.turn.started' }, true);
+      await all(sid, [says(0, 'm2', 'word7 '), says(1, 'm2', 'word8 '), says(2, 'm2', 'word9 ')], true);
+      await tick(50);
+      expect(words(sid)).toEqual(upTo(9));
+    });
+    describe('in a tab that was open before the turn began', () => {
+      const go = (sid: string, e: object, replay = false) => send(sid, e, replay, 'r2');
+      async function watching() {
+        const sid = sidNew();
+        mockChat.load.mockResolvedValue(record([turn()]));
+        await render(<><Bus harness="h1" /><Conv sid={sid} /></>);
+        await go(sid, { type: 'harness.turn.started', user_text: 'next' });
+        for (let n = 1; n <= 6; n++) await go(sid, word(n));
+        expect(words(sid)).toEqual(upTo(6));
+        return sid;
+      }
+      async function ended(sid: string, n: number, to: number) {
+        mockChat.load.mockResolvedValue(record([turn(), turn({ id: 'r2', user: 'next', assistant: said(1, to), elapsed: 9 })]));
+        await go(sid, { type: 'response.completed', sequence_number: n, response: {} });
+        await tick(2500);
+        expect(words(sid)).toEqual(upTo(to));
+      }
+      test('the feed connects again with a later count alone: the record’s answer once it has ended', async () => {
+        const sid = await watching();
+        await go(sid, { type: 'harness.turn.started' }, true);
+        for (const e of created(8, 18)) await go(sid, e, true);
+        await tick(50);
+        expect(words(sid)).toEqual([...upTo(6), ...upTo(18).slice(7)]);
+        await ended(sid, 12, 18);
+      });
+      test('the feed connects again, and then another server takes over: the record’s answer once it has ended', async () => {
+        const sid = await watching();
+        await go(sid, { type: 'harness.turn.started' }, true);
+        for (const e of [{ type: 'response.created', sequence_number: 0 }, { type: 'response.in_progress', sequence_number: 1 }, ...upTo(6).map(word)]) await go(sid, e, true);
+        await tick(50);
+        for (const e of count('m2', 8, 9)) await go(sid, e);
+        expect(words(sid)).toEqual([...upTo(6), 8, 9]);
+        await ended(sid, 4, 9);
+      });
+    });
+    test('the page is opened after it, and the feed has the new count alone', async () => {
+      const { sid, give } = await open();
+      await give(running(8));
+      await send(sid, { type: 'harness.turn.started' }, true);
+      await all(sid, created(7, 18), true);
+      await tick(50);
+      expect(words(sid)).toEqual(upTo(18));
+      await send(sid, says(13, 'm2', 'word19 '));
+      expect(words(sid)).toEqual(upTo(19));
+    });
     test('the feed connects again after it', async () => {
       const sid = await followed(6);
       await all(sid, count('m2', 7, 8));

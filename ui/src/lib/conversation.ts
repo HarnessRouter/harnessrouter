@@ -472,7 +472,7 @@ function followJoined(sid: string, rid: string, ev: Record<string, unknown>, rep
   if (!j || j.rid !== rid) return false;
   const n = ev.sequence_number;
   if (typeof n === 'number') {
-    if (n === 0 && j.again) _joined.set(sid, j = freshJoined(rid));   // all of it again, from the start
+    if (n === 0 && j.again && ev.type === 'response.created') _joined.set(sid, j = freshJoined(rid));   // all of it again, from the start
     else if (n < j.next) {
       if (n > 0 && j.taken[n] === sameAs(ev)) return true;            // a piece taken already
       j = { ...freshJoined(rid), next: n, before: wholeJoined(j) };   // another count has begun
@@ -545,8 +545,12 @@ function drawJoined(sid: string): boolean {
   const j = _joined.get(sid);
   let shown = false;
   if (j) busAppend(sid, (a) => {
+    // What the feed sent does not begin as the answer does: it is a later count alone, and goes after what is there.
+    const begins = bare(saidIn(a)), sent = bare(saidIn(j.a)).slice(0, j.ends.find((x) => x > 0) ?? 0);
+    const later = !j.before && !!begins && !begins.startsWith(sent.slice(0, begins.length));
+    if (later) _gapped.add(sid);
     // the record knew more of what was said before the new count: that goes on from the record's text
-    if (j.before && drawn(wholeJoined(j)) < drawn(a)) j.before = { ...a };
+    if (later || (j.before && drawn(wholeJoined(j)) < drawn(a))) j.before = { ...a };
     const w = wholeJoined(j);
     if (drawn(w) >= drawn(a)) { shown = true; a.blocks = w.blocks; a.files = w.files.reduce(withFile, a.files); }
   });
@@ -620,7 +624,7 @@ function applyBusEvent(sid: string, responseId: string, ev: Record<string, unkno
   if (FEED_ENDS.has(t)) {
     // Followed to its end without a hole, the answer stays as it stands, each step where it was taken: the record keeps
     // the steps apart from the text and would put them first.
-    if (joined && drawJoined(sid) && due) { _gapped.delete(sid); _followed.add(sid); }
+    if (joined && drawJoined(sid) && due && !_joined.get(sid)?.before) { _gapped.delete(sid); _followed.add(sid); }
     _joined.delete(sid);
   }
   switch (t) {
