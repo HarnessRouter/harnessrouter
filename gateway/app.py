@@ -31239,7 +31239,13 @@ async def launch_kit(kit_id: str, request: Request, body_in: KitLaunchBody | Non
         # after this the harness is the kit's, and its variables are only the person's to change.
         own = _parse_env(target.get("env"))
         brought = {k: v for k, v in _kit_launch_env(kit).items() if k not in own}
-        moved = {"env": json.dumps(_env_clean({**own, **brought}))} if brought else {}
+        if brought and len(own) + len(brought) > _ENV_MAX:
+            raise uhp_error(400, "too_many_env", f"This Harness has {len(own)} variables of its own and the '{kit_id}' kit brings "
+                                                 f"{len(brought)} more; a Harness takes at most {_ENV_MAX}. Remove "
+                                                 f"{len(own) + len(brought) - _ENV_MAX} of its variables, or add the kit as a "
+                                                 "new Harness.", "env")
+        # the person's own were checked when they were saved: they stay as they are
+        moved = {"env": json.dumps({**own, **brought})} if brought else {}
         now0 = str(int(time.time() * 1000))
         if existing:
             await _vg_upsert("Harness", str(existing["id"]), {"kit": "", "updated_at": now0})
