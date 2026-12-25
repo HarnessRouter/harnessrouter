@@ -300,8 +300,8 @@ def test_nothing_of_a_job_is_left_when_its_result_is_taken(helper, how):
 @pytest.mark.parametrize("how", ["its own", "shared", "in two processes"])
 def test_a_job_over_its_memory_is_ended(helper, monkeypatch, how):
     monkeypatch.setitem(ch.JOBS, "measure", {**ch.JOBS["measure"], "memory": 200 << 20, "seconds": 20})
-    take = {"its own": "x=b'1'*(300<<20)", "shared": "import mmap;x=mmap.mmap(-1,300<<20);x.write(b'1'*(300<<20))",
-            "in two processes": "os.fork();x=b'1'*(150<<20)"}[how]
+    take = {"its own": "x=b'1'*(300<<20)", "shared": "import mmap;x=mmap.mmap(-1,300<<20);[x.write(b'1'*(1<<20)) for _ in range(300)]",
+            "in two processes": "os.fork();x=b'1'*(150<<20)"}[how]      # shared: in pieces, or its source alone is over
     helper.job(f"{take}\nsay({{'info':{{'seconds':1}}}});time.sleep(60)")
     with pytest.raises(ch.NotDone) as e:
         as_user(PRODUCT, lambda: ch.ask("measure", [helper.clip], {}))
