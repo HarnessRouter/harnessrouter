@@ -2682,7 +2682,8 @@ CHECKPOINT_EXCLUDE = [*(f"./{c}" for c in _REBUILT_CACHES),
                       "./.harness/home/.grok/bundled",
                       "./.harness/home/.grok/downloads"]
 _GIT_ENV = {"GIT_AUTHOR_NAME": "harness", "GIT_AUTHOR_EMAIL": "harness@agentstudio.local",
-            "GIT_COMMITTER_NAME": "harness", "GIT_COMMITTER_EMAIL": "harness@agentstudio.local"}
+            "GIT_COMMITTER_NAME": "harness", "GIT_COMMITTER_EMAIL": "harness@agentstudio.local",
+            "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"}
 CLAUDE_DEFAULT_MODEL = os.environ.get("CLAUDE_DEFAULT_MODEL", "claude-sonnet-5.5")
 CODEX_DEFAULT_MODEL = os.environ.get("CODEX_DEFAULT_MODEL", "gpt-6.1-sol")
 # Hermes default (the gateway maps friendly names to provider ids before the /turn call).
@@ -2748,17 +2749,43 @@ def _ver(cmd: list[str]) -> str:
 # (or a process of the agent's still running, reading /proc/<git>/environ) had the internal key, and with it
 # every session and every key on the box (2026-11-02).
 # safe.bareRepository=explicit: the runner's git reads a repository only where it expects one, in the workspace's .git.
-_GIT_SAFE = ("-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "safe.bareRepository=explicit")
+# The runner's git goes by the repository's own settings: no user or system configuration (_GIT_ENV), no attributes file
+# beside the tree's .gitattributes, and no GIT_* variable the runner was started with (_git).
+_GIT_SAFE = ("-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "core.attributesFile=/dev/null",
+             "-c", "safe.bareRepository=explicit")
+
+
+# What a call answers when the repository's settings could not be read clean: git isn't started, and every caller reads it as
+# a git that failed. The files are kept all the same (the checkpoint's archive is tar's), and the produced list's cursor stays.
+_GIT_NOT_RUN = "git was not run: the repository's settings could not be read clean."
+_GIT_NOT_RUN_COUNT = 0
+
+
+def _git_plain(ws: str) -> bool:
+    """_sanitize_workspace_git, and whether it could: when it could not, no git runs in this workspace."""
+    global _GIT_NOT_RUN_COUNT
+    try:
+        _sanitize_workspace_git(ws)
+        return True
+    except OSError as e:
+        with _GIT_RUNNING_LOCK:
+            _GIT_NOT_RUN_COUNT += 1
+            n = _GIT_NOT_RUN_COUNT
+        print(f"[git] not run, the repository's settings could not be read clean: {type(e).__name__} ({n} since the start)",
+              flush=True)
+        return False
 
 
 def _git(ws: str, *args: str, check: bool = False, env: dict | None = None,
          stdin: str | None = None, raw: bool = False) -> subprocess.CompletedProcess:
     # The repository's settings are plain before each of the runner's own git calls (_sanitize_workspace_git).
-    try:
-        _sanitize_workspace_git(ws)
-    except OSError as e:
-        print(f"[git] the repository could not be read clean before git ran: {type(e).__name__}", flush=True)
-    genv = {**_child_env(), **_GIT_ENV, **(env or {})}
+    if not _git_plain(ws):
+        done = subprocess.CompletedProcess(["git", *args], 128, b"" if raw else "", _GIT_NOT_RUN.encode() if raw else _GIT_NOT_RUN)
+        if check:
+            done.check_returncode()
+        return done
+    genv = {k: v for k, v in _child_env().items() if not k.upper().startswith("GIT_")}
+    genv = {**genv, **_GIT_ENV, **(env or {})}
     with _GIT_RUNNING_LOCK:
         _GIT_RUNNING[ws] += 1
     try:
@@ -2809,7 +2836,8 @@ def _git_ensure(ws: str) -> None:
         _write_gitignore(gi)
     # Before the check below, and so at every hydrate: a restored .git that is not a directory is removed here and made
     # again (_sanitize_workspace_git).
-    _sanitize_workspace_git(ws)
+    if not _git_plain(ws):
+        return
     if not (p / ".git").exists():
         _git(ws, "init", "-q")
         _git(ws, "config", "user.email", _GIT_ENV["GIT_AUTHOR_EMAIL"])
@@ -22892,6 +22920,7 @@ def _hydrate_restore(identifier: str, ws: str, spool_path: str, nbytes: int, sha
         if proc.returncode != 0:
             raise HTTPException(500, f"untar failed: {proc.stderr.decode(errors='replace')[:300]}")
         restored = True
+    _sanitize_workspace_git(ws)         # a restored repository that can't be read clean is no restore
     _ws_marker_set(identifier, sha if nbytes else "")
     _git_ensure(ws)
     n = sum(1 for p in ws_path.rglob("*") if ".git" not in p.parts)
