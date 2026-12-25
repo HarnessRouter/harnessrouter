@@ -17445,7 +17445,7 @@ _AGENTZERO_SESSION = "harness"
 def _build_agentzero(provider: str, auth: Auth, model: str, prompt: str, cwd: str, env: dict,
                      resume_session_id: str | None = None, mcp_servers: list[dict] | None = None,
                      tools_disabled: list[str] | None = None,
-                     max_turns: int | None = None) -> list[str]:
+                     max_turns: int | None = None, vision: bool = False) -> list[str]:
     """Agent Zero v2.13, one turn: the job rides the environment as JSON (HR_AGENTZERO_JOB), the
     driver emits NDJSON. Not argv: /proc/<pid>/cmdline is readable by every session's uid in the
     container, and the job names the relay route and each MCP server's credentials.
@@ -17464,7 +17464,7 @@ def _build_agentzero(provider: str, auth: Auth, model: str, prompt: str, cwd: st
     if not auth.base_url:
         raise HTTPException(400, "agentzero needs a base_url (none configured)")
     if auth.api_key:
-        relay_base, relay_tok = _hermes_relay_route(auth.base_url, auth.api_key)
+        relay_base, relay_tok = _hermes_relay_route(auth.base_url, auth.api_key, image_media_types=True)
         auth = auth.model_copy(update={"base_url": relay_base, "api_key": relay_tok})
     env["OTHER_API_KEY"] = auth.api_key or ""
     # The driver links the base's tmp/ to <cwd>/tmp/agentzero. It is scratch, and starts empty on every turn; anything but a
@@ -17486,6 +17486,8 @@ def _build_agentzero(provider: str, auth: Auth, model: str, prompt: str, cwd: st
                            if isinstance(s, dict) and (s.get("url") or s.get("command"))],
            # Agent Zero's loop has no step budget of its own; the driver counts model calls.
            "max_turns": max_turns,
+           # whether the turn's model takes pictures: vision_load hands it them, or says that it can't
+           "vision": bool(vision),
            "agent_doc_name": "AGENTS.md"}
     env["HR_AGENTZERO_JOB"] = json.dumps(job)
     return [AGENTZERO_PYTHON, AGENTZERO_DRIVER]
@@ -23972,7 +23974,7 @@ class TurnReq(BaseModel):
     metadata: dict | None = None           # systemone: {"systemone": {"script": [...]}} selects a scripted provider (a probe)
     idempotency_key: str = ""              # dedup a retried /turn: same key -> same turn, no re-exec
     partial_messages: bool = False         # claude: stream token-level deltas (--include-partial-messages)
-    vision: bool = True                    # pi, dsh, omp, fast-agent: whether the model's channel accepts image input
+    vision: bool = True                    # pi, dsh, omp, fast-agent, agentzero: whether the model's channel accepts image input
     vision_auth: dict | None = None        # hermes: {provider, model, base_url, api_key} for its image questions
     codex_appserver: bool = False          # codex: run via app-server (streams item/agentMessage/delta)
     environment: dict | None = None        # {id, slug, entry}: the project layer at /env/<slug>, read-only (environments.py)
@@ -24407,7 +24409,9 @@ def _start_turn(req: TurnReq, identifier: str = "") -> dict:
             cmd = _build_agentzero(req.provider, auth, model, req.prompt, cwd, env,
                                    resume_session_id=req.resume_session_id,
                                    mcp_servers=req.mcp_servers,
-                                   tools_disabled=req.tools_disabled, max_turns=req.max_turns)
+                                   tools_disabled=req.tools_disabled, max_turns=req.max_turns,
+                                   # only where the gateway says so: a request without the field says nothing about the model
+                                   vision=req.vision and "vision" in req.model_fields_set)
         elif backend == "qoder":
             model = model or QODER_DEFAULT_MODEL
             # The agent doc becomes the remote Agent's system prompt; the skill folders _write_skills

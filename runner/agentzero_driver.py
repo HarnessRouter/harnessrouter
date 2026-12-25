@@ -189,14 +189,17 @@ def mcp_config(servers: list[dict] | None, tools_disabled: list[str] | None = No
 PROVIDER_TIMEOUT = int(os.environ.get("HR_AGENTZERO_TIMEOUT", "300") or 300)
 
 
-def presets(model: str, base_url: str, timeout: int | None = None) -> list[dict]:
+def presets(model: str, base_url: str, timeout: int | None = None, vision: bool = False) -> list[dict]:
     """The one preset every turn runs on: main and utility model both the turn's model, through the
     relay. Provider `other` is Agent Zero's "Other OpenAI compatible" (litellm's openai provider with
     an api_base), so the id reaches the provider as written. The embedding slot names Agent Zero's
     default and is never called: its only consumer, the memory plugin, is off.
 
     Written on every turn, so a model switch is a new file and not a frozen agent: Agent Zero
-    resolves the model from this file at call time (_model_config), and the chat stores no model."""
+    resolves the model from this file at call time (_model_config), and the chat stores no model.
+
+    `vision` is whether the turn's model takes pictures, as the gateway knows it. Off, Agent Zero takes every picture out of
+    what it sends, an earlier turn's too, so a conversation that has one goes on with a model that takes none."""
     timeout = timeout or PROVIDER_TIMEOUT
     slot = {"provider": "other", "name": model, "api_base": base_url,
             "kwargs": {"timeout": timeout, "stream_timeout": timeout,
@@ -206,7 +209,7 @@ def presets(model: str, base_url: str, timeout: int | None = None) -> list[dict]
                        # timeout against an endpoint that never answers: 110 s before the reason.
                        "max_retries": 0, "a0_retry_attempts": 1}}
     return [{"name": "Default",
-             "chat": {**slot, "ctx_length": 128000, "ctx_history": 0.7, "vision": False},
+             "chat": {**slot, "ctx_length": 128000, "ctx_history": 0.7, "vision": vision},
              "utility": {**slot, "ctx_length": 128000, "ctx_input": 0.7},
              "embedding": {"provider": "huggingface",
                            "name": "sentence-transformers/all-MiniLM-L6-v2",
@@ -298,7 +301,8 @@ def write_config(base: pathlib.Path, job: dict, src: pathlib.Path) -> None:
     # JSON is YAML, and Agent Zero reads this file with its YAML loader; written as JSON so this
     # module needs nothing beyond the standard library outside Agent Zero's venv.
     write_atomic(plug / "_model_config" / "presets.yaml",
-        json.dumps(presets(job["model"], job["base_url"], job.get("provider_timeout")), indent=1))
+        json.dumps(presets(job["model"], job["base_url"], job.get("provider_timeout"),
+                           vision=job.get("vision") is True), indent=1))
     for p in DISABLED_PLUGINS:
         (plug / p).mkdir(parents=True, exist_ok=True)
         write_atomic(plug / p / ".toggle-0", "")
@@ -559,11 +563,37 @@ def _mcp_down() -> list[dict]:
         return []
 
 
+NO_PICTURES = ("No picture was loaded: the model of this turn takes no pictures. Work from what a program can read out of the "
+               "file, and say that you have not seen it.")
+
+
+def withhold_vision_load(agent_class, response_class) -> None:
+    """vision_load says what is so where the model takes no pictures. Its prompt isn't offered there and Agent Zero sends no
+    picture, but a model that calls the tool all the same was told "Loaded images" and answered as if it had seen them.
+    The tool policy can't withhold it (helpers/tool_policy.py, NON_CONFIGURABLE_TOOLS); every way to a tool, a subordinate's
+    and `parallel`'s too, is get_tool."""
+    get_tool = agent_class.get_tool
+
+    async def execute(**_kwargs):
+        return response_class(message=NO_PICTURES, break_loop=False)
+
+    def get(self, name, *args, **kwargs):
+        tool = get_tool(self, name, *args, **kwargs)
+        if name == "vision_load":
+            tool.images_dict, tool.execute = {}, execute      # images_dict: what after_execution would attach
+        return tool
+
+    agent_class.get_tool = get
+
+
 async def _run(job: dict) -> int:
     import initialize
-    from agent import AgentContext, AgentContextType, UserMessage
+    from agent import Agent, AgentContext, AgentContextType, UserMessage
     from helpers import persist_chat
 
+    if job.get("vision") is not True:
+        from helpers.tool import Response
+        withhold_vision_load(Agent, Response)
     initialize.initialize_migration()
     from helpers import settings as a0_settings
     from helpers.mcp_handler import initialize_mcp

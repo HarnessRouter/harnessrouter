@@ -11,7 +11,9 @@ What was measured against the pinned v2.13 (2026-09-26/27) and is pinned here:
   the terminal is spawned with start_new_session=True — out of the group the runner kills.
 """
 import json
+import os
 import pathlib
+import subprocess
 import sys
 import tempfile
 
@@ -389,6 +391,97 @@ def test_the_relay_token_rides_the_environment_and_the_key_never_does():
     assert len(cmd) == 2 and env["OTHER_API_KEY"] not in json.dumps(cmd)
     assert job["model"] == "openai/gpt-5.4" and job["base_url"].startswith("http://127.0.0.1:")
     assert job["tools_disabled"] == ["text_editor"] and job["max_turns"] == 7
+
+
+def _started(tmp_path, monkeypatch, base="https://up.example/v1", **turn):
+    """The environment and job of a turn as the runner starts it from the gateway's request."""
+    import server
+    got = {}
+    monkeypatch.setattr(server, "_SESSION_UIDS", False)
+    monkeypatch.setattr(server, "_run_turn_bg", lambda _id, cmd, env, *a, **k: got.update(env))
+    started = server._start_turn(server.TurnReq(backend="agentzero", provider="openai-api", model="m", prompt="hi", cwd=str(tmp_path / "ws"),
+                                                auth=Auth(api_key="sk-real", base_url=base), **turn), "s1")
+    server._turns.pop(started["turn_id"], None)
+    return got, json.loads(got["HR_AGENTZERO_JOB"])
+
+
+def test_a_turn_takes_pictures_where_the_gateway_says_its_model_does_and_nowhere_else(tmp_path, monkeypatch):
+    for said, vision in (({"vision": True}, True), ({"vision": False}, False), ({}, False)):
+        _, job = _started(tmp_path, monkeypatch, **said)
+        assert job["vision"] is vision, said
+        base = tmp_path / f"base{len(said)}{vision}"
+        drv.write_config(base, job, _fake_src(tmp_path / f"s{len(said)}{vision}"))
+        preset = json.loads((base / "usr/plugins/_model_config/presets.yaml").read_text())[0]
+        assert preset["chat"]["vision"] is vision and "vision" not in preset["utility"], said
+
+
+def _vision_load_says(tmp_path, vision):
+    """What vision_load answers and would attach, asked where the driver has made Agent Zero ready: a stand-in with the real
+    one's names, whose own tool says that it loaded the picture."""
+    src = _fake_src(tmp_path)
+    for name, text in {
+            "helpers/__init__.py": "", "helpers/files.py": "", "helpers/persist_chat.py": "",
+            "helpers/runtime.py": "def initialize(): pass\n", "helpers/dotenv.py": "def load_dotenv(): pass\n",
+            "helpers/tool.py": "class Response:\n    def __init__(self, message, break_loop): self.message = message\n",
+            "agent.py": "from helpers.tool import Response\nAgentContext = AgentContextType = UserMessage = None\n"
+                        "class Tool:\n    images_dict = None\n    async def execute(self, **k):\n"
+                        "        self.images_dict = {'a': 1}\n        return Response('Loaded images (1)', False)\n"
+                        "class Agent:\n    def get_tool(self, name, method=None): return Tool()\n",
+            "initialize.py": "import json\nfrom agent import Agent\ndef initialize_migration():\n    out = {}\n"
+                             "    for name in ('vision_load', 'other'):\n        tool = Agent().get_tool(name=name, method=None)\n"
+                             "        try: tool.execute(paths=['a.png']).send(None)\n"
+                             "        except StopIteration as e: out[name] = [e.value.message, tool.images_dict]\n"
+                             "    raise RuntimeError(json.dumps(out))\n"}.items():
+        (src / name).write_text(text)
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    job = {"cwd": str(ws), "a0_src": str(src), "model": "m", "base_url": "http://r/v1", "prompt": "hi", "vision": vision}
+    r = subprocess.run([sys.executable, drv.__file__], cwd=ws, capture_output=True, text=True,
+                       env={"PATH": os.environ["PATH"], "HR_AGENTZERO_JOB": json.dumps(job)})
+    return json.loads(json.loads(r.stdout.splitlines()[-1])["p"]["error"].removeprefix("RuntimeError: "))
+
+
+def test_where_the_model_takes_no_pictures_vision_load_does_not_say_it_loaded_one(tmp_path):
+    says = _vision_load_says(tmp_path, False)
+    assert says["vision_load"] == [drv.NO_PICTURES, {}] and "Loaded images" not in drv.NO_PICTURES
+    assert says["other"] == ["Loaded images (1)", {"a": 1}]          # no other tool is touched
+
+
+def test_where_the_model_takes_pictures_vision_load_is_agent_zeros_own(tmp_path):
+    assert _vision_load_says(tmp_path, True)["vision_load"] == ["Loaded images (1)", {"a": 1}]
+
+
+def test_a_picture_goes_out_as_what_its_bytes_are_whatever_its_file_is_called(tmp_path, monkeypatch):
+    """Agent Zero names a picture's type after its file, and Anthropic refuses a JPEG that is called a PNG."""
+    import base64
+    import http.server
+    import threading
+    import urllib.request
+    seen = []
+
+    class Provider(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            seen.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+            self.send_response(200)
+            self.send_header("Content-Length", "2")
+            self.end_headers()
+            self.wfile.write(b"{}")
+
+        def log_message(self, *a):
+            pass
+
+    provider = http.server.HTTPServer(("127.0.0.1", 0), Provider)
+    threading.Thread(target=provider.serve_forever, daemon=True).start()
+    try:
+        env, job = _started(tmp_path, monkeypatch, base=f"http://127.0.0.1:{provider.server_port}/v1", vision=True)
+        jpeg = base64.b64encode(b"\xff\xd8\xff\xe0" + b"\0" * 40).decode()
+        body = {"model": "m", "messages": [{"role": "user", "content": [
+            {"type": "image_url", "image_url": {"url": "data:image/png;base64," + jpeg}}]}]}
+        urllib.request.urlopen(urllib.request.Request(job["base_url"] + "/chat/completions", json.dumps(body).encode(), {
+            "Authorization": "Bearer " + env["OTHER_API_KEY"], "Content-Type": "application/json"}), timeout=20).read()
+    finally:
+        provider.shutdown()
+    assert seen[0]["messages"][0]["content"][0]["image_url"]["url"] == "data:image/jpeg;base64," + jpeg
 
 
 def test_an_unknown_provider_is_refused():
