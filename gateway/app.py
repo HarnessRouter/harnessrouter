@@ -13802,10 +13802,10 @@ async def _branch_prepare(info: dict, target: str, org: str, member: str, backen
         raise uhp_error(503, "server_error", "The branch could not be prepared. Try again.") from error
 
 
-# A point whose commit lacks a folder of the task's, a repository without a commit (the runner's branch_incomplete).
-# The point stays as it is, so the same response is refused again: a later one has the folder once it has a commit.
-_BRANCH_INCOMPLETE = ("This point can't be branched: a folder in it is a repository without a commit. "
-                      "Make a first commit there, then branch from a later response.")
+# A point whose commit lacks the files of a folder that is a repository of its own (the runner's branch_incomplete). A
+# commit in that folder changes nothing: git then records which commit it stands at, not its files.
+_BRANCH_INCOMPLETE = ("This point can't be branched: a folder in it is a Git repository of its own. "
+                      "Branch from a response before that folder was made.")
 
 
 def _runner_said(response: httpx.Response, key: str):
