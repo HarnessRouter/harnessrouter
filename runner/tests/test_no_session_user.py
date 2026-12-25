@@ -248,7 +248,7 @@ FS_AS = {
     "_agent_subdir": 1, "_ask_record_discard": 1, "_ask_record_question": 1, "_ask_records_clear": 1, "_cache_fill.run": 1,
     "_exec_env": 2, "_exec_run": 1, "_git_ensure": 1, "_git_shed_cli_home_history": 1, "_held_as": 1,
     "_holds_our_doc": 1, "_hydrate_branch": 2, "_jcode_anthropic_listed": 1, "_kimi_mcp_unavailable": 1,
-    "_omp_outranked": 1, "_opensquilla_transcript": 1, "_outranking_doc": 1, "_prompt_discard": 1,
+    "_omp_outranked": 1, "_opensquilla_transcript": 1, "_outranking_doc": 1, "_project_skills": 1, "_prompt_discard": 1,
     "_prompt_folder_drop": 1, "_prompt_handover": 3, "_prompt_watch.run": 1, "_rebuild_home": 1,
     "_rebuild_state_dirs": 1, "_rebuild_vibe_home": 1, "_remote_purge": 1, "_remove_turn_tmux_dir": 1,
     "_resume_lost": 1, "_run_codex_appserver_bg": 1, "_run_hermes_proc": 5, "_run_hermes_proc._sweep": 1,

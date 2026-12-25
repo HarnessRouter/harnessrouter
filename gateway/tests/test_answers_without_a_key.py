@@ -25,6 +25,8 @@ OPEN = {
 # opened by a secret of its own in the address, which "x" is not: the same answer as for one that never was
 BY_LINK = {"/share/{token}", "/share/{token}/f/{path:path}", "/share/{token}/files", "/share/{token}/meta", "/share/{token}/turns",
            "/v1/media-input/{token}", "/w/{harness_id}/{sid}/workspace/{path:path}"}
+# all it may be told
+GONE = {"share not found", "not found", "This file isn't available. It may have been moved or deleted."}
 
 
 def _value(schema: dict, defs: dict, depth: int = 0):
@@ -97,7 +99,10 @@ def test_those_say_nothing_but_what_is_listed(answers):
 
 def test_a_link_that_is_none_is_told_nothing(answers):
     for path in BY_LINK:
-        assert len(answers["GET", path].content) < 200, path
+        said = answers["GET", path].json()
+        assert set(said) <= {"error", "detail"} and said["detail"] in GONE, path
+        if "error" in said:
+            assert said["error"] == {"type": "invalid_request_error", "code": "not_found", "message": said["detail"], "param": None, "detail": None}, path
 
 
 def test_a_call_cannot_be_joined_without_a_key():
