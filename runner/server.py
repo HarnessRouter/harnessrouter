@@ -2138,17 +2138,18 @@ def _cache_read_only(root: str) -> None:
             os.chmod(name, 0o755 if is_dir or st.st_mode & 0o111 else 0o644, dir_fd=dirfd)
 
 
-def _cache_run(argv: list[str], home: str, extra: dict | None = None) -> None:
-    """One filling step, as the filling identity, in its own folder as HOME, with no credential in its environment."""
+def _cache_run(argv: list[str], home: str, extra: dict | None = None, errors=subprocess.DEVNULL) -> int | None:
+    """One filling step, as the filling identity, in its own folder as HOME, with no credential in its environment. Its
+    exit code, None when it was stopped at the time limit; `errors` is the open file its error output goes to."""
     env = {k: os.environ[k] for k in _CACHE_FILL_ENV if k in os.environ} | {"HOME": home, **(extra or {})}
     if os.geteuid() == 0:
         argv = [_SETPRIV, f"--reuid={_CACHE_FILL_UID}", f"--regid={_CACHE_FILL_UID}", "--clear-groups",
                 "--inh-caps=-all", "--", *argv]
     try:
-        subprocess.run(argv, cwd=home, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                       stderr=subprocess.DEVNULL, timeout=_CACHE_FILL_TIMEOUT, start_new_session=True)
+        return subprocess.run(argv, cwd=home, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                              stderr=errors, timeout=_CACHE_FILL_TIMEOUT, start_new_session=True).returncode
     except subprocess.TimeoutExpired:
-        pass
+        return None
     finally:
         if os.geteuid() == 0:  # the step ends with everything it started
             for pid, row in _proc_table().items():
@@ -2162,7 +2163,8 @@ def _cache_run(argv: list[str], home: str, extra: dict | None = None) -> None:
 def _cache_fill(key: str, make, keep: str, check) -> None:
     """Fill <cache>/<key> once, in the background: make(stage) fills an empty folder of the filling identity's,
     check(path) says whether `keep` (relative to it) holds what it should, and that is then made read-only and moved
-    into place whole. A turn that finds no entry runs as before; the next one finds it."""
+    into place whole. A text make() answers is said when it left nothing usable: how the step ended. A turn that finds no
+    entry runs as before; the next one finds it."""
     with _CACHE_LOCK:
         if key in _CACHE_FILLING or _cache_entry(key):
             return
@@ -2179,10 +2181,10 @@ def _cache_fill(key: str, make, keep: str, check) -> None:
                 stage = tempfile.mkdtemp(dir=base)
                 if os.geteuid() == 0:
                     os.chown(stage, _CACHE_FILL_UID, _CACHE_FILL_UID)
-                make(stage)
+                ended = make(stage)
                 src = os.path.normpath(os.path.join(stage, keep))
                 if os.path.islink(src) or not os.path.isdir(src) or not check(src):
-                    raise RuntimeError("the filling step left nothing usable")
+                    raise RuntimeError("the filling step left nothing usable" + (f" ({ended})" if isinstance(ended, str) else ""))
                 _cache_read_only(src)
                 final = os.path.join(RUNNER_CACHE, key)
                 os.makedirs(os.path.dirname(final), mode=0o755, exist_ok=True)
@@ -2249,11 +2251,30 @@ def _npx_program(entry: str, name: str) -> str | None:
     return p if pick and "/" not in str(pick) and os.path.isfile(p) else None
 
 
-def _npm_fill(stage: str, spec: str) -> None:
-    _cache_run(["npm", "install", "--prefix", stage, "--ignore-scripts", "--no-audit", "--no-fund", "--no-save",
-                "--no-package-lock", "--omit=dev", spec], stage,
-               {"npm_config_cache": os.path.join(stage, ".npm"), "npm_config_update_notifier": "false"})
+# npm's error codes that the log may name. Nothing else npm writes is ever said: its text holds the registry's address,
+# and with somebody's own registry that can hold how they sign in to it.
+_NPM_CODES = frozenset("""
+    E400 E401 E403 E404 E409 E429 E500 E502 E503 E504 ENEEDAUTH EOTP
+    ENOTFOUND EAI_AGAIN ECONNREFUSED ECONNRESET ECONNABORTED ETIMEDOUT ESOCKETTIMEDOUT ERR_SOCKET_TIMEOUT EHOSTUNREACH
+    ENETUNREACH EPIPE EPROTO CERT_HAS_EXPIRED DEPTH_ZERO_SELF_SIGNED_CERT SELF_SIGNED_CERT_IN_CHAIN
+    UNABLE_TO_VERIFY_LEAF_SIGNATURE UNABLE_TO_GET_ISSUER_CERT_LOCALLY ERR_TLS_CERT_ALTNAME_INVALID ERR_INVALID_URL
+    EINTEGRITY ETARGET ENOVERSIONS ERESOLVE EBADENGINE EBADPLATFORM EINVALIDPACKAGENAME EINVALIDTAGNAME
+    EUNSUPPORTEDPROTOCOL EUSAGE EACCES EPERM EROFS ENOSPC EDQUOT EMFILE ENOMEM ENOENT EEXIST ENOTEMPTY""".split())
+_NPM_CODE_LINE = re.compile(rb"^npm (?:error|ERR!) code ([A-Z0-9_]{2,64})\r?$", re.M)
+
+
+def _npm_fill(stage: str, spec: str) -> str:
+    """npm's install of one package into `stage`; how it ended, in the runner's own words (_NPM_CODES)."""
+    with tempfile.TemporaryFile() as errors:        # the runner's own, without a name: the step has only the open file
+        code = _cache_run(["npm", "install", "--prefix", stage, "--ignore-scripts", "--no-audit", "--no-fund", "--no-save",
+                           "--no-package-lock", "--omit=dev", spec], stage,
+                          {"npm_config_cache": os.path.join(stage, ".npm"), "npm_config_update_notifier": "false"}, errors)
+        errors.seek(0)
+        said = [c.decode() for c in _NPM_CODE_LINE.findall(errors.read(1 << 16))]
     shutil.rmtree(os.path.join(stage, ".npm"), ignore_errors=True)
+    if code is None:
+        return f"npm stopped after {_CACHE_FILL_TIMEOUT} s"
+    return f"npm exit {code}, " + next((c for c in said if c in _NPM_CODES), "no known error code")
 
 
 def _npx_from_cache(args: list[str]) -> tuple[str, list[str]] | None:
