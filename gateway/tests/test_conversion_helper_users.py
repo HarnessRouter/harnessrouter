@@ -123,6 +123,26 @@ t['limits']=[r.getrlimit(getattr(r,'RLIMIT_'+n))[1] for n in ('CORE','NOFILE','N
     assert t["limits"][0] == 0 and t["limits"][1] <= 4096 and t["limits"][2] <= 2048 and t["limits"][3] <= 1 << 28
 
 
+@pytest.mark.parametrize("block", [True, False])
+def test_a_job_gains_no_rights_from_a_setuid_program(helper, block):
+    """The network block sets the same bit, so only without the block is it as_user's own that is measured."""
+    if block and not helper.filter:
+        pytest.skip("this system has no network block")
+    of_test = pathlib.Path("/proc/self/status").read_text()
+    if "\nNoNewPrivs:\t0\n" not in of_test:
+        pytest.skip("this container already denies it to everyone: nothing of ours could be measured")
+    roots = f"{helper.dir}/id"                                          # root's, and it runs as root whoever starts it
+    shutil.copy("/usr/bin/id", roots)
+    os.chmod(roots, 0o4755)
+
+    def who(): return subprocess.run([roots, "-u"], capture_output=True, text=True, check=True).stdout.strip()
+    assert as_user(FIRST, who) == "0"                                  # without our line that user does become root
+    helper.filter = block
+    t = tell(helper, "t['nnp']=[l.split()[1] for l in open('/proc/self/status') if l.startswith('NoNewPrivs')]; "
+                     f"t['who']=subprocess.run([{roots!r},'-u'],capture_output=True,text=True).stdout.strip()")
+    assert t == {"nnp": ["1"], "who": str(FIRST)}
+
+
 @pytest.mark.parametrize("folder_open", [False, True])
 def test_the_gateways_user_is_served_and_nobody_else(helper, folder_open):
     helper.job("say({'info':{'seconds':1}})")
