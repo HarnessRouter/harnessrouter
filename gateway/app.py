@@ -7331,6 +7331,9 @@ async def cancel_session(sid: str, request: Request) -> dict:
     runner_turn_id, so any replica can do it), mark the session cancelled in the
     vertex + manifest, and broadcast a terminal event so open Workbenches settle."""
     org, v = await _owned_session(request, sid)
+    if (str(v.get("backend") or "") == realtime_plane.KIND and not await REALTIME.live_call(v)
+            and not await REALTIME.hang_up_placing(sid)):
+        v = await _vertex_get(sid) or v                 # a call was placed on the task just now: read again, it is live
     if str(v.get("rt_call") or "") and await REALTIME.live_call(v):
         # a call live on the task: Stop hangs it up, as its end route does (metered, its last turns kept)
         figures = await REALTIME.end(await _principal(request), sid)
@@ -34311,6 +34314,7 @@ async def realtime_session_create(harness_id: str, request: Request,
         raise uhp_error(409, "session_busy", realtime_plane.CALL_BUSY, "session_id")
     made = False
     try:
+        await REALTIME.placing(sid)                     # a hang-up from here on is this call's
         if branch is not None:
             # the new task, made as a typed branch makes it (_branch_prepare): the files restored from the reply's
             # point and the conversation up to it imported; the call then goes on from what was said in it

@@ -612,6 +612,104 @@ def test_stop_on_a_task_with_a_call_live_hangs_it_up(w):
     assert w.graph[out["call_id"]]["status"] == "done" and w.graph[out["session_id"]]["status"] == "done"
 
 
+# ── a hang-up while the call is being placed ──
+def _at_the_mint(w, monkeypatch, do, fail=False):
+    """`do(call)` runs after the call was asked for and before the harness has named it (or refused it: `fail`)."""
+    real = gw.REALTIME.provider.mint
+
+    async def mint(spec):
+        await do(spec.session_id)
+        if fail:
+            raise rp.ProviderError(502, "The voice service could not be reached.")
+        return await real(spec)
+    monkeypatch.setattr(gw.REALTIME.provider, "mint", mint)
+
+
+def _hangups(w) -> int:
+    return len([r for r in w.rth.requests if r.url.path.endswith("/cancel")])
+
+
+@pytest.mark.parametrize("ways", [["end"], ["end", "end"], ["cancel"], ["cancel", "end"]])
+def test_a_call_hung_up_while_it_is_being_placed_is_ended_once_it_is_named(w, monkeypatch, ways):
+    sid, asked = _typed_session(w), []
+
+    async def hang_up(call):
+        for way in ways:
+            await (gw.realtime_session_end(sid, _Req()) if way == "end" else gw.cancel_session(sid, _Req()))
+        asked.append((call, _hangups(w)))
+    with monkeypatch.context() as m:
+        _at_the_mint(w, m, hang_up)
+        e = _refused(lambda: w.create(session_id=sid))
+    (call, before), = asked
+    assert e.status_code == 409 and _code(e) == "call_ended" and CONNECT_TOKEN not in str(e.detail)
+    assert before == 0 and _hangups(w) == 1 and w.usage == []
+    rec = w.graph[call]
+    assert (rec["status"], rec["rt_open"], rec["rt_end_reason"]) == ("failed", "0", "hung up while placing")
+    assert w.graph[sid]["status"] == "done" and w.cards[-1]["call"]["live"] is False
+    # asked again, nothing more is sent or billed; and the task takes a call
+    w.end(sid)
+    assert _hangups(w) == 1 and w.usage == []
+    again = w.create(session_id=sid)
+    assert w.graph[again["call_id"]]["status"] == "live"
+
+
+def test_a_call_hung_up_while_it_is_being_placed_and_never_named_is_asked_nothing(w, monkeypatch):
+    sid = _typed_session(w)
+    with monkeypatch.context() as m:
+        _at_the_mint(w, m, lambda call: gw.realtime_session_end(sid, _Req()), fail=True)
+        assert _refused(lambda: w.create(session_id=sid)).status_code == 502
+    assert _hangups(w) == 0 and all(v["rt_open"] == "0" for v in w.calls().values())
+    assert w.graph[w.create(session_id=sid)["call_id"]]["status"] == "live"    # that hang-up was never the next call's
+
+
+def test_a_hang_up_that_read_the_task_just_before_its_call_was_live_ends_it_as_a_live_one(w, monkeypatch):
+    sid = _typed_session(w)
+    old = w.create(session_id=sid)["call_id"]
+    w.end(sid)
+    call, real, first = w.create(session_id=sid)["call_id"], gw.REALTIME.call_of, []
+
+    async def call_of(p, s):
+        first.append(await real(p, s))
+        return old if len(first) == 1 else first[-1]            # the read from before
+    monkeypatch.setattr(gw.REALTIME, "call_of", call_of)
+    before = _hangups(w)
+    w.end(sid)
+    assert first == [call, call] and _hangups(w) == before + 1 and w.graph[call]["status"] == "done"
+
+
+def test_a_stop_that_read_the_task_just_before_its_call_was_live_ends_it_as_a_live_one(w, monkeypatch):
+    sid = _typed_session(w)
+    before = dict(w.graph[sid], id=sid)
+    call = w.create(session_id=sid)["call_id"]
+
+    async def owned(request, s):
+        return before["tenant"], before
+    monkeypatch.setattr(gw, "_owned_session", owned)
+    r = asyncio.run(gw.cancel_session(sid, _Req()))
+    assert r["call_ended"] is True and _hangups(w) == 1 and w.graph[call]["status"] == "done"
+
+
+def test_a_call_placed_on_a_task_that_is_deleted_meanwhile_is_ended_once_it_is_named(w, monkeypatch):
+    sid = _typed_session(w)
+
+    async def deleted(call):
+        await gw.REALTIME.settle(sid, dict(w.graph[sid]), "deleted")
+    with monkeypatch.context() as m:
+        _at_the_mint(w, m, deleted)
+        assert _refused(lambda: w.create(session_id=sid)).status_code == 409
+    assert _hangups(w) == 1 and all(v["rt_open"] == "0" for v in w.calls().values()) and w.usage == []
+
+
+@pytest.mark.parametrize("which", ["task", "call"])
+def test_a_delete_that_read_just_before_the_call_was_live_ends_it_as_a_live_one(w, which):
+    sid = _typed_session(w)
+    old = dict(w.graph[sid])
+    call = w.create(session_id=sid)["call_id"]
+    target, v = (sid, old) if which == "task" else (call, {**w.graph[call], "status": "minting"})
+    asyncio.run(gw.REALTIME.settle(target, v, "deleted"))
+    assert _hangups(w) == 1 and w.graph[call]["status"] == "done" and w.graph[call]["rt_open"] == "0"
+
+
 def test_a_calibration_credential_reaches_only_calls_of_the_harness_it_drives():
     held = {"org": ORG, "calibration": {"inner": "chrn_a"}}
     assert asyncio.run(gw._realtime_reach(held, {"harness_id": "chrn_a", "workspace": "space.a"}))
