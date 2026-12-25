@@ -680,6 +680,49 @@ describe('a page opened in the middle of an answer', () => {
     });
   });
 
+  describe('once it has ended, a step among the words', () => {
+    // the record keeps the steps apart from the text, so a turn drawn from it has them first
+    const shape = (sid: string) => lastA(sid)?.blocks.map((b) => (b.kind === 'text' ? b.text.trim() : b.steps.map((x) => x.name).join()));
+    const there = ['word1 word2', 'bash', 'word3'], first = ['bash', 'word1 word2 word3'];
+    async function ran({ from = 0, last = { sequence_number: 7 } as object, recorded = said(1, 3), taken = false } = {}) {
+      const { sid, give } = await open();
+      await give(running(2));
+      await send(sid, { type: 'harness.turn.started' }, true);
+      const before = [{ type: 'response.created', sequence_number: 0 }, { type: 'response.in_progress', sequence_number: 1 }, word(1), word(2),
+        { type: 'response.output_item.added', sequence_number: 4, output_index: 1, item: { type: 'function_call', name: 'bash', call_id: 'c1' } },
+        { type: 'response.function_call_arguments.done', sequence_number: 5, output_index: 1, arguments: '{}' }];
+      for (const e of before.slice(from)) await send(sid, e, true);
+      await tick(50);
+      await send(sid, { type: 'response.output_text.delta', sequence_number: taken ? 0 : 6, delta: 'word3 ' });
+      mockChat.load.mockResolvedValue(record([turn({ assistant: recorded, tools: [{ name: 'bash', arguments: '{}' }], elapsed: 3, completed_at: 1793000000,
+        files: [{ container_id: 'c', file_id: 'f1', filename: 'made.txt' }] })]));
+      await send(sid, { type: 'response.completed', response: {}, ...last });
+      await tick(2500);                                  // the settled read
+      expect(lastA(sid)?.elapsed).toBe(3);
+      expect(lastA(sid)?.files.map((f) => f.filename)).toEqual(['made.txt']);
+      return sid;
+    }
+
+    test('stays where it was when the page followed the whole turn', async () => {
+      expect(shape(await ran())).toEqual(there);
+    });
+    test('is the record’s when the start was missed', async () => {
+      expect(shape(await ran({ from: 3 }))).toEqual(first);
+    });
+    test('is the record’s when the end has no number: something before it may be missing', async () => {
+      expect(shape(await ran({ last: {} }))).toEqual(first);
+    });
+    test('is the record’s when the end’s number says that a piece before it is missing', async () => {
+      expect(shape(await ran({ last: { sequence_number: 9 } }))).toEqual(first);
+    });
+    test('is the record’s when another server took the turn over', async () => {
+      expect(shape(await ran({ taken: true, last: { sequence_number: 1 } }))).toEqual(first);
+    });
+    test('is the record’s when the record holds more', async () => {
+      expect(shape(await ran({ recorded: said(1, 4) }))).toEqual(['bash', 'word1 word2 word3 word4']);
+    });
+  });
+
   test('the next turn is not mixed with the one before', async () => {
     const { sid, give } = await open();
     await give(running(2));
@@ -889,6 +932,23 @@ describe('a send whose own stream ends before the turn does', () => {
       turn({ id: 'r2', user: 'next', assistant: 'Done', completed_at: 1793000000, files: [] })]));
     await tick(6000);
     expect(lastA(sid)?.files).toEqual([]);
+  });
+});
+
+describe('an answer this tab streamed itself, once it has ended', () => {
+  test('each step stays where it was taken, also when the record holds more', async () => {
+    const sid = sidNew();
+    mockChat.load.mockResolvedValue(record([]));
+    await render(<Conv sid={sid} />);
+    mockChat.stream.mockImplementation(async (_o: StreamOpts, h: StreamHandlers) => {
+      h.onSession?.(sid); h.onTextDelta?.('First'); h.onToolCall?.('bash', '{}', 'c1'); h.onTextDelta?.('Second'); h.onDone?.('completed', {});
+      return 'r1';
+    });
+    mockChat.load.mockResolvedValue(record([turn({ user: 'go', assistant: 'First Second and more', tools: [{ name: 'bash', arguments: '{}' }], elapsed: 4 })]));
+    await act(async () => { await api.send('go'); });
+    await tick(2500);                                    // the settled read
+    expect(lastA(sid)?.elapsed).toBe(4);
+    expect(lastA(sid)?.blocks.map((b) => (b.kind === 'text' ? b.text : b.steps.map((y) => y.name).join()))).toEqual(['First', 'bash', 'Second']);
   });
 });
 

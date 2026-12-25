@@ -538,15 +538,19 @@ function wholeJoined(j: Joined): AsstMsg {
   return { ...j.a, blocks, files: j.a.files.reduce(withFile, j.before.files) };
 }
 const drawn = (a: AsstMsg) => a.blocks.reduce((n, b) => n + (b.kind === 'text' ? b.text.replace(/\s+/g, '').length : b.steps.length), 0);
-/** Draws the joined turn in place of the record's text so far, once it holds as much. */
-function drawJoined(sid: string): void {
+/** The answers followed from their start to their end: whole as drawn, unless the record holds more. */
+const _followed = new Set<string>();
+/** Draws the joined turn in place of the record's text so far, once it holds as much. True: it is what the page shows. */
+function drawJoined(sid: string): boolean {
   const j = _joined.get(sid);
+  let shown = false;
   if (j) busAppend(sid, (a) => {
     // the record knew more of what was said before the new count: that goes on from the record's text
     if (j.before && drawn(wholeJoined(j)) < drawn(a)) j.before = { ...a };
     const w = wholeJoined(j);
-    if (drawn(w) >= drawn(a)) { a.blocks = w.blocks; a.files = w.files.reduce(withFile, a.files); }
+    if (drawn(w) >= drawn(a)) { shown = true; a.blocks = w.blocks; a.files = w.files.reduce(withFile, a.files); }
   });
+  return shown;
 }
 /** The earlier events come in one burst: drawn once, after it. */
 function drawJoinedSoon(sid: string): void {
@@ -588,6 +592,9 @@ function applyBusEvent(sid: string, responseId: string, ev: Record<string, unkno
     const item = ev.item as Record<string, unknown>;
     if (item?.type === 'function_call') _busFn[`${sid}:${ev.output_index}`] = { name: item.name as string, callId: (item.call_id as string) || '' };
   }
+  const j = _joined.get(sid);
+  // the very number that comes next, in the one count the page has followed: no part is missing before this event
+  const due = !!j && j.rid === responseId && !j.before && ev.sequence_number === j.next;
   const joined = followJoined(sid, responseId, ev, replay);
   // History catch-up frames change nothing by themselves: a turn's progress so far is loaded from the record
   // (GET /v1/sessions/{sid}/turns, msgsFromTurns), and applying the same events after it would draw them twice. They
@@ -610,7 +617,12 @@ function applyBusEvent(sid: string, responseId: string, ev: Record<string, unkno
     else (t === 'error' || t === 'response.output_text.annotation.added' ? busUpdateLast : busAppend)(sid, (a) => foldPiece(sid, a, ev));
     return;
   }
-  if (FEED_ENDS.has(t)) { if (joined) drawJoined(sid); _joined.delete(sid); }
+  if (FEED_ENDS.has(t)) {
+    // Followed to its end without a hole, the answer stays as it stands, each step where it was taken: the record keeps
+    // the steps apart from the text and would put them first.
+    if (joined && drawJoined(sid) && due) { _gapped.delete(sid); _followed.add(sid); }
+    _joined.delete(sid);
+  }
   switch (t) {
     case 'harness.turn.started': {
       // Ignore a REPLAYED start of a turn we've already finished (its response_id is our last prevId):
@@ -1182,11 +1194,14 @@ export function useConversationTurn({ harnessId, sessionId, target, onRan, onSes
         if (t && (typeof t.elapsed === 'number' || typeof t.completed_at === 'number')) {
           // a turn whose own stream ended before it did (_gapped): the record's whole answer, when the
           // record holds just the turns this thread does (nothing unrecorded after it)
-          const whole = _gapped.has(sid) ? msgsFromTurns(turns).msgs : null;
-          _gapped.delete(sid);
+          const theirs = msgsFromTurns(turns).msgs;
+          const gapped = _gapped.delete(sid), followed = _followed.delete(sid);
           setConvState(convKeyRef.current, (st) => {
-            const answers = (ms: Msg[]) => ms.filter((x) => x.role === 'assistant').length;
-            if (whole && answers(whole) === answers(st.msgs)) return { msgs: carryClocks(whole, st.msgs) };
+            const answers = (ms: Msg[]) => ms.filter((x): x is AsstMsg => x.role === 'assistant');
+            const [rec, own] = [answers(theirs), answers(st.msgs)];
+            // followed to its end, and yet the record holds more of it: the record's
+            const more = followed && rec.length > 0 && own.length > 0 && drawn(rec[rec.length - 1]) > drawn(own[own.length - 1]);
+            if ((gapped || more) && rec.length === own.length) return { msgs: carryClocks(theirs, st.msgs) };
             const out = st.msgs.slice();
             for (let i = out.length - 1; i >= 0; i--) {
               if (out[i].role === 'assistant') {
