@@ -62,6 +62,7 @@ import call_shell            # run_command in a voice call: one shell command in
 from mcp_control import MCPRegistry
 from mcp_dispatch import dispatch as dispatch_public_mcp
 from public_artifacts import public_artifact_headers
+import mcp_test_control      # the control plane's MCP server test tool (#917), on /v1/mcp-test
 import browser_plane         # the browser surface: a cloud browser over CDP behind the browser plug
 import sql_plane             # the read-only SQL data plane (gate, row cap, introspection)
 import memory_routes        # the Harness Memories sub-protocol (tree, access, provider seam)
@@ -17442,6 +17443,30 @@ async def delete_mcp_secret_public(ref: str, request: Request) -> dict:
 async def test_mcp_public(body: McpTestBody, request: Request) -> dict:
     org, p = await _pub_org_principal(request)
     return await _mcp_test(org, body, request, p)
+
+
+class _McpTestSeam:
+    """mcp_test_control's seam on this gateway: the tool calls its route with the request it serves, so the key is
+    resolved, an address refused and a stored secret reached exactly as on POST /v1/mcp-test."""
+
+    def __init__(self, request: Request):
+        self.request = request
+
+    async def test(self, url: str, auth: str | None) -> dict:
+        try:
+            return await test_mcp_public(McpTestBody(url=url, auth=auth), self.request)
+        except HTTPException as e:
+            d = e.detail
+            if isinstance(d, dict) and d.get("__uhp__"):
+                raise mcp_test_control.Refused(str(d.get("code") or ""), str(d.get("message") or "")) from None
+            raise mcp_test_control.Refused("error", d if isinstance(d, str) else "") from None
+
+
+async def _mcp_test_tool(request: Request, name: str, arguments: dict):
+    return await mcp_test_control.run(_McpTestSeam(request), name, arguments)
+
+
+_PUBLIC_MCP.register_tools(mcp_test_control.tools(), _mcp_test_tool)
 
 
 # ── The database, an ordinary MCP server ──────────────────────────────────────────────────────

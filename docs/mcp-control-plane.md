@@ -61,6 +61,16 @@ Malformed JSON, invalid requests, unknown methods, unknown tools and invalid res
 JSON-RPC errors. Tool execution failures return an MCP tool result with `isError: true`.
 Unexpected handler errors are returned as `-32603` without exposing details.
 
+## Tools
+
+| Tool | Route it stands on | What it does |
+|---|---|---|
+| `mcp_server_test` | `POST /v1/mcp-test` | Contacts an outside MCP server and answers whether it is reachable and which tools it lists |
+
+The tool calls its route with the current request, so the key, the workspace, the addresses that may be tried and
+the use of a stored secret are the route's own. A server that is unreachable or refuses is a finished test
+(`ok: false`), not a tool error. The token is redacted from what the server says, as on the route.
+
 ## Current scope
 
 This page describes the shared infrastructure. Individual tools arrive with the platform
@@ -68,7 +78,7 @@ modules: harnesses and tasks (#916), capabilities (#917) and memory (#918). The 
 is #919. The stdio shim, progress notifications for long-running tasks and the OpenAPI coverage
 check are follow-up work.
 
-The production registry is empty until those modules register their tools. Local verification
+The production registry holds the tools listed above; the other modules add theirs. Local verification
 used test-only `echo` and `whoami` registrations. The shared path was checked with the official
 MCP `2026-07-28` schema, the official Python MCP SDK, and real Claude Code and Codex CLI
 connections across recent client versions.
