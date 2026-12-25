@@ -2798,6 +2798,58 @@ def _git(ws: str, *args: str, check: bool = False, env: dict | None = None,
                 del _GIT_RUNNING[ws]
 
 
+# Everything of the workspace into its repository, but what its .gitignore leaves out (_git_ensure).
+_GIT_ADD_ALL = ("add", "-A", "--", ".")
+
+# Runs of _git_keep that kept nothing, and folders left out of one, since the runner started: the log's counts.
+_GIT_KEEP_COUNT = {"failed": 0, "left out": 0}
+_GIT_KEEP_WHY = (("dubious ownership", "the folder belongs to another user"), ("index.lock", "another git holds the index"),
+                 ("No space left", "the disk is full"), ("Permission denied", "a file can't be read or written"),
+                 ("was not run", "git was not run"))
+
+
+def _git_keep_counted(what: str, n: int = 1) -> int:
+    with _GIT_RUNNING_LOCK:
+        _GIT_KEEP_COUNT[what] += n
+        return _GIT_KEEP_COUNT[what]
+
+
+def _git_without_commit(ws: str) -> list[bytes]:
+    """The folders of the workspace that are repositories without a commit. Git has nothing to record for one, and one is
+    enough for `add` to take in nothing at all. A folder with files the task's repository already has is none of them."""
+    r = _git(ws, "ls-files", "--others", "--exclude-standard", "-z", raw=True)
+    if r.returncode:
+        return []
+    return [p.rstrip(b"/") for p in r.stdout.split(b"\0") if p.endswith(b"/")
+            and _git(ws, "--literal-pathspecs", "add", "--dry-run", "--pathspec-from-file=-", "--pathspec-file-nul",
+                     stdin=p + b"\0", raw=True).returncode]
+
+
+def _git_keep(ws: str, message: str) -> str:
+    """Commit the workspace as it stands: the commit's id, or "" when `add` or `commit` failed, because the commit then on
+    HEAD lacks what is new. A repository without a commit is left out by its path; it is recorded once it has one."""
+    step, r = "add", _git(ws, *_GIT_ADD_ALL, raw=True)
+    if r.returncode:
+        left = _git_without_commit(ws)
+        if left:
+            print(f"[git] {len(left)} folder(s) left out, each a repository without a commit "
+                  f"({_git_keep_counted('left out', len(left))} since the start)", flush=True)
+            paths = [*(a.encode() for a in _GIT_ADD_ALL[3:]), *(b":(exclude,top,literal)" + p for p in left)]
+            r = _git(ws, "add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul", stdin=b"\0".join(paths), raw=True)
+    if not r.returncode:
+        step, r = "commit", _git(ws, "commit", "-q", "-m", message, "--allow-empty", raw=True)
+    if not r.returncode:
+        step, r = "rev-parse", _git(ws, "rev-parse", "HEAD", raw=True)
+        head = r.stdout.decode(errors="replace").strip()
+        if not r.returncode and re.fullmatch(r"[0-9a-f]{40}", head):
+            return head
+    said = r.stderr.decode(errors="replace")            # it can name the workspace's files: only its kind is logged
+    why = next((w for k, w in _GIT_KEEP_WHY if k in said), "other")
+    print(f"[git] the workspace was not committed: {step} failed, {why} ({_git_keep_counted('failed')} since the start)",
+          flush=True)
+    return ""
+
+
 # Config the runner rewrites every turn and that can carry MCP credentials (see CHECKPOINT_EXCLUDE).
 _PER_TURN_CONFIG = (".harness/opencode.json", ".harness/kilo.json", ".harness/mcp.json",
                     ".harness/mcp-bridge/", ".harness/ask/")
@@ -23052,19 +23104,15 @@ def checkpoint(background_tasks: BackgroundTasks, identifier: str = "", commit: 
         # Not an empty archive: the gateway would keep it in place of the last good checkpoint.
         raise HTTPException(404, "This task has no folder here.")
     _git_ensure(ws)
-    if commit != "0":
-        _git(ws, "add", "-A")
-        _git(ws, "commit", "-q", "-m", f"checkpoint {int(time.time())}", "--allow-empty")
+    kept = _git_keep(ws, f"checkpoint {int(time.time())}") if commit != "0" else ""
     # Both identities are read before archiving; Git metadata that can't be read must not lose the
     # workspace. The full commit is the turn's branch point (the gateway's _branch_point_put), so it
     # is sent only for a checkpoint that committed: a mid-turn tarball is not the HEAD commit's tree.
+    # One that could not commit everything names no commit at all: HEAD is then an earlier state.
     head = full_commit = ""
     try:
-        if commit != "0":
-            full_commit = _git(ws, "rev-parse", "HEAD").stdout.strip()
-            if not re.fullmatch(r"[0-9a-f]{40}", full_commit):
-                full_commit = ""
-        head = _git(ws, "rev-parse", "--short", "HEAD").stdout.strip()
+        if kept or commit == "0":
+            full_commit, head = kept, _git(ws, "rev-parse", "--short", "HEAD").stdout.strip()
     except Exception:
         head = full_commit = ""
     excl = [f"--exclude={p}" for p in CHECKPOINT_EXCLUDE]
@@ -23244,10 +23292,8 @@ def _produced_ack(ws: str) -> str:
     ONLY after it has captured the listed files, which is the one thing that makes 'collected'
     mean collected."""
     _git_ensure(ws)
-    _git(ws, "add", "-A")
-    _git(ws, "commit", "-q", "-m", f"collected {int(time.time())}", "--allow-empty")
-    head = _git_oid(_git(ws, "rev-parse", "HEAD").stdout)
-    if head:
+    head = _git_keep(ws, f"collected {int(time.time())}")
+    if head:                    # else the cursor stays, and the files are listed again
         _git(ws, "update-ref", _COLLECTED_REF, head)
     return head
 
