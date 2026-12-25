@@ -85,9 +85,12 @@ class _World:
         finally:
             server._TURN_THINKING.reset(token)
 
-    def call(self, n=3, stream=False, model=MODEL):
-        path, streamed, body, _ = FORMATS[self.fmt]
-        doc = {**body(n, model), **({"stream": True} if stream and not streamed else {})}
+    def body(self, n, model):
+        return FORMATS[self.fmt][2](n, model)
+
+    def call(self, n=3, stream=False, model=MODEL, **more):
+        path, streamed, _b, _t = FORMATS[self.fmt]
+        doc = {**self.body(n, model, **more), **({"stream": True} if stream and not streamed else {})}
         req = urllib.request.Request(self.base + (streamed if stream and streamed else path).format(m=model), method="POST",
                                      data=json.dumps(doc).encode(),
                                      headers={"authorization": f"Bearer {self.tok}", "x-goog-api-key": self.tok,
@@ -145,15 +148,19 @@ def test_a_refused_picture_goes_out_once_more_as_a_line_that_says_so(world, fmt,
 @pytest.mark.parametrize("status,message", [
     (500, NEMOTRON_SAYS), (502, NEMOTRON_SAYS), (503, NEMOTRON_SAYS), (529, NEMOTRON_SAYS), (504, NEMOTRON_SAYS),
     (429, NEMOTRON_SAYS), (408, NEMOTRON_SAYS), (401, NEMOTRON_SAYS), (403, NEMOTRON_SAYS),
-    (400, "Request contains an invalid argument."), (400, "Could not process image"),
-    (400, "messages.0.content.1.image.source.base64: image exceeds 5 MB maximum: 6291456 bytes > 5242880 bytes"),
-    (400, "The maximum image size is 2 MB"), (400, "Image dimensions exceed the maximum of 2 pixels"),
-    (400, "This model does not support image generation"), (400, "This model does not support image format bmp"),
-    (400, "This model does not support the image_type image/bmp")])
+    (400, "Request contains an invalid argument."), (400, "This model does not support image generation")])
 def test_no_other_refusal_takes_a_picture_out(world, status, message):
     w = world("responses", [(status, message)] * 6)
     assert w.call(3)[0] == status and set(w.pictures()) == {3}
     assert w.note() is None and server._IMAGES_CAP_SEEN == {}
+
+
+@pytest.mark.parametrize("message", [
+    "messages.0.content.1.image.source.base64: image exceeds 5 MB maximum: 6291456 bytes > 5242880 bytes",
+    "The maximum image size is 2 MB", "Image dimensions exceed the maximum of 2 pixels", "Could not process image",
+    "This model does not support image format bmp", "This model does not support the image_type image/bmp"])
+def test_a_word_on_one_picture_is_no_word_on_how_many_the_model_takes(message):
+    assert server._images_refused(_err(message)) is None
 
 
 @pytest.mark.parametrize("fmt", list(FORMATS))
@@ -291,7 +298,7 @@ def test_a_vendors_spelling_of_the_turns_model_is_the_turns_model(world):
     assert w.note() == NO_PICTURES
 
 
-LEFT_OUT = [{"pictures_left_out": {MODEL: 0}}]
+LEFT_OUT = [{"pictures_left_out": {MODEL: {"0"}}}]
 
 
 def _ended(monkeypatch, rec_of) -> list:

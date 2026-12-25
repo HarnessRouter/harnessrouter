@@ -48,6 +48,7 @@ import asyncio
 import base64
 import codecs
 import contextvars
+import concurrent.futures
 import hashlib
 import http.client
 import ipaddress
@@ -7876,7 +7877,8 @@ def _with_free_form_objects(body: bytes) -> bytes:
 def _image_in_tool_result_refused(code: int, data: bytes) -> bool:
     """Whether a provider's refusal is about an image it was handed (see _tool_images_as_text)."""
     low = data.lower()
-    return code in (400, 404, 415, 422) and (b"image" in low or b"toolmessagecontent" in low)
+    return (code in (400, 404, 415, 422) and (b"image" in low or b"toolmessagecontent" in low)
+            and not (_PICTURE_LARGE_RE.search(data) or _PICTURE_UNREAD_RE.search(data)))   # one picture's own fault, not its place's
 
 
 def _stringify_assistant_content(body: bytes) -> bytes:
@@ -8046,6 +8048,28 @@ _IMAGES_NONE_RE = re.compile(rb"(?:doesn't support the image|does not support (?
 _IMAGES_REFUSED_STATUS = (400, 404, 413, 422)
 _IMAGE_NOT_SENT = "[An image from earlier in this conversation is not shown here.]"
 _IMAGE_TEXT_ONLY = "[An image is not shown here: this model reads text only.]"
+# One picture a provider refuses for itself: too large (bytes or dimensions), or nothing it can read (its data, its format).
+# Such a picture failed its turn and, replayed with the conversation, every turn after. The words are the providers' own:
+# Anthropic's "image exceeds 5 MB maximum" and "Could not process image", OpenAI's "You uploaded an unsupported image" and
+# the codes of its Responses API, Google's "Unable to process input image" and "Provided image is not valid". A picture a
+# provider declines for what it shows, or could not fetch from its address, is neither.
+_PICTURE_LARGE_RE = re.compile(rb"image exceeds \d[\d.,]*\s*[kmg]i?b\b|image dimensions? exceed|image (?:file )?size exceed"
+                               rb"|maximum image (?:file )?size|images? (?:is|are) too (?:large|big)\b"
+                               rb"|image_(?:file_)?too_large", re.I)
+_PICTURE_UNREAD_RE = re.compile(rb"could not process image|not represent a valid image|unable to process input image"
+                                rb"|provided image is not valid|image does not match the provided media type"
+                                rb"|specified using the image/[\w.+-]+ media type, but|media_type: Input should be 'image/"
+                                rb"|uploaded an unsupported image|unsupported[ _]image[ _](?:format|type|media[ _]type|mime)"
+                                rb"|does not support (?:the )?image[ _](?:format|type)\b|invalid (?:base64 )?image(?:_url| data)\."
+                                rb"|invalid_image_format|invalid_base64_image|image_parse_error|empty_image_file|image_too_small",
+                                re.I)
+_PICTURE_LINES = {"large": "[An image is not shown here: it is too large for this model.]",
+                  "unread": "[An image is not shown here: this model could not read it.]"}
+_PICTURE_NOTES = {"large": "The model of this turn did not see one or more pictures in this conversation: too large for this model.",
+                  "unread": "The model of this turn did not see one or more pictures in this conversation: it could not read them."}
+# Where a provider says a picture sits, in the request's own shape: "messages.4.content.0.tool_result.content.1.image.source"
+# (Anthropic), "input[0].content[1].image_url" (OpenAI), "contents[0].parts[1].inline_data" (Google)
+_PICTURE_AT_RE = re.compile(r"\b(?:messages|input|contents)(?:[.\[\]]+\w+)+", re.A)
 
 
 def _is_image_part(x: object) -> bool:
@@ -8095,10 +8119,17 @@ def _images_refused(refused: bytes) -> int | None:
 
 
 def _fit_images(body: bytes, cap: int) -> bytes:
-    """The request with at most `cap` image parts, the most recent kept; each earlier one becomes a text part of
-    the same shape (Responses input_text, chat and Messages text, Google's untyped text). Any shape: the parts are
-    found wherever they sit (a message's content, a tool result's output). A Google function response takes no text
-    among its parts, so there the line goes into its response. Returned byte for byte when nothing is over the cap."""
+    """The request with at most `cap` image parts, the most recent kept (_pictures_as_lines)."""
+    said = _IMAGE_TEXT_ONLY if cap <= 0 else _IMAGE_NOT_SENT
+    return _pictures_as_lines(body, lambda parts: {i: said for i in range(len(parts) - max(cap, 0))})
+
+
+def _pictures_as_lines(body: bytes, lines) -> bytes:
+    """The request with some of its image parts as text parts of the same shape (Responses input_text, chat and Messages
+    text, Google's untyped text): `lines` is given all of them in order and answers which, by number, and the line each
+    becomes. Any shape: the parts are found wherever they sit (a message's content, a tool result's output). A Google
+    function response takes no text among its parts, so there the line goes into its response. Returned byte for byte
+    when none is to go."""
     if not body or (b"image" not in body):
         return body
     try:
@@ -8122,11 +8153,10 @@ def _fit_images(body: bytes, cap: int) -> bytes:
                     walk(v)
 
     walk(doc)
-    over = len(found) - max(cap, 0)
-    if over <= 0:
+    out = lines([parent[i] for parent, i, _answer in found])
+    if not out:
         return body
-    said = _IMAGE_TEXT_ONLY if cap <= 0 else _IMAGE_NOT_SENT
-    for parent, i, answer in found[:over]:
+    for (parent, i, answer), said in ((found[n], said) for n, said in out.items()):
         kind = _IMAGE_PARTS.get(str(parent[i].get("type")))
         parent[i] = {"type": kind, "text": said} if kind else {"text": said}
         if answer is not None:
@@ -8135,7 +8165,7 @@ def _fit_images(body: bytes, cap: int) -> bytes:
             # under a name of its own: a tool's own field stays as the tool gave it
             name = next(k for k in ("images", *(f"images_{n}" for n in range(2, len(response) + 3))) if response.get(k, said) == said)
             answer["response"] = {**response, name: said}
-    for parent, _i, answer in found[:over]:
+    for parent, _i, answer in found:
         if answer is not None:
             parent[:] = [p for p in parent if p is not None]
             if not parent:
@@ -8143,21 +8173,207 @@ def _fit_images(body: bytes, cap: int) -> bytes:
     return json.dumps(doc).encode()
 
 
+def _picture_key(part: dict, route: tuple[str, ...]) -> str:
+    """One picture on one route, by its own data or address: what a refusal of it is kept by, never the picture."""
+    def own(x) -> str:
+        if isinstance(x, str):
+            return x.partition(";base64,")[2] or x
+        for k in ("source", "image_url", "file_id", "inlineData", "inline_data", "fileData", "file_data", "data", "url",
+                  "fileUri", "file_uri") if isinstance(x, dict) else ():
+            if x.get(k):
+                return own(x[k])
+        return ""
+    return hashlib.sha256("\n".join((*route, own(part))).encode("utf-8", "replace")).hexdigest()[:32]
+
+
+def _picture_at(doc, path: str) -> dict | None:
+    """The image part a provider's words name in the request it was sent, or None when they name none for certain: every
+    step must be there, and the step after the picture must be its own (a provider asked through another's translation
+    names a place in a request this relay never saw)."""
+    at = doc
+    for step in re.findall(r"\w+", path):
+        if isinstance(at, list):
+            at = at[int(step)] if step.isdecimal() and int(step) < len(at) else None
+            continue
+        if not isinstance(at, dict):
+            return None
+        # Google names a field inline_data that the request may spell inlineData
+        field = next((k for k in at if k.replace("_", "").lower() == step.replace("_", "").lower()), None)
+        if field is None and step != at.get("type"):
+            return None
+        if _is_image_part(at):
+            return at
+        at = at if field is None else at[field]
+    return None
+
+
+def _picture_refused(refused: bytes, body: bytes, route: tuple[str, ...]) -> tuple[str, set[str], bool] | None:
+    """What a refusal of one picture for itself says: "large" or "unread", which picture (_picture_key), and whether the
+    provider named it. Named nowhere, it is the most recent one: the one the conversation did not have at its last answer.
+    None when the refusal is not of a picture."""
+    kind = "large" if _PICTURE_LARGE_RE.search(refused or b"") else "unread" if _PICTURE_UNREAD_RE.search(refused or b"") else ""
+    if not kind:
+        return None
+    doc = json.loads(body)
+    named = {_picture_key(part, route) for path in _PICTURE_AT_RE.findall(refused.decode("utf-8", "replace"))
+             if (part := _picture_at(doc, path))}
+    if named:
+        return kind, named, True
+    last: list[dict] = []
+    _pictures_as_lines(body, lambda parts: last.extend(parts[-1:]))
+    return (kind, {_picture_key(last[0], route)}, False) if last else None
+
+
+def _without_refused(body: bytes, refused: dict[str, str], route: tuple[str, ...]) -> tuple[bytes, set[str]]:
+    """The request without the pictures `refused` names (_picture_key: kind), and the kinds of those it carried."""
+    kinds: set[str] = set()
+
+    def lines(parts: list[dict]) -> dict[int, str]:
+        out = {i: kind for i, part in enumerate(parts) if (kind := refused.get(_picture_key(part, route)))}
+        kinds.update(out.values())
+        return {i: _PICTURE_LINES[kind] for i, kind in out.items()}
+    return (_pictures_as_lines(body, lines), kinds) if refused else (body, kinds)
+
+
+def _pictures_words(said: set[str]) -> str:
+    """What the person reads of the pictures a turn's model was not sent: `said` is how many it takes in one request, when
+    that was the reason (the least named), and the kinds of those refused for themselves."""
+    caps = [int(x) for x in said if x.isdecimal()]
+    n = min(caps) if caps else None
+    if n == 0:
+        return "The model of this turn takes no pictures, so it did not see the ones in this conversation."
+    return " ".join(([] if n is None else [
+        f"The model of this turn takes at most {n} picture{'s' if n > 1 else ''} in one request, so it did not see the "
+        f"earlier ones in this conversation."]) + [_PICTURE_NOTES[k] for k in ("large", "unread") if k in said])
+
+
+def _stream_failure_in(data: bytes) -> dict | None:
+    """The error object of a streamed answer's event that failed it, or None: OpenAI Responses' `response.failed`
+    (response.error) and its `error` event (code and message at the event's top), Anthropic's `error` event, and a chat
+    chunk's top-level `error` (Azure, OpenRouter)."""
+    try:
+        doc = json.loads(bytes(data).strip())
+    except ValueError:
+        return None
+    if not isinstance(doc, dict):
+        return None
+    if doc.get("type") == "response.failed":
+        err = doc["response"].get("error") if isinstance(doc.get("response"), dict) else None
+    elif isinstance(doc.get("error"), dict):
+        err = doc["error"]
+    elif doc.get("type") == "error":
+        err = {k: doc[k] for k in ("code", "message", "param") if k in doc}
+    else:
+        return None
+    return err if isinstance(err, dict) and err else None
+
+
+# A provider that checks a picture only once its answer has begun says so inside a 200: OpenAI's Responses API lists the
+# picture codes among what a `response.failed` carries, and OpenRouter commits its 200 before the first token. What comes
+# before the answer itself (these events, a chat chunk that names only a role) is held back until the next event tells,
+# for _STREAM_HEAD_S at most, on a call that carries pictures; a refusal that comes later goes on as it is.
+_STREAM_HEAD_S = 5.0
+_STREAM_OPENS = frozenset({"response.created", "response.in_progress", "response.queued", "message_start", "ping"})
+_STREAM_NO_REFUSAL = ("server_error", "rate_limit", "overloaded", "api_error", "timeout")
+
+
+def _stream_opens(doc) -> bool:
+    """Whether one event of a streamed answer carries nothing of the answer yet."""
+    if not isinstance(doc, dict) or str(doc.get("type") or "") in _STREAM_OPENS:
+        return isinstance(doc, dict)
+    choices = doc.get("choices")
+    return isinstance(choices, list) and not any(
+        c.get("finish_reason") or any(v for k, v in (c.get("delta") or {}).items() if k != "role")
+        for c in choices if isinstance(c, dict))
+
+
+def _stream_head_says(data: bytes) -> tuple[bool, bytes]:
+    """Of the whole lines a streamed answer began with: whether they settle it, and the refusal they carry (b"" for none),
+    in the shape of an error answer, with the use it names. A failure of the provider's own (a 5xx, a rate limit) is no
+    refusal."""
+    for line in data[:data.rfind(b"\n") + 1].split(b"\n"):
+        event = line[5:].strip() if line.startswith(b"data:") else b""
+        if not event:
+            continue
+        err = _stream_failure_in(event)
+        if err is not None:
+            code = str(err.get("code") or err.get("type") or "").lower()
+            ok = int(code) in _IMAGES_REFUSED_STATUS if code.isdecimal() else not code.startswith(_STREAM_NO_REFUSAL)
+            doc = json.loads(event)
+            answer = doc["response"] if isinstance(doc.get("response"), dict) else doc
+            used = {"object": "chat.completion" if answer is doc else "response", "usage": answer["usage"]} if answer.get("usage") else {}
+            return True, json.dumps({"error": err, **used}).encode() if ok else b""
+        try:
+            opens = _stream_opens(json.loads(event))
+        except ValueError:
+            opens = False
+        if not opens:
+            return True, b""
+    return False, b""
+
+
+# route and picture (_picture_key) -> (what it was refused for, until when that is kept)
+_PICTURES_OUT: dict[str, tuple[str, float]] = {}
+
+
+def _pictures_kept() -> dict[str, str]:
+    """The pictures refused for themselves, by _picture_key, as long as that is kept: what each was refused for."""
+    now = time.monotonic()
+    for k in [k for k, (_kind, until) in list(_PICTURES_OUT.items()) if until <= now]:
+        _PICTURES_OUT.pop(k, None)
+    return {k: kind for k, (kind, _until) in list(_PICTURES_OUT.items())}
+
+
+class _HeldHead:
+    """A streamed answer whose first chunks were read (_stream_head), whole again: those, the read still waiting, the rest."""
+
+    def __init__(self, resp, chunks: list[bytes], waiting: concurrent.futures.Future | None):
+        self._resp, self._chunks, self._waiting = resp, chunks, waiting
+
+    def __getattr__(self, name: str):
+        return getattr(self._resp, name)
+
+    def read1(self, n: int = -1) -> bytes:
+        if self._chunks:
+            return self._chunks.pop(0)
+        waiting, self._waiting = self._waiting, None
+        return waiting.result() if waiting is not None else self._resp.read1(n)     # a broken connection raises here
+
+
+def _stream_head(resp) -> tuple[_HeldHead, bytes]:
+    """A streamed answer with its first events looked at (_stream_head_says): the answer as if unread, and the refusal it
+    began with (b"" for none). Each read has a thread of its own, so a quiet provider holds the answer no longer than that."""
+    chunks, waiting, until = [], None, time.monotonic() + _STREAM_HEAD_S
+    settled, refused = False, b""
+
+    def read(into: concurrent.futures.Future) -> None:
+        try:
+            into.set_result(resp.read1(65536))
+        except BaseException as e:  # noqa: BLE001 — raised where the answer is read on
+            into.set_exception(e)
+    while not settled:
+        waiting = concurrent.futures.Future()
+        threading.Thread(target=read, args=(waiting,), daemon=True).start()
+        concurrent.futures.wait([waiting], timeout=max(0.0, until - time.monotonic()))
+        if not waiting.done() or waiting.exception() is not None or not waiting.result():
+            break                                     # nothing more in time, a broken read or its end: told as it comes
+        chunks.append(waiting.result())
+        waiting = None
+        settled, refused = _stream_head_says(b"".join(chunks))
+    return _HeldHead(resp, chunks, waiting), refused
+
+
 def _pictures_note(rec: dict) -> dict | None:
     """The note a turn's person reads when its model was sent the conversation without some of its pictures, None when it
     saw all of them: read off the routes the turn registered, for the turn's own model (a helper model's calls are not said).
     It follows the turn's result: words before it would stand in for an answer that only the result carries."""
-    model = str(rec.get("model") or "")
+    model, said = str(rec.get("model") or ""), set()
     for f in rec.get("routes") or []:
         left = f.get("pictures_left_out") if isinstance(f, dict) and not f.get("aux") else None
-        for m, n in (left or {}).items():
-            if model and m not in (model, f.get("native_model")) and reasoning.bare(m) != reasoning.bare(model):
-                continue
-            return {"type": "system", "subtype": "notice", "_ts": time.time(), "text":
-                    "The model of this turn takes no pictures, so it did not see the ones in this conversation." if n == 0 else
-                    f"The model of this turn takes at most {n} picture{'s' if n > 1 else ''} in one request, so it did not see the "
-                    f"earlier ones in this conversation."}
-    return None
+        for m, why in (left or {}).items():
+            if not model or m in (model, f.get("native_model")) or reasoning.bare(m) == reasoning.bare(model):
+                said |= why
+    return {"type": "system", "subtype": "notice", "_ts": time.time(), "text": _pictures_words(said)} if said else None
 
 
 def _image_count(body: bytes) -> int:
@@ -9835,12 +10051,21 @@ class _HermesRelayHandler(http.server.BaseHTTPRequestHandler):
         image_model = str(flags.get("model") or "") if flags.get("google_native") else str(_body_model)
         image_route = (str(flags.get("session") or ""), (urllib.parse.urlsplit(base).hostname or "").lower(), image_model)
         image_cap = _image_cap(image_model, image_route) if body is not None else None
+
+        def pictures_said(why: set[str]) -> None:
+            """What the person reads of the pictures this model was not sent (_pictures_note)."""
+            flags.setdefault("pictures_left_out", {}).setdefault(image_model, set()).update(why)
+        if body is not None and image_cap != 0:
+            body, kinds = _without_refused(body, _pictures_kept(), image_route)      # refused for themselves
+            if kinds:
+                headers["content-length"] = str(len(body))
+                pictures_said(kinds)
         if image_cap is not None:
             fitted = _fit_images(body, image_cap)
             if fitted is not body:
                 body = fitted
                 headers["content-length"] = str(len(body))
-                flags.setdefault("pictures_left_out", {})[image_model] = image_cap
+                pictures_said({str(image_cap)})
         # The thinking level the turn asked for, written the way this route and this model take it
         # (runner/reasoning.py). Last of the body's changes, so it is what the provider reads. A
         # turn that asked for none never reaches here: its body leaves as the client wrote it.
@@ -9865,11 +10090,69 @@ class _HermesRelayHandler(http.server.BaseHTTPRequestHandler):
         tried_slim = False
         dropped_once = False
         pictures_out = False    # the images were refused and left out, once per call
+        guessed: dict[str, str] = {}     # the picture left out that no provider named, until the call goes without it
+
+        def without_pictures(status: int, data: bytes) -> bool:
+            """A refusal of the conversation's images (none taken, or more than the model's limit): learned for this route,
+            and the body fitted to go once more with the images it takes. A refusal of one picture for itself
+            (_picture_refused): kept, and the body without that one. Any other refusal: False, and nothing is changed."""
+            nonlocal body, plain, pictures_out
+            sent_images = _image_count(body)
+            allowed = _images_refused(data) if sent_images else None
+            if allowed is not None and allowed >= sent_images:
+                allowed = None
+            one = _picture_refused(data, body, image_route) if sent_images and allowed is None else None
+            if allowed is None and not one:
+                return False
+            pictures_out = True
+            try:
+                # a refused call counts only where the provider says what it used
+                _usage_add(flags, _usage_in_doc(json.loads(data)))
+            except ValueError:
+                pass
+            base_name = str(flags.get("backend") or "-")
+            with _HERMES_RELAY["totals"]:
+                n = _PICTURES_REFUSED[(base_name, image_model)] = _PICTURES_REFUSED.get((base_name, image_model), 0) + 1
+            how = f"[relay] pictures refused base={base_name} model={image_model} status={status} sent={sent_images}"
+            if one:
+                kind, which, named = one
+                bad = dict.fromkeys(which, kind)
+                body = _without_refused(body, bad, image_route)[0]
+                plain = _without_refused(plain, bad, image_route)[0] if plain is not None else None
+                if named:
+                    pictures_kept_out(bad)
+                else:
+                    guessed.update(bad)
+                print(f"{how} one={kind} named={int(named)} count={n}: sent again without {'it' if named else 'the most recent one'}",
+                      flush=True)
+            else:
+                _images_learn(image_route, allowed)
+                pictures_said({str(allowed)})
+                body = _fit_images(body, allowed)
+                plain = _fit_images(plain, allowed) if plain is not None else None
+                print(f"{how} takes={allowed} count={n}: sent again with those, and with those for {int(_IMAGES_CAP_KEEP_S)} s",
+                      flush=True)
+            headers["content-length"] = str(len(body))
+            return True
+
+        def pictures_kept_out(bad: dict[str, str]) -> None:
+            _PICTURES_OUT.update({k: (kind, time.monotonic() + _IMAGES_CAP_KEEP_S) for k, kind in bad.items()})
+            pictures_said(set(bad.values()))
         for attempt in (0, 1, 2):
             req = urllib.request.Request(base.rstrip("/") + tail, data=body,
                                          method=self.command, headers=headers)
             try:
                 resp = _RELAY_OPENER.open(req, timeout=HR_RELAY_UPSTREAM_TIMEOUT_S)
+                refused = b""
+                if ("text/event-stream" in (resp.headers.get("content-type") or "") and body is not None
+                        and (guessed or not pictures_out and _image_count(body))):
+                    resp, refused = _stream_head(resp)          # a refusal may come inside a 200
+                if refused and attempt < 2 and not pictures_out and without_pictures(resp.status, refused):
+                    resp.close()
+                    effort_back = False
+                    continue
+                if guessed and not refused:
+                    pictures_kept_out(guessed)                  # the call went without it: it was the one
                 # Answered: this call's own refusal was repaired (its retry without stream_options,
                 # an unknown field, a level), and a turn that fails later fails for another reason,
                 # which the refusal must not be read as (_relay_refusal_unsaid, #612).
@@ -9895,28 +10178,8 @@ class _HermesRelayHandler(http.server.BaseHTTPRequestHandler):
                     headers["content-length"] = str(len(body))
                     continue
                 effort_back = False
-                # A refusal of the conversation's images (none taken, or more than the model's limit):
-                # learned for this route and sent once more with the images it takes. Any other
-                # refusal goes on to the repairs below.
-                sent_images = _image_count(body) if attempt < 2 and not pictures_out and e.code in _IMAGES_REFUSED_STATUS else 0
-                allowed = _images_refused(data) if sent_images else None
-                if allowed is not None and allowed < sent_images:
-                    pictures_out = True
-                    _images_learn(image_route, allowed)
-                    flags.setdefault("pictures_left_out", {})[image_model] = allowed
-                    try:
-                        # a refused call counts only where the provider says what it used
-                        _usage_add(flags, _usage_in_doc(json.loads(data)))
-                    except ValueError:
-                        pass
-                    body = _fit_images(body, allowed)
-                    headers["content-length"] = str(len(body))
-                    base_name = str(flags.get("backend") or "-")
-                    with _HERMES_RELAY["totals"]:
-                        n = _PICTURES_REFUSED[(base_name, image_model)] = _PICTURES_REFUSED.get((base_name, image_model), 0) + 1
-                    print(f"[relay] pictures refused base={base_name} model={image_model} status={e.code} sent={sent_images} "
-                          f"takes={allowed} count={n}: sent again with those, and with those for {int(_IMAGES_CAP_KEEP_S)} s",
-                          flush=True)
+                # A refusal of the conversation's images, or of one of them. Any other goes on to the repairs below.
+                if attempt < 2 and not pictures_out and e.code in _IMAGES_REFUSED_STATUS and without_pictures(e.code, data):
                     continue
                 bare = (_without_chat_cache(body) if body is not None and flags.get("chat_cache")
                         and self.path.endswith("/chat/completions") else None)
