@@ -806,3 +806,43 @@ def test_mint_claim_contention_store_errors_and_cancellation(w, monkeypatch):
         (sid_new,) = [k for k in w.records if k not in seen]
         assert len(ended) == before + 1 and f"realtime-mint::{sid_new}" not in w.locks
         w.svc.ports.put = real_put
+
+
+@pytest.mark.parametrize("landed", ["before the break", "after the break"])
+def test_a_call_whose_request_breaks_off_while_it_is_marked_live_is_closed_and_never_billed(w, monkeypatch, landed):
+    ended, real_put = _track_end(w, monkeypatch), w.svc.ports.put
+    order = []
+
+    async def run():
+        reached, go = asyncio.Event(), asyncio.Event()
+
+        async def put(sid, props):
+            if props.get("status") != rp.LIVE:
+                return await real_put(sid, props)
+            if landed == "before the break":
+                await real_put(sid, props)
+            reached.set()
+            await go.wait()
+            if landed == "after the break":
+                await real_put(sid, props)
+            order.append("written")
+            return True
+
+        w.svc.ports.put = put
+        task = asyncio.create_task(w.svc.create(P, HID, HV, rp.SessionBody(max_minutes=5)))
+        await reached.wait()
+        task.cancel()
+        for _ in range(5):
+            await asyncio.sleep(0)
+        go.set()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    asyncio.run(run())
+    w.svc.ports.put = real_put
+    (sid, rec), = w.records.items()
+    assert order == ["written"] and len(ended) == 1
+    assert (rec["status"], rec["rt_open"], rec["rt_billed_by"]) == ("failed", "0", "none")
+    assert f"realtime-mint::{sid}" not in w.locks
+    w.now[0] = T0 + 600.0
+    assert asyncio.run(w.svc.sweep()) == 0 and w.posted == []

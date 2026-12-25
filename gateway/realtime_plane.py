@@ -2319,7 +2319,7 @@ class Service:
                 # what the call's thread opens with: the skills it left out, and why (CallStream, ports.turns)
                 **({"rt_notice": note} if note else {})}
         # Only a call still minting, open, and within its deadline becomes live; the claim orders this with settle().
-        claim, mine, recorded = f"realtime-mint::{sid}", False, False
+        claim, mine, recorded, writing = f"realtime-mint::{sid}", False, False, None
         try:
             mine = await self.ports.lock(claim, MINT_CLAIM_S)
         except Exception:  # noqa: BLE001 — claim store did not answer: cannot safely mark live
@@ -2329,11 +2329,12 @@ class Service:
                 cur = await self._read_mint(sid)
                 still_minting = bool(cur) and str(cur.get("status")) == "minting" and str(cur.get("rt_open")) == "1"
                 if still_minting and clock() < deadline:
-                    recorded = bool(await self.ports.put(sid, live))
+                    writing = asyncio.ensure_future(self.ports.put(sid, live))
+                    recorded = bool(await asyncio.shield(writing))
                 if bool(cur) and str(cur.get("status")) == "minting" and not recorded:
                     await self._put_unstarted(sid)
         except BaseException:
-            await asyncio.shield(asyncio.create_task(self._end_minted(sid, minted.ref)))
+            await asyncio.shield(asyncio.create_task(self._broken_off(sid, minted.ref, writing)))
             raise
         finally:
             if mine:
@@ -2379,6 +2380,18 @@ class Service:
         except Exception as e:  # noqa: BLE001 — the secret is not handed out either way
             print(f"[realtime] provider end failed sid={sid}: {type(e).__name__}", flush=True)
 
+    async def _broken_off(self, sid: str, ref: dict, writing: asyncio.Future | None) -> None:
+        """The request ended while its call was being marked live: nobody has its credential, so it is ended, and closed
+        on its record with nothing to bill, whether or not that write went through (it is let finish first)."""
+        await self._end_minted(sid, ref)
+        if writing is not None:
+            await asyncio.wait([writing])
+            if not writing.cancelled():
+                writing.exception()                    # said by the request already
+        cur = await self._read_mint(sid)
+        if cur and str(cur.get("status")) in ("minting", LIVE):
+            await self._put_unstarted(sid)
+
     async def _read_mint(self, sid: str) -> dict | None:
         try:
             return await self.ports.get(sid)
@@ -2387,7 +2400,8 @@ class Service:
 
     async def _put_unstarted(self, sid: str) -> None:
         try:
-            if not await self.ports.put(sid, {"status": "failed", "rt_open": "0", "rt_end_reason": "not started"}):
+            if not await self.ports.put(sid, {"status": "failed", "rt_open": "0", "rt_end_reason": "not started",
+                                              "rt_billed_by": "none"}):
                 print(f"[realtime] unstarted call record not closed sid={sid}", flush=True)
         except Exception as e:  # noqa: BLE001 — the sweep closes it once its deadline passes
             print(f"[realtime] unstarted call record not closed sid={sid}: {type(e).__name__}", flush=True)
