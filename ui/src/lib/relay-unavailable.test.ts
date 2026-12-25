@@ -65,7 +65,7 @@ test('the log line is built from the path segments alone, never a query', () => 
 });
 
 test.each(['engine', 'harness'])('the %s relay answers through relayUnavailable and names no service in an error', (relay) => {
-  const src = readFileSync(join(__dirname, '..', 'app', 'api', relay, '[...path]', 'route.ts'), 'utf8');
+  const src = readFileSync(join(__dirname, '..', 'app', 'api', relay, '[...path]', relay === 'harness' ? 'proxy.ts' : 'route.ts'), 'utf8');
   expect(src).toContain(`relayUnavailable('${relay}', req.method, path || [], e`);
   expect(src).not.toMatch(/unreachable: \$\{/);
   expect(src).not.toMatch(/detail: `/);

@@ -5,9 +5,9 @@ import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { MemoryPage } from '@/components/hrui/memories/MemoryPage';
 
 export default function Page() {
-  const { id } = useParams<{ id: string }>();
+  const { id } = useParams<{ id: string }>()!;
   const router = useRouter();
-  const params = useSearchParams();
+  const params = useSearchParams()!;
   return (
     <MemoryPage key={id} id={id} tabParam={params.get('tab')} recordParam={params.get('record')} inParam={params.get('in')}
       onTab={(t) => router.replace(`/memories/${encodeURIComponent(id)}?tab=${t}`, { scroll: false })} />

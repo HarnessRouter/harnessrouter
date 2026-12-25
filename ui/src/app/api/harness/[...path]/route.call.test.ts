@@ -4,7 +4,7 @@ jest.mock('undici', () => ({ Agent: class { constructor() { /* no connection poo
 jest.mock('@/lib/edition', () => ({ LOCAL_MEMBER: 'owner', LOCAL_ORG: 'local', SELF_HOSTED: true }));
 jest.mock('@/lib/selfhost-auth', () => ({ AUTH_DISABLED: false, SESSION_COOKIE: 'hr_session', sessionValid: async (c?: string) => c === 'signed-in' }));
 
-import { POST } from './route';
+import { POST } from './proxy';
 
 const PATH = '/v1/realtime/connect';
 const BODY = JSON.stringify({ call_id: 'hrrt_1', connect: { transport: 'websocket', url: PATH, token: 't' }, connect_url: PATH });

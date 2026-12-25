@@ -47,7 +47,7 @@ function draftRow(b: Build) {
 
 export function BuildPage() {
   const router = useRouter();
-  const key = useSearchParams().get('b');
+  const key = useSearchParams()!.get('b');
   const b = useBuild(key);
   const [sideOff, toggleSide] = useSideOff();
   const [retry, setRetry] = useState(false);

@@ -7,7 +7,7 @@ jest.mock('undici', () => ({ Agent: class { constructor() { /* no connection poo
 jest.mock('@/lib/edition', () => ({ LOCAL_MEMBER: 'owner', LOCAL_ORG: 'local', SELF_HOSTED: true }));
 jest.mock('@/lib/selfhost-auth', () => ({ AUTH_DISABLED: false, SESSION_COOKIE: 'hr_session', sessionValid: async () => true }));
 
-import { GET } from './route';
+import { GET } from './proxy';
 
 type Sent = { url: string; headers: Record<string, string> };
 let sent: Sent[] = [];

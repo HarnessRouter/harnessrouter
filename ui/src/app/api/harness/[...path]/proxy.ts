@@ -19,13 +19,13 @@ import type { NextRequest } from 'next/server';
 import { Agent } from 'undici';
 import { LOCAL_MEMBER, LOCAL_ORG, SELF_HOSTED } from '@/lib/edition';
 import { AUTH_DISABLED, SESSION_COOKIE, sessionValid } from '@/lib/selfhost-auth';
+import { refusal } from '@/lib/selfhost-access';
 import { relayContentSecurityPolicy } from '@/lib/public-artifact-response';
 import { gatewayFirstSegment, oddSegment } from '@/lib/relay-path';
 import { placesCall, withCallAddress } from '@/lib/call-address';
 import { relayUnavailable } from '@/lib/relay-unavailable';
 
-export const dynamic = 'force-dynamic';
-export const maxDuration = 3700; // a synchronous turn may run for the gateway's full hour; this hop must outlast it
+const maxDuration = 3700; // a synchronous turn may run for the gateway's full hour; this hop must outlast it
 
 const GATEWAY =
   process.env.HARNESS_GATEWAY_URL ||
@@ -45,6 +45,10 @@ const INTERNAL_KEY = process.env.HARNESS_INTERNAL_KEY || '';
 const upstream = new Agent({ headersTimeout: maxDuration * 1000, bodyTimeout: maxDuration * 1000 });
 
 async function proxy(req: NextRequest, ctx: { params: Promise<{ path: string[] }> }) {
+  // The sign-in gate, before anything else: this address does not go through the middleware, which would cut its body,
+  // and is mounted in pages/api/harness, which reads it as it is sent on.
+  const no = await refusal(req);
+  if (no) return no;
   const { path } = await ctx.params;
   const segs = path || [];
   // The gateway's /internal/* routes are for services that hold the internal key themselves. A
@@ -130,6 +134,9 @@ async function proxy(req: NextRequest, ctx: { params: Promise<{ path: string[] }
   if (req.method !== 'GET' && req.method !== 'HEAD') {
     if (req.body) { init.body = req.body; init.duplex = 'half'; }
     else init.body = await req.arrayBuffer();
+    // fetch keeps a second copy of the whole body to repeat it after a redirect, which a streamed one can't be anyway.
+    // Without that copy, the memory a body takes here doesn't grow with its size.
+    init.redirect = 'error';
   }
 
   const started = Date.now();
@@ -195,3 +202,8 @@ export const POST = proxy;
 export const PUT = proxy;
 export const PATCH = proxy;
 export const DELETE = proxy;
+
+/** What Next answers by itself where a route has no OPTIONS, behind the same gate. */
+export async function OPTIONS(req: NextRequest) {
+  return (await refusal(req)) ?? new Response(null, { status: 204, headers: { allow: 'DELETE, GET, HEAD, OPTIONS, PATCH, POST, PUT' } });
+}

@@ -51,9 +51,9 @@ const enc = encodeURIComponent;
 const PHONE_MAX = 860;
 
 export default function SetupPage() {
-  const { id } = useParams<{ id: string }>();
+  const { id } = useParams<{ id: string }>()!;
   const router = useRouter();
-  const params = useSearchParams();
+  const params = useSearchParams()!;
   const rawTab = params.get('tab');
   const tab: SetupTab = tabOf(rawTab);
   const { row, cards, missing, failed, reload } = useSetup(id);

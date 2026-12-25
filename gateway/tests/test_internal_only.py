@@ -81,7 +81,7 @@ def test_every_internal_route_and_the_three_writers_go_through_the_one_guard():
 
 
 def test_the_console_proxy_does_not_forward_internal_routes_outside_a_self_hosted_box():
-    route = (Path(__file__).resolve().parents[2] / "ui" / "src" / "app" / "api" / "harness" / "[...path]" / "route.ts").read_text()
+    route = (Path(__file__).resolve().parents[2] / "ui" / "src" / "app" / "api" / "harness" / "[...path]" / "proxy.ts").read_text()
     # the first segment as the gateway will route it, after a segment it could read as another path
     # ('..%2finternal%2fx', '%2e%2e') has been refused in both editions (lib/relay-path)
     guard = route.index("if (!segs.length || segs.some(oddSegment) || (!SELF_HOSTED && gatewayFirstSegment(segs) === 'internal'))")
