@@ -310,6 +310,7 @@ def test_a_tokenrouter_connection_points_the_cli_at_the_relay_which_names_the_mo
     assert env["GEMINI_API_KEY"] != "tr-real"
     base, key, flags = _HERMES_RELAY["routes"][env["GEMINI_API_KEY"]]
     assert base == "https://api.tokenrouter.com" and key == "tr-real"
+    flags.pop("backend", None)            # the base, for the log line, where a turn is being built
     assert flags == {"google_native": True, "model": "gemini-3.8-flash", "native_model": "google/gemini-3.8-flash"}
     cfg = json.loads(pathlib.Path(d, ".harness", "home", ".gemini", "settings.json").read_text())
     assert cfg["modelConfigs"]["modelIdResolutions"]["gemini-3.8-flash"] == {"default": "gemini-3.8-flash", "contexts": []}
@@ -319,6 +320,7 @@ def test_a_tokenrouter_connection_points_the_cli_at_the_relay_which_names_the_mo
     assert env2["GOOGLE_GEMINI_BASE_URL"].startswith("http://127.0.0.1:") and env2["GEMINI_API_KEY"] != "AIza-t"
     base2, key2, flags2 = _HERMES_RELAY["routes"][env2["GEMINI_API_KEY"]]
     assert (base2, key2) == ("https://generativelanguage.googleapis.com", "AIza-t")
+    flags2.pop("backend", None)            # the base, for the log line, where a turn is being built
     assert flags2 == {"google_native": True, "model": "gemini-3.8-flash", "native_model": "", "google_own": True}
 
 
@@ -333,6 +335,7 @@ def test_a_hosted_connection_points_the_cli_at_the_relay_rooted_at_the_provider_
     assert env["GEMINI_API_KEY"] != "sk-hr-real"
     base, key, flags = _HERMES_RELAY["routes"][env["GEMINI_API_KEY"]]
     assert base == "https://api.harnessrouter.ai/v1/provider" and key == "sk-hr-real"
+    flags.pop("backend", None)            # the base, for the log line, where a turn is being built
     assert flags == {"google_native": True, "model": "gemini-3.8-flash", "native_model": "gemini-3.8-flash"}
 
 
