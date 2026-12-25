@@ -425,7 +425,7 @@ def test_a_document_stopped_at_its_memory_limit_is_said_as_such(through, monkeyp
             asyncio.run(gw.container_file_pdf("s", "f", request=None))
         return e.value.status_code, e.value.detail
     assert answer("too_much_memory") == (422, "This document needs too much memory to preview.")
-    assert answer("too_large") == (502, "could not convert this .docx file")          # its disk or its files: not said to be memory
+    assert answer("too_large") == (502, "This document could not be turned into a preview. Download it to open it.")      # its disk or its files
 
 
 def test_a_clip_stopped_at_its_memory_limit_is_said_as_such_and_a_picture_is_kept(through, clip):

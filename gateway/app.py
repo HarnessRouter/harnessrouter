@@ -7240,12 +7240,12 @@ async def _owned_session(request: Request, sid: str) -> tuple[str, dict]:
     org = p.get("org", "")
     v = await _vertex_get(sid)
     if not v or str(v.get("tenant") or "") != org or str(v.get("status")) == "deleted":
-        raise uhp_error(404, "session_not_found", "No session with that id.", "session_id")
+        raise uhp_error(404, "session_not_found", "This session doesn't exist, or it was deleted.", "session_id")
     if not _scope_keeps(p, v.get("workspace")):
-        raise uhp_error(404, "session_not_found", "No session with that id.", "session_id")   # another workspace's
+        raise uhp_error(404, "session_not_found", "This session doesn't exist, or it was deleted.", "session_id")   # another workspace's
     c = p.get("calibration")
     if c and str(v.get("harness_id") or "") != str(c.get("inner") or ""):
-        raise uhp_error(404, "session_not_found", "No session with that id.", "session_id")   # not its harness's
+        raise uhp_error(404, "session_not_found", "This session doesn't exist, or it was deleted.", "session_id")   # not its harness's
     return org, v
 
 
@@ -14767,7 +14767,7 @@ async def _principal(request: Request) -> dict:
     # nothing that resolves a caller ever takes it: not as a key, and not beside the internal key, which a
     # console in front of this gateway can attach to a request it relays.
     if _broker_token(request).startswith(memory_relay.PREFIX):
-        raise HTTPException(401, "A memory service's credential reaches the model relay and nothing else.")
+        raise HTTPException(401, "This credential can't be used here.")
     if INTERNAL_KEY and h.get("x-harness-internal", "") == INTERNAL_KEY:
         hdr = {"org": h.get("x-harness-org", ""), "member": h.get("x-harness-member", ""),
                "workspace": h.get("x-harness-workspace", ""),
@@ -14784,14 +14784,14 @@ async def _principal(request: Request) -> dict:
                           flush=True)
                 if HR_IDENTITY_MODE == "enforce":
                     if not ver["org"]:
-                        raise HTTPException(401, "no active organization in session")
+                        raise HTTPException(401, "Your sign-in has no organization chosen. Choose one and try again.")
                     return {**hdr, "org": ver["org"], "member": ver["member"]}
                 return hdr
             _identity_obs.bump("jwt_invalid")
             if HR_IDENTITY_MODE == "enforce":
                 # Key + a PRESENT-but-unverifiable Authorization: refuse — otherwise a browser
                 # could ride the BFF's key with junk auth and self-asserted identity headers.
-                raise HTTPException(401, "invalid session token")
+                raise HTTPException(401, "Your sign-in is no longer valid. Sign in again.")
             return hdr
         # No Authorization at all: service-to-service (engine executor) — header identity
         # stands on key possession. The BFF never sends key-without-auth after LIVE-B.
@@ -14803,7 +14803,7 @@ async def _principal(request: Request) -> dict:
         if tok.startswith("hrc_"):
             c = _verify_calibration_token(tok)
             if not c:
-                raise HTTPException(401, "calibration credential invalid or expired")
+                raise HTTPException(401, "This credential is not valid or has expired.")
             if not _calibration_route_allowed(request.method, request.url.path, c["inner"]):
                 raise uhp_error(403, "forbidden", "This credential drives one harness: it starts that "
                                 "harness's runs, reads them, and publishes its package. Nothing else.")
@@ -14811,7 +14811,7 @@ async def _principal(request: Request) -> dict:
         p = await _key_principal(tok)
         if p:
             return p
-    raise HTTPException(401, "missing or invalid API key")
+    raise HTTPException(401, "The API key is missing or not valid.")
 
 
 async def _owned_org(request: Request, org: str) -> dict:
@@ -16744,6 +16744,11 @@ def _content_disposition(kind: str, filename: str) -> str:
             f"filename*=UTF-8''{urllib.parse.quote(name, safe='')}")
 
 
+# What a person reads beside a file that didn't open (the console's preview shows a refusal's own sentence): no id, path or name
+# in it, and the same whether the file is missing, kept from view or not theirs.
+_FILE_GONE = "This file isn't available. It may have been moved or deleted."
+
+
 def _artifact_headers(media: str, fname: str) -> dict:
     # Browser-renderable types serve INLINE so html/css/js/img/pdf render directly (relative
     # asset urls in an html page resolve to sibling paths under the same route prefix).
@@ -16781,10 +16786,10 @@ def _preview_media(path: str, media: str, data: bytes) -> str:
 async def _serve_workspace_path(sid: str, path: str, *, public: bool = False) -> Response:
     path = path.lstrip("/")
     if not path or not _ws_visible(path):
-        raise HTTPException(404, "file not found")
+        raise HTTPException(404, _FILE_GONE)
     got = await _container_file_bytes(sid, _wf_id(path))
     if not got:
-        raise HTTPException(404, "file not found")
+        raise HTTPException(404, _FILE_GONE)
     data, media, fname = got
     media = _preview_media(path, media, data)
     headers = _artifact_headers(media, fname)
@@ -16807,7 +16812,7 @@ async def workspace_by_path(harness_id: str, sid: str, path: str) -> Response:
     instead, #594.) harness_id is part of the address, not the auth — the sid is the lookup key.
     This route never reads a caller: a sign-in sent here changes nothing."""
     if not await _session_shared(sid):
-        raise HTTPException(404, "file not found")
+        raise HTTPException(404, _FILE_GONE)
     return await _serve_workspace_path(sid, path, public=True)
 
 
@@ -18333,7 +18338,7 @@ async def container_file_content(container_id: str, file_id: str, request: Reque
     await _owned_session(request, container_id)   # V1C02-004: container_id IS the session id
     got = await _container_file_bytes(container_id, file_id)
     if got is None:
-        raise HTTPException(404, "file not found")
+        raise HTTPException(404, _FILE_GONE)
     data, media, fname = got
     return Response(content=data, media_type=media,
                     headers={"Content-Disposition": _content_disposition("attachment", fname)})
@@ -18373,13 +18378,13 @@ async def container_file_pdf(container_id: str, file_id: str, request: Request):
     # the previous rendering and a deleted source cannot be kept alive by its preview.
     got = await _container_file_bytes(container_id, file_id)
     if got is None:
-        raise HTTPException(404, "file not found")
+        raise HTTPException(404, _FILE_GONE)
     data, _media, fname = got
     ext = (fname.rsplit(".", 1)[-1] if "." in fname else "").lower()
     if ext == "pdf":
         return Response(content=data, media_type="application/pdf")
     if ext not in _PDF_CONVERTIBLE:
-        raise HTTPException(415, f"no pdf preview for .{ext}")
+        raise HTTPException(415, "This kind of file has no preview. Download it to open it.")
     source_sha = hashlib.sha256(data).hexdigest()
     cache_prefix = f"previews/{container_id}/{file_id}/"
     cache_key = f"{cache_prefix}{source_sha}.pdf"
@@ -18389,7 +18394,7 @@ async def container_file_pdf(container_id: str, file_id: str, request: Request):
     if not office_pdf.SOFFICE:
         # Distinguish "this build cannot preview documents" from "this document failed to
         # convert" — they need different actions, and one generic error told the user neither.
-        raise HTTPException(501, "document preview is not available in this build")
+        raise HTTPException(501, "This server can't preview documents. Download the file to open it.")
     try:
         pdf = await asyncio.to_thread(_convert_to_pdf, data, ext)
     except media_plane.NeedsMemory as e:
@@ -18397,7 +18402,7 @@ async def container_file_pdf(container_id: str, file_id: str, request: Request):
     except media_plane.ConversionRefused as e:
         raise HTTPException(501, str(e)) from None
     if pdf is None:
-        raise HTTPException(502, f"could not convert this .{ext} file")
+        raise HTTPException(502, "This document could not be turned into a preview. Download it to open it.")
     stored = await _blob_put(cache_key, pdf, kb=RESP_BLOB_KB)
     if stored:
         # Content-addressed keys avoid races through a mutable "current preview" pointer. Remove

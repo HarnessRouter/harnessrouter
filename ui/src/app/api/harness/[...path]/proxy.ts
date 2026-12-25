@@ -59,7 +59,7 @@ async function proxy(req: NextRequest, ctx: { params: Promise<{ path: string[] }
   // (lib/relay-path, the hosted proxy's rule): '..%2finternal%2fx' or '%2e%2e' took a call past the
   // first-segment check to another route. The check then reads the first segment as the gateway will.
   if (!segs.length || segs.some(oddSegment) || (!SELF_HOSTED && gatewayFirstSegment(segs) === 'internal')) {
-    return new Response(JSON.stringify({ detail: 'not found' }), { status: 404, headers: {
+    return new Response(JSON.stringify({ detail: 'This address isn\'t valid.' }), { status: 404, headers: {
       'content-type': 'application/json', 'x-content-type-options': 'nosniff',
       'content-security-policy': relayContentSecurityPolicy(null, 'application/json') } });
   }

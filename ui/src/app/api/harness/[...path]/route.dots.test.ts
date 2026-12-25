@@ -35,7 +35,7 @@ function call(raw: string) {
 const sent = () => urls.map((u) => new URL(u).pathname);
 const refused = async (res: Response) => {
   expect(res.status).toBe(404);
-  expect(await res.json()).toEqual({ detail: 'not found' });
+  expect(await res.json()).toEqual({ detail: 'This address isn\'t valid.' });
   expect(res.headers.get('x-content-type-options')).toBe('nosniff');
   expect(global.fetch).not.toHaveBeenCalled();
 };

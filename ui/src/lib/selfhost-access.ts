@@ -83,7 +83,7 @@ export async function refusal(req: NextRequest): Promise<NextResponse | null> {
   // An API call gets a status it can act on; a page gets sent to the form. Redirecting an API
   // call to HTML would make every fetch look like it succeeded and return a login page as data.
   if (pathname.startsWith('/api/')) {
-    return new NextResponse(JSON.stringify({ detail: 'sign in to continue' }), {
+    return new NextResponse(JSON.stringify({ detail: 'Sign in to continue.' }), {
       status: 401,
       headers: { 'content-type': 'application/json', 'cache-control': 'no-store' },
     });
