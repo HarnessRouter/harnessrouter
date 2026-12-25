@@ -95,6 +95,7 @@ from pydantic import BaseModel
 
 import environments   # the read-only project layer a turn may name (runner/environments.py)
 import answer_end     # how each model answer of a turn ended, as the relay saw it (runner/answer_end.py)
+import project_skills  # the skills of the person's own project, copied for kimi and vibe (runner/project_skills.py)
 import reasoning      # how much a model thinks on a turn: levels and what sets them (runner/reasoning.py)
 import tracecontext   # the caller's W3C trace context: its checks and a child for the relay (#473)
 import ask_user_mcp   # the `ask_user` tool a base asks the person through, and what its arguments mean (#476)
@@ -12610,10 +12611,17 @@ def _kimi_mcp_config(home: pathlib.Path, mcp_servers: list[dict] | None) -> path
     return path
 
 
+def _project_skills(cwd: str, backend: str) -> list[str]:
+    """The folders that hold this turn's copy of the project's own skills, for kimi and vibe (project_skills.py)."""
+    with _fs_as(_session_uid(cwd)):
+        return project_skills.copy(cwd, backend)
+
+
 def _build_kimi(provider: str, auth: Auth, model: str, prompt: str, cwd: str, env: dict,
                 resume_session_id: str | None = None, mcp_servers: list[dict] | None = None,
                 skills_dir: str | None = None, tools_disabled: list[str] | None = None,
-                max_turns: int | None = None, instructions: str | None = None) -> list[str]:
+                max_turns: int | None = None, instructions: str | None = None,
+                project_skills_dirs: list[str] | None = None) -> list[str]:
     """Kimi Code CLI (MoonshotAI/kimi-code, 2.0.0), the successor its vendor moved Kimi CLI to.
 
     The model is defined from the ENVIRONMENT alone: with KIMI_MODEL_NAME set the CLI synthesises a
@@ -12682,6 +12690,10 @@ def _build_kimi(provider: str, auth: Auth, model: str, prompt: str, cwd: str, en
             cmd += ["--agent-file", str(agent_file)]
     if skills_dir:
         cmd += ["--skills-dir", skills_dir]
+    # Named, it takes the place of the CLI's own search, the project's skills folders with it: the project's skills are
+    # named too, after the harness's (the first of two skills with one name is the one it keeps).
+    for d in project_skills_dirs or []:
+        cmd += ["--skills-dir", d]
     return cmd
 
 
@@ -18289,7 +18301,7 @@ def _vibe_toml(v) -> str:
 
 
 def _vibe_config(auth: Auth, model: str, home: pathlib.Path,
-                 mcp_servers: list[dict] | None) -> None:
+                 mcp_servers: list[dict] | None, project_skills_dirs: list[str] | None = None) -> None:
     """Write $VIBE_HOME/config.toml: one provider, one model, and every default that would
     otherwise spend the turn's money or change the turn's model turned off."""
     q = _vibe_toml
@@ -18310,6 +18322,10 @@ def _vibe_config(auth: Auth, model: str, home: pathlib.Path,
         "# Nobody is attached to a headless turn.",
         "enable_notifications = false",
         "",
+        # Read before its own folders, and the first of two skills with one name is the one it keeps: the harness's own
+        # folder stands first.
+        *([f"skill_paths = [{', '.join(q(str(d)) for d in (home / 'skills', *project_skills_dirs))}]", ""]
+          if project_skills_dirs else []),
         "[project_context]",
         "# No recent commits in the system prompt: the workspace's history is the runner's own",
         "# checkpoints, new every turn, so the prompt changed every turn and no prompt cache carried",
@@ -18549,7 +18565,7 @@ _vibe_to_claude.eof = _vibe_eof   # type: ignore[attr-defined]
 def _build_vibe(provider: str, auth: Auth, model: str, prompt: str, cwd: str, env: dict,
                 resume_session_id: str | None = None, mcp_servers: list[dict] | None = None,
                 tools_disabled: list[str] | None = None,
-                max_turns: int | None = None) -> list[str]:
+                max_turns: int | None = None, project_skills_dirs: list[str] | None = None) -> list[str]:
     pr = provider or "openai-api"
     if pr not in VIBE_PROVIDERS:
         raise HTTPException(400, f"unknown vibe provider '{pr}' (one of {sorted(VIBE_PROVIDERS)})")
@@ -18573,7 +18589,7 @@ def _build_vibe(provider: str, auth: Auth, model: str, prompt: str, cwd: str, en
                                                     tool_index_fill=True, chat_cache=True)
         auth = auth.model_copy(update={"base_url": relay_base, "api_key": relay_tok})
     home, out = _vibe_home(cwd), _vibe_out(cwd)
-    _vibe_config(auth, model, home, mcp_servers)
+    _vibe_config(auth, model, home, mcp_servers, project_skills_dirs)
     _vibe_profile(home, model)
     _vibe_hooks(home)
     env["VIBE_HOME"] = str(home)
@@ -24781,7 +24797,8 @@ def _start_turn(req: TurnReq, identifier: str = "") -> dict:
             cmd = _build_kimi(req.provider, auth, model, req.prompt, cwd, env,
                               resume_session_id=req.resume_session_id, mcp_servers=req.mcp_servers,
                               skills_dir=kimi_skills, tools_disabled=req.tools_disabled,
-                              max_turns=req.max_turns, instructions=changed_doc)
+                              max_turns=req.max_turns, instructions=changed_doc,
+                              project_skills_dirs=_project_skills(cwd, backend))
         elif backend == "minimax":
             model = model or MINIMAX_DEFAULT_MODEL
             # Skills are already on disk in the home _write_skills chose, which the CLI discovers itself;
@@ -24974,7 +24991,8 @@ def _start_turn(req: TurnReq, identifier: str = "") -> dict:
             # nothing to name on the command line (pi's and omp's arrangement).
             cmd = _build_vibe(req.provider, auth, model, req.prompt, cwd, env,
                               resume_session_id=req.resume_session_id, mcp_servers=req.mcp_servers,
-                              tools_disabled=req.tools_disabled, max_turns=req.max_turns)
+                              tools_disabled=req.tools_disabled, max_turns=req.max_turns,
+                              project_skills_dirs=_project_skills(cwd, backend))
         elif backend == "nanobot":
             model = model or NANOBOT_DEFAULT_MODEL
             cmd = _build_nanobot(req.provider, auth, model, req.prompt, cwd, env,
