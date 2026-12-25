@@ -213,6 +213,7 @@ def test_a_job_that_uses_too_much_memory_is_ended_where_a_limit_is_set(helper, c
     "[open(f'n{i}','w').close() for i in range(900)]", "os.makedirs('/'.join('d'*40))"], ids=["files", "files below", "many names", "too deep"])
 def test_a_job_that_fills_its_folder_is_ended(helper, clip, monkeypatch, code):
     monkeypatch.setitem(ch.JOBS, "measure", {**ch.JOBS["measure"], "folder": 3 << 20, "seconds": 20})
+    monkeypatch.setattr(ch, "NAMES", 500)
     helper.job(code + "\nsay({'info':{'seconds':1}});time.sleep(60)")
     with pytest.raises(ch.NotDone) as e:
         ch.ask("measure", [clip], {})
@@ -224,7 +225,19 @@ def test_what_it_was_given_does_not_count_and_no_link_is_followed(helper, clip, 
     pathlib.Path(clip).write_bytes(b"1" * (5 << 20))
     helper.job(f"os.symlink('/','all');os.symlink({clip!r},'large');os.mkdir('d');open('d/x','wb').write(b'1'*(2<<20));time.sleep(1);say({{'info':{{'seconds':1}}}})")
     assert ch.ask("measure", [clip], {}) == {"seconds": 1}
-    assert re.search(r"measure: \S+s, up to \d+ MB, up to 2 MB on disk, done", capfd.readouterr().out)
+    assert re.search(r"measure: \S+s, up to \d+ MB, up to 2 MB on disk in \d files, done", capfd.readouterr().out)
+
+
+def test_names_below_count_as_well(tmp_path):
+    (tmp_path / "a" / "b").mkdir(parents=True)
+    for i in range(5):
+        (tmp_path / "a" / "b" / str(i)).write_text("1234")
+    at = os.open(tmp_path, os.O_RDONLY)
+    try:
+        size, names = ch.held(at)
+        assert names == 7 and size >= 20 and ch.held(at) == (size, names) and ch.held(at, names=3)[1] == 4
+    finally:
+        os.close(at)
 
 
 def test_every_job_has_room_for_its_result():
@@ -443,6 +456,38 @@ def test_the_entrypoint_starts_it_as_root_before_the_gateway_with_clean_settings
     assert not any(w in block for w in ("KEY", "SECRET", "TOKEN", "PASSWORD"))
 
 
+ROOT_DIR = re.search(r"^root_dir\(\) \{\n.*?^\}\n", (pathlib.Path(ch.__file__).resolve().parents[1] / "docker" / "entrypoint.sh").read_text(encoding="utf-8"),
+                     re.M | re.S).group(0)
+
+
+@pytest.mark.parametrize("there", ["a link", "a link to nothing", "a file", "a folder"])
+def test_what_stands_in_the_work_folders_place_is_not_followed(tmp_path, there):
+    """The volume's folder, when somebody else made the name first: the entrypoint's own root_dir."""
+    at, theirs = tmp_path / "conversions", tmp_path / "theirs"
+    theirs.mkdir()
+    (theirs / "kept").write_text("kept")
+    was = theirs.stat().st_mode
+    if there == "a file":
+        at.write_text("x")
+    elif there == "a folder":
+        at.mkdir()
+    else:
+        at.symlink_to(theirs if there == "a link" else tmp_path / "nothing")
+    said = subprocess.run(["/bin/bash", "-c", f"set -e; chown() {{ echo chown \"$@\"; }}\n{ROOT_DIR}root_dir {at}"], capture_output=True, text=True, check=True).stdout
+    assert said == f"chown root:root {at}\n" and at.is_dir() and not at.is_symlink() and os.listdir(at) == []
+    assert (theirs / "kept").read_text() == "kept" and theirs.stat().st_mode == was and not (tmp_path / "nothing").exists()
+
+
+def test_a_link_in_place_of_a_jobs_folder_goes_and_what_it_names_stays(tmp_path):
+    (tmp_path / "w").mkdir()
+    (tmp_path / "theirs").mkdir()
+    (tmp_path / "theirs" / "kept").write_text("kept")
+    (tmp_path / "w" / "18001").symlink_to(tmp_path / "theirs")
+    (tmp_path / "w" / "18002").write_text("a file")
+    h = Here(UID, os.getgid(), str(tmp_path / "s"), str(tmp_path / "w"), [18001, 18002])
+    assert h.clean(18001) and h.clean(18002) and os.listdir(tmp_path / "w") == [] and (tmp_path / "theirs" / "kept").exists()
+
+
 @pytest.mark.parametrize("system", ["writable", "read-only", "there and read-only"])
 def test_the_entrypoint_makes_its_folders_before_either_starts(tmp_path, system):
     """The block itself, with this test's folders for the image's and nothing given to root."""
@@ -462,13 +507,13 @@ def test_the_entrypoint_makes_its_folders_before_either_starts(tmp_path, system)
         lib.rmdir()
         lib.write_text("")                                             # nothing can be made below a file, root or not
     block = text[at:end].replace(os.path.dirname(ch.SOCKET), str(run / "c")).replace(ch.WORK, str(lib / "w"))
-    head = f"set -e; PRODUCT=x; DATA_DIR={data}; install() {{ mkdir -p \"${{@: -1}}\"; echo \"$@\"; }}; root_dir() {{ mkdir -p \"$1\"; echo root_dir \"$1\"; }}\n"
+    head = f"set -e; PRODUCT=x; DATA_DIR={data}; install() {{ mkdir -p \"${{@: -1}}\"; echo \"$@\"; }}; chown() {{ echo chown \"$@\"; }}\n" + ROOT_DIR
     if system == "there and read-only" and os.geteuid() == 0:
         pytest.skip("root can write there")
     said = subprocess.run(["/bin/bash", "-c", head + block + '\necho "$CONVERT_WORK"'], capture_output=True, text=True, check=True).stdout.split("\n")
     assert said[0] == f"-d -m 750 -o root -g x {run / 'c'}" and not (run / "c" / ch.STOPPED).exists()
     want = lib / "w" if system == "writable" else data / "conversions"
-    assert said[-2] == str(want) and want.is_dir() and (f"root_dir {want}" in said) == (system != "writable")
+    assert said[-2] == str(want) and want.is_dir() and (f"chown root:root {want}" in said) == (system != "writable")
 
 
 def test_the_work_folder_is_the_one_it_is_told(monkeypatch):

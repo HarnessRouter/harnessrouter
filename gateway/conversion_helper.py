@@ -53,6 +53,7 @@ REFUSED_BY_LAUNCHER = 126
 CANT_WORK_HERE = 78                              # this program's exit when starting it again would not help
 STOPPED = "stopped-for-good"                     # the file docker/entrypoint.sh then leaves beside the socket
 DEEPEST = 32                                     # folders within folders a job may make
+NAMES = 20_000                                   # files and folders a job may make: they are counted four times a second
 NO_FILTER_LINE = "Conversions run without the network block on this system."
 MESSAGE_MAX, FILES_MAX, INPUT_MAX = 1 << 20, 512, 16 << 30
 
@@ -190,31 +191,33 @@ def copy(src: int, dst: int, limit: int) -> None:
             view = view[os.write(dst, view):]
 
 
-def held(at: int, limit: float = math.inf, deep: int = 0) -> int:
-    """The bytes in an open folder and all below it, a page more for each name; counting ends past `limit`. No link is
-    followed. Folders deeper than DEEPEST count as past it: no converter makes them."""
-    total = 0
-    with os.scandir(at) as names:
-        for e in names:
+def held(at: int, size: float = math.inf, names: float = math.inf, deep: int = 0) -> tuple[int, int]:
+    """The bytes and the number of names in an open folder and all below it; counting ends past `size` or `names`. No link
+    is followed. Folders deeper than DEEPEST count as past it: no converter makes them."""
+    total = n = 0
+    with os.scandir(at) as entries:
+        for e in entries:
+            n += 1
             try:
                 st = e.stat(follow_symlinks=False)
             except OSError:                                      # gone meanwhile
                 continue
-            total += st.st_size + 4096
-            if stat.S_ISDIR(st.st_mode) and total <= limit:
+            total += st.st_size
+            if stat.S_ISDIR(st.st_mode) and total <= size and n <= names:
                 if deep >= DEEPEST:
-                    return total + (1 << 62)
+                    return total, n + (1 << 40)
                 try:
                     below = os.open(e.name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=at)
                 except OSError:
                     continue
                 try:
-                    total += held(below, limit - total, deep + 1)
+                    more = held(below, size - total, names - n, deep + 1)
                 finally:
                     os.close(below)
-            if total > limit:
+                total, n = total + more[0], n + more[1]
+            if total > size or n > names:
                 break
-    return total
+    return total, n
 
 
 def log(words: str) -> None:
@@ -301,8 +304,12 @@ class Helper:
             return False
         self.quietly(uid, "/usr/bin/ipcrm", "--all")             # shared memory no file names; only its own can go
         self.quietly(uid, "/usr/bin/find", *(d for d in SHARED if os.path.isdir(d)), "-xdev", "-depth", "-uid", str(uid), "-delete")
+        folder = os.path.join(self.work, str(uid))
         with contextlib.suppress(FileNotFoundError):
-            shutil.rmtree(os.path.join(self.work, str(uid)))
+            if stat.S_ISDIR(os.lstat(folder).st_mode):
+                shutil.rmtree(folder)
+            else:                                                # put there before the work folder was root's
+                os.unlink(folder)
         return self.end_all(uid)
 
     def prepare(self) -> socket.socket:
@@ -418,11 +425,12 @@ class Helper:
                                  env={**kept, "PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": folder, "TMPDIR": folder}, cwd="/",
                                  stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True,
                                  umask=0o077)
-            why, peak, added = "", 0, 0
+            why, peak, added, names_added = "", 0, 0, 0
             while p.poll() is None:
                 peak = max(peak, self.processes(uid)[1])
-                added = max(added, held(at, given + spec["folder"]) - given)
-                if added > spec["folder"] or (spec["memory"] and peak > spec["memory"]):
+                size, count = held(at, given[0] + spec["folder"], given[1] + NAMES)
+                added, names_added = max(added, size - given[0]), max(names_added, count - given[1])
+                if added > spec["folder"] or names_added > NAMES or (spec["memory"] and peak > spec["memory"]):
                     why = "too_large"
                 elif time.monotonic() - began > spec["seconds"]:
                     why = "too_long"
@@ -434,7 +442,8 @@ class Helper:
             if not self.end_all(uid):
                 raise RuntimeError("a process would not end")
             code = p.wait()
-            log(f"{job}: {time.monotonic() - began:.1f}s, up to {peak >> 20} MB, up to {min(added, spec['folder']) >> 20} MB on disk, "
+            log(f"{job}: {time.monotonic() - began:.1f}s, up to {peak >> 20} MB, up to {min(added, spec['folder']) >> 20} MB on disk "
+                f"in {min(names_added, NAMES)} files, "
                 f"{why or ('done' if code == 0 else f'exit {code}')}")
             if why or code:
                 return {"why": why or ("no_network_block" if code == REFUSED_BY_LAUNCHER else "failed")}, None

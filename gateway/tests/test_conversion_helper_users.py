@@ -71,7 +71,9 @@ def helper(monkeypatch):
 
     def job(code: str) -> None:
         pathlib.Path(d, "job.py").write_text("import json,os,socket,subprocess,sys,threading,time\nos.chdir(sys.argv[1])\n"
-                                             "def say(d): open('said.json','w').write(json.dumps(d))\n" + code)
+                                             "def say(d): open('said.json','w').write(json.dumps(d))\n"
+                                             "def red(t,v,_): say({'why':'failed','words':f'the test\\'s own program: {t.__name__}: {v}'}); os._exit(0)\n"
+                                             "sys.excepthook=red\n" + code)
         os.chmod(f"{d}/job.py", 0o644)
         monkeypatch.setattr(ch, "JOB", f"{d}/job.py")
     h.job, h.dir = job, d
@@ -105,7 +107,7 @@ def test_a_job_is_a_user_that_owns_nothing(helper):
     os.environ["MADE_UP_KEY"] = "x"
     try:
         t = tell(helper, f"""
-of=dict(l.rstrip().split(':\\t',1) for l in open('/proc/self/status') if ':\\t' in l)
+of=dict(l.rstrip('\\n').split(':\\t',1) for l in open('/proc/self/status') if ':\\t' in l)
 t.update(uid=of['Uid'].split(),gid=of['Gid'].split(),groups=of.get('Groups','').split(),caps=[of['CapPrm'],of['CapEff'],of['CapBnd'][:0]],nnp=of['NoNewPrivs'])
 t['env']=sorted(os.environ); t['fds']=[f for f in os.listdir('/proc/self/fd') if int(f)>2 and os.path.exists('/proc/self/fd/'+f)]
 t['theirs']=can(os.listdir,{str(helper.theirs)!r}); t['settings']=can(open,{str(secret)!r}); t['work']=can(os.listdir,{helper.work!r})
@@ -164,27 +166,62 @@ def test_an_answer_that_is_not_roots_is_not_believed(helper, monkeypatch):
     assert pathlib.Path(got).read_bytes() == b""
 
 
-def test_its_work_may_be_on_the_data_volume(helper, monkeypatch):
+@pytest.fixture
+def volume(helper, monkeypatch):
     """A read-only system: the work folder is root's in the gateway's data folder, which the entrypoint makes root:agent 1771."""
     data = pathlib.Path(helper.dir, "data")
     data.mkdir()
     os.chown(data, 0, PRODUCT)
     os.chmod(data, 0o1771)
-    h = ch.Helper(PRODUCT, PRODUCT, f"{helper.dir}/s2/ask", str(data / "conversions"), [FIRST + 3])
+    for name in ("control.db", "graph.db", "secrets/key", "blobs/uploads/a file"):
+        p = data / name
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text("theirs")
+    for p in data.rglob("*"):
+        os.chown(p, PRODUCT, PRODUCT)
+        os.chmod(p, 0o700 if p.is_dir() else 0o600)
+    return data
+
+
+def test_with_its_work_on_the_data_volume_a_job_reaches_only_its_own_folder(helper, volume, monkeypatch):
+    h = ch.Helper(PRODUCT, PRODUCT, f"{helper.dir}/s2/ask", str(volume / "conversions"), [FIRST + 3])
     monkeypatch.setattr(ch, "SOCKET", h.sock)
     s = h.prepare()
     try:
         threading.Thread(target=h.serve, args=(s,), daemon=True).start()
-        helper.job("say({'info':{'seconds':os.getuid()}})")
-        assert as_user(PRODUCT, lambda: ch.ask("measure", [helper.clip], {})) == {"seconds": FIRST + 3}
-        for uid in (PRODUCT, SESSION):
-            with pytest.raises(PermissionError):
-                as_user(uid, lambda: os.listdir(h.work), (PRODUCT,) if uid == PRODUCT else ())
-            with pytest.raises(PermissionError):
-                as_user(uid, lambda: os.rename(h.work, str(data / "mine")), (PRODUCT,) if uid == PRODUCT else ())
+        other = volume / "conversions" / str(FIRST + 4)
+        other.mkdir(mode=0o700)
+        os.chown(other, FIRST + 4, FIRST + 4)
+        t = tell(helper, f"""
+d={str(volume)!r}
+for n in ('','secrets','blobs','blobs/uploads','conversions','conversions/{FIRST + 4}'): t['list '+n]=can(os.listdir,d+'/'+n)
+for n in ('control.db','graph.db','secrets/key','blobs/uploads/a file'): t['read '+n]=can(open,d+'/'+n); t['write '+n]=can(open,d+'/'+n,'a')
+for n in ('','conversions/'): t['make '+n]=can(open,d+'/'+n+'new','w')
+t['move']=can(os.rename,d+'/conversions',d+'/mine')
+own=(can(os.listdir,'.'),os.path.realpath('.'))""" + "\nt['own']=list(own)")
+        assert t.pop("own") == ["yes", f"{volume}/conversions/{FIRST + 3}"] and set(t.values()) == {"PermissionError"} and len(t) == 17
     finally:
         s.close()
         h.clean(FIRST + 3)
+
+
+def test_the_gateways_user_cannot_put_its_own_in_the_work_folders_place(volume):
+    text = (pathlib.Path(ch.__file__).resolve().parents[1] / "docker" / "entrypoint.sh").read_text(encoding="utf-8")
+    root_dir = text[text.index("root_dir() {\n"):]
+    root_dir = root_dir[:root_dir.index("\n}\n") + 3]
+    at, theirs = volume / "conversions", volume / "blobs"
+
+    def start(): subprocess.run(["/bin/bash", "-c", f"set -e\n{root_dir}root_dir {at}"], check=True)
+
+    def asked(fn): return as_user(PRODUCT, fn, (PRODUCT,))
+    asked(lambda: os.symlink(theirs, at))                              # before the first start with it, the name is free
+    start()
+    assert not at.is_symlink() and (at.stat().st_uid, theirs.stat().st_uid) == (0, PRODUCT) and (theirs / "uploads" / "a file").exists()
+    for tried in (lambda: os.rename(at, volume / "mine"), lambda: os.rmdir(at), lambda: os.symlink(theirs, at / str(FIRST)), lambda: os.chmod(at, 0o777)):
+        with pytest.raises(PermissionError):
+            asked(tried)
+    with pytest.raises(FileExistsError):
+        asked(lambda: os.symlink(theirs, at))
 
 
 KEEPS_WRITING = """
