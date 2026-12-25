@@ -431,18 +431,187 @@ function busUpdateLast(sid: string, fn: (a: AsstMsg) => void) {
 function busAppend(sid: string, fn: (a: AsstMsg) => void) {
   busUpdateLast(sid, (a) => { if (a.status === 'running') fn(a); });
 }
+// ── a turn joined while it runs ───────────────────────────────────────────────────────────────────
+// A page opened in the middle of a turn has its text so far from the record, which is written every second or so and
+// can be behind, and what comes next from the feed. What was said between the two was in neither. The feed also sends
+// the turn's earlier events again, all of them from its start and numbered: followed without a hole, they are the
+// whole turn, and what is drawn is drawn from them. With a hole (the server no longer has the start) nothing is known
+// to be whole, the record's text stays with the live events after it, and the settled read puts the rest in place.
+//
+// A server that takes over a running turn counts its events from the start again, for the same answer, and may say once
+// more what was said last. Then `before` is the answer up to there and `a` what the new count has brought; the turn is no
+// longer known whole, so the record's answer takes its place once it has ended (_gapped). The new count
+// may begin without the turn's `response.created` (`late`), and be all that a page opened after it gets: what was before is
+// then what the page shows, the record's text or what it drew itself.
+interface Joined {
+  rid: string;
+  next: number;
+  /** what each number of this count was */
+  taken: string[];
+  a: AsstMsg;
+  /** where each piece of `a`'s text ends, in characters that are not space */
+  ends: number[];
+  before: AsstMsg | null;
+  /** it does not begin with the turn's start: a later count, whatever its first words are */
+  late: boolean;
+  /** the turn's start came once more: the feed sends the turn again from the start, if number 0 follows */
+  again: boolean;
+}
+const _joined = new Map<string, Joined>();
+const _joinedSoon = new Set<string>();
+const emptyAnswer = (): AsstMsg => ({ role: 'assistant', blocks: [], files: [], status: 'running' });
+const freshJoined = (rid: string): Joined => ({ rid, next: 0, taken: [], a: emptyAnswer(), ends: [], before: null, late: false, again: false });
+/** What an event is, to know it again when it comes a second time. */
+const sameAs = (ev: Record<string, unknown>) =>
+  [ev.type, ev.output_index, ev.item_id ?? (ev.item as { id?: unknown } | undefined)?.id, ev.delta ?? ev.arguments].join('|');
+/** Takes one event of a joined turn, each once. False: this turn is not followed. */
+function followJoined(sid: string, rid: string, ev: Record<string, unknown>, replay: boolean): boolean {
+  let j = _joined.get(sid);
+  if (ev.type === 'harness.turn.started') {
+    if (j && j.rid === rid) { j.again = replay; return true; }        // the same turn's start again, after a reconnect
+    if (replay && rid) _joined.set(sid, freshJoined(rid));
+    else _joined.delete(sid);
+    return false;
+  }
+  const n = ev.sequence_number;
+  // Not followed so far: sent again without the turn's start before it, or a page that drew the turn from its start gets
+  // another server's count, which never begins with `response.created` for it.
+  if (!j && rid && n === 0 && (replay || ev.type !== 'response.created')) _joined.set(sid, j = freshJoined(rid));
+  if (!j || j.rid !== rid) return false;
+  if (typeof n === 'number') {
+    if (n === 0 && j.again && ev.type === 'response.created') _joined.set(sid, j = freshJoined(rid));   // all of it again, from the start
+    else if (n < j.next) {
+      if (n > 0 && j.taken[n] === sameAs(ev)) return true;            // a piece taken already
+      j = { ...freshJoined(rid), next: n, before: wholeJoined(j) };   // another count has begun
+      _joined.set(sid, j);
+      _gapped.add(sid);
+    }
+    j.again = false;
+    if (!j.before && n > j.next) { _joined.delete(sid); return false; }
+    if (!j.before && n === 0 && ev.type !== 'response.created') j.late = true;
+    j.next = n + 1;
+    j.taken[n] = sameAs(ev);
+  }
+  foldPiece(sid, j.a, ev);
+  const item = ev.item as { type?: string; call_id?: string; output?: unknown } | undefined;
+  // the result of a step that began before the new count
+  if (j.before && ev.type === 'response.output_item.added' && item?.type === 'function_call_output')
+    j.before = { ...j.before, blocks: addResult(j.before.blocks, item.call_id || '', String(item.output ?? '')) };
+  if (ev.type === 'response.output_text.delta') j.ends.push((j.ends[j.ends.length - 1] ?? 0) + bare(ev.delta as string).length);
+  return true;
+}
+const bare = (t: string) => t.replace(/\s+/g, '');
+const saidIn = (a: AsstMsg) => a.blocks.map((b) => (b.kind === 'text' && !b.error ? b.text : '')).join('');
+const reasonedIn = (a: AsstMsg) => a.blocks.map((b) => (b.kind === 'tools' ? b.reasoning : '')).join('');
+/** How much of `now` is in `had` already, in characters that are not space: all of it while it may still be a repeat of
+ *  something said, then the pieces `had` ends with. */
+function repeated(had: string, now: string, ends: number[]): number {
+  if (had.includes(now)) return now.length;
+  for (let i = ends.length - 1; i >= 0; i--) if (ends[i] <= had.length && had.endsWith(now.slice(0, ends[i]))) return ends[i];
+  return 0;
+}
+/** `t` without its first `n` characters that are not space. */
+function restOf(t: string, n: number): string {
+  let i = 0;
+  for (let left = n; left > 0 && i < t.length; i++) if (/\S/.test(t[i])) left--;
+  return t.slice(i);
+}
+/** A joined turn's answer: what the new count brought goes after what was there before it, nothing twice. */
+function wholeJoined(j: Joined): AsstMsg {
+  if (!j.before) return j.a;
+  const had = saidIn(j.before);
+  let skip = repeated(bare(had), bare(saidIn(j.a)), j.ends);
+  const cut = skip > 0 && /\s$/.test(had);
+  // the record's steps carry no call id: those are known by their name and arguments
+  const steps = j.before.blocks.flatMap((b) => (b.kind === 'tools' ? b.steps : []));
+  const known = (x: ToolStep) => steps.some((y) => (x.callId && y.callId ? x.callId === y.callId : x.name === y.name && x.args === y.args));
+  const reasoned = bare(reasonedIn(j.before));
+  let blocks = j.before.blocks;
+  for (const b of j.a.blocks) {
+    if (b.kind === 'text') {
+      if (b.error) { blocks = blocks.some((x) => isErrorBlock(x)) ? blocks : [...blocks, b]; continue; }
+      const own = bare(b.text).length;
+      const rest = skip ? restOf(b.text, skip) : b.text;
+      const t = cut && skip ? rest.trimStart() : rest;
+      skip = Math.max(0, skip - own);
+      if (t) blocks = addText(blocks, t);
+    } else {
+      if (b.reasoning && !reasoned.includes(bare(b.reasoning))) blocks = addReasoning(blocks, b.reasoning);
+      for (const x of b.steps) {
+        if (!known(x)) blocks = addStep(blocks, x);
+        else blocks = fillStep(blocks, x) ?? (x.result !== undefined && x.callId ? addResult(blocks, x.callId, x.result) : blocks);
+      }
+    }
+  }
+  return { ...j.a, blocks, files: j.a.files.reduce(withFile, j.before.files) };
+}
+const drawn = (a: AsstMsg) => a.blocks.reduce((n, b) => n + (b.kind === 'text' ? b.text.replace(/\s+/g, '').length : b.steps.length), 0);
+/** The answers followed from their start to their end: whole as drawn, unless the record holds more. */
+const _followed = new Set<string>();
+/** Draws the joined turn in place of the record's text so far, once it holds as much. True: it is what the page shows. */
+function drawJoined(sid: string): boolean {
+  const j = _joined.get(sid);
+  let shown = false;
+  if (j) busAppend(sid, (a) => {
+    // What the feed sent does not begin as the answer does: it is a later count alone, and goes after what is there.
+    const begins = bare(saidIn(a)), sent = bare(saidIn(j.a)).slice(0, j.ends.find((x) => x > 0) ?? 0);
+    const later = !j.before && (j.late || (!!begins && !begins.startsWith(sent.slice(0, begins.length))));
+    if (later) _gapped.add(sid);
+    // the record knew more of what was said before the new count: that goes on from the record's text
+    if (later || (j.before && drawn(wholeJoined(j)) < drawn(a))) j.before = { ...a };
+    const w = wholeJoined(j);
+    if (drawn(w) >= drawn(a)) { shown = true; a.blocks = w.blocks; a.files = w.files.reduce(withFile, a.files); }
+  });
+  return shown;
+}
+/** The earlier events come in one burst: drawn once, after it. */
+function drawJoinedSoon(sid: string): void {
+  if (_joinedSoon.has(sid)) return;
+  _joinedSoon.add(sid);
+  setTimeout(() => { _joinedSoon.delete(sid); drawJoined(sid); }, 50);
+}
+const PIECES = new Set(['response.reasoning_summary_text.delta', 'response.output_item.added', 'response.function_call_arguments.done',
+  'response.output_text.delta', 'response.output_text.annotation.added', 'error']);
+/** One event's part of an answer. */
+function foldPiece(sid: string, a: AsstMsg, ev: Record<string, unknown>): void {
+  switch (ev.type as string) {
+    case 'response.reasoning_summary_text.delta': a.blocks = addReasoning(a.blocks, ev.delta as string); break;
+    case 'response.output_item.added': {
+      const item = ev.item as Record<string, unknown>;
+      if (item?.type === 'function_call_output') a.blocks = addResult(a.blocks, (item.call_id as string) || '', String(item.output ?? ''));
+      break;
+    }
+    case 'response.function_call_arguments.done': {
+      const fn = _busFn[`${sid}:${ev.output_index}`] || { name: 'tool', callId: '' };
+      a.blocks = addStep(a.blocks, { name: fn.name, args: (ev.arguments as string) || '', callId: fn.callId }); break;
+    }
+    case 'response.output_text.delta': a.blocks = addText(a.blocks, ev.delta as string); break;
+    case 'response.output_text.annotation.added': {
+      const c = ev.annotation as Record<string, unknown>;
+      if (c?.type === 'container_file_citation') a.files = withFile(a.files, { container_id: c.container_id as string, file_id: c.file_id as string, filename: c.filename as string });
+      break;
+    }
+    case 'error': a.blocks = withError(a.blocks, (ev.message as string) || 'stream error'); break;
+  }
+}
 function applyBusEvent(sid: string, responseId: string, ev: Record<string, unknown>, replay = false) {
   if (!sid) return;
   const t = ev.type as string;
   // The tab that runs the turn ignores the feed's copy of its own deltas (its POST stream owns
   // them), but the browser notices travel on the feed alone: they pass, they are state, not deltas.
   if (_busSuppress.has(sid) && !t.startsWith('browser.')) return;        // initiating tab's POST stream owns this one
-  // History catch-up frames are dropped: an in-flight turn's progress-so-far is loaded from the
-  // authoritative durable trace via GET /v1/sessions/{sid}/turns (msgsFromTurns). Re-applying the
-  // same events off the bus would double-render (append the same text/tools twice). The bus is the
-  // live-FORWARD channel only; the trace snapshot + the read of the record (settleFromRecord) own
-  // history + repair.
-  if (replay) return;
+  if (t === 'response.output_item.added') {
+    const item = ev.item as Record<string, unknown>;
+    if (item?.type === 'function_call') _busFn[`${sid}:${ev.output_index}`] = { name: item.name as string, callId: (item.call_id as string) || '' };
+  }
+  const j = _joined.get(sid);
+  // the very number that comes next, in the one count the page has followed: no part is missing before this event
+  const due = !!j && j.rid === responseId && !j.before && ev.sequence_number === j.next;
+  const joined = followJoined(sid, responseId, ev, replay);
+  // History catch-up frames change nothing by themselves: a turn's progress so far is loaded from the record
+  // (GET /v1/sessions/{sid}/turns, msgsFromTurns), and applying the same events after it would draw them twice. They
+  // are only followed (followJoined), and drawn in place of the record's text when they hold the whole turn.
+  if (replay) { if (joined) drawJoinedSoon(sid); return; }
   // A question still waits, and this is another turn's: the one its answer started when the answer arrived and only the
   // reply to it was lost. It is not the asking turn's to take: written there, it read as done and the chain moved on.
   if (t !== 'harness.turn.started' && !t.startsWith('browser.')) {
@@ -453,6 +622,18 @@ function applyBusEvent(sid: string, responseId: string, ev: Record<string, unkno
   // the clock first: every live-forward event, at the moment it arrived (a start opens a new one)
   if (t !== 'harness.turn.started' && !t.startsWith('browser.')) {
     busUpdateLast(sid, (a) => { if (a.status === 'running' || a.clock) a.clock = reduceTurn(a.clock || newTurn(), ev as { type: string }, Date.now()); });
+  }
+  if (PIECES.has(t)) {
+    if (joined) drawJoined(sid);
+    // a file and an error reach an answer that has ended, too
+    else (t === 'error' || t === 'response.output_text.annotation.added' ? busUpdateLast : busAppend)(sid, (a) => foldPiece(sid, a, ev));
+    return;
+  }
+  if (FEED_ENDS.has(t)) {
+    // Followed to its end without a hole, the answer stays as it stands, each step where it was taken: the record keeps
+    // the steps apart from the text and would put them first.
+    if (joined && drawJoined(sid) && due && !_joined.get(sid)?.before) { _gapped.delete(sid); _followed.add(sid); }
+    _joined.delete(sid);
   }
   switch (t) {
     case 'harness.turn.started': {
@@ -468,25 +649,6 @@ function applyBusEvent(sid: string, responseId: string, ev: Record<string, unkno
         add.push({ role: 'assistant', blocks: [], files: [], status: 'running', clock: newTurn({ startedAt: Date.now() }) });
         return { msgs: [...s.msgs, ...add], busy: true, loaded: true };
       });
-      break;
-    }
-    case 'response.reasoning_summary_text.delta':
-      busAppend(sid, (a) => { a.blocks = addReasoning(a.blocks, ev.delta as string); }); break;
-    case 'response.output_item.added': {
-      const item = ev.item as Record<string, unknown>;
-      if (item?.type === 'function_call') _busFn[`${sid}:${ev.output_index}`] = { name: item.name as string, callId: (item.call_id as string) || '' };
-      else if (item?.type === 'function_call_output') busAppend(sid, (a) => { a.blocks = addResult(a.blocks, (item.call_id as string) || '', String(item.output ?? '')); });
-      break;
-    }
-    case 'response.function_call_arguments.done': {
-      const fn = _busFn[`${sid}:${ev.output_index}`] || { name: 'tool', callId: '' };
-      busAppend(sid, (a) => { a.blocks = addStep(a.blocks, { name: fn.name, args: (ev.arguments as string) || '', callId: fn.callId }); }); break;
-    }
-    case 'response.output_text.delta':
-      busAppend(sid, (a) => { a.blocks = addText(a.blocks, ev.delta as string); }); break;
-    case 'response.output_text.annotation.added': {
-      const a = ev.annotation as Record<string, unknown>;
-      if (a?.type === 'container_file_citation') busUpdateLast(sid, (m) => { m.files = withFile(m.files, { container_id: a.container_id as string, file_id: a.file_id as string, filename: a.filename as string }); });
       break;
     }
     case 'response.completed':
@@ -507,8 +669,6 @@ function applyBusEvent(sid: string, responseId: string, ev: Record<string, unkno
       busUpdateLast(sid, (a) => { a.status = wasCancelled ? 'cancelled' : 'failed'; });
       setConvState(sid, { busy: false, prevId: responseId, firstTurn: false }); break;
     }
-    case 'error':
-      busUpdateLast(sid, (a) => { a.blocks = withError(a.blocks, (ev.message as string) || 'stream error'); }); break;
     // ── the task's browser (the browser plug's live view) ──
     case 'browser.opened':
       setConvState(sid, (st) => ({ browser: { open: true, control: 'agent', lastCallAt: Number(ev.at) * 1000 || Date.now(), lastTool: '', held: false,
@@ -754,6 +914,7 @@ const LOAD_READ = { within: 30_000, firstTry: 20_000 };
 // Turns whose own stream ended before the turn did. The feed drew the rest, but what was said
 // between the stream's last byte and the feed taking over reached no one (the feed's copy was
 // suppressed for this tab meanwhile), so the settled read puts the record's whole answer in place.
+// A turn opened while it ran is one too: its text so far was the record's, and the feed drew the rest.
 const _gapped = new Set<string>();
 let _wsFeedOff: (() => void) | null = null;
 function onWorkspaceFrame(f: FeedFrame): void {
@@ -880,8 +1041,13 @@ export function useConversationTurn({ harnessId, sessionId, target, onRan, onSes
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   // Stop is one-shot: disabled the moment it is clicked so a slow cancel cannot be spammed.
-  const [stopping, setStopping] = useState(false);
-  useEffect(() => { setStopping(false); }, [busy]);
+  // It belongs to the conversation it was clicked in: another one opened here does not read as stopping.
+  const [stoppingIn, setStoppingIn] = useState<string | null>(null);
+  const stopping = stoppingIn === convKey;
+  useEffect(() => { setStoppingIn(null); }, [busy]);
+  // The send that makes a new task, until its task has an id: a Stop clicked before then is kept here, and goes out
+  // once as the id comes.
+  const firstSend = useRef<{ stop: boolean } | null>(null);
 
   // The shape of a task, never its content. No prompt, no file name, no title.
   const taskFacts = () => ({
@@ -930,6 +1096,10 @@ export function useConversationTurn({ harnessId, sessionId, target, onRan, onSes
         // reconstructs a running turn's partial output from its durable trace) and let the bus
         // stream new events on top. If the trace was still empty this is just the placeholder.
         setConvState(convKey, { msgs: m, prevId: lastResponseId, firstTurn: false, loaded: true, busy: true });
+        _gapped.add(sessionId);
+        drawJoined(sessionId);
+        // it ended while this record was on its way: the feed's end frame found nothing here to end
+        if (feedTurnOf(sessionId)?.on === false) settleSoonRef.current(SETTLE_NOW);
       } else {
         // In-flight and we already hold live msgs (switched away/back mid-turn) → keep them.
         setConvState(convKey, { loaded: true });
@@ -1036,11 +1206,14 @@ export function useConversationTurn({ harnessId, sessionId, target, onRan, onSes
         if (t && (typeof t.elapsed === 'number' || typeof t.completed_at === 'number')) {
           // a turn whose own stream ended before it did (_gapped): the record's whole answer, when the
           // record holds just the turns this thread does (nothing unrecorded after it)
-          const whole = _gapped.has(sid) ? msgsFromTurns(turns).msgs : null;
-          _gapped.delete(sid);
+          const theirs = msgsFromTurns(turns).msgs;
+          const gapped = _gapped.delete(sid), followed = _followed.delete(sid);
           setConvState(convKeyRef.current, (st) => {
-            const answers = (ms: Msg[]) => ms.filter((x) => x.role === 'assistant').length;
-            if (whole && answers(whole) === answers(st.msgs)) return { msgs: carryClocks(whole, st.msgs) };
+            const answers = (ms: Msg[]) => ms.filter((x): x is AsstMsg => x.role === 'assistant');
+            const [rec, own] = [answers(theirs), answers(st.msgs)];
+            // followed to its end, and yet the record holds more of it: the record's
+            const more = followed && rec.length > 0 && own.length > 0 && drawn(rec[rec.length - 1]) > drawn(own[own.length - 1]);
+            if ((gapped || more) && rec.length === own.length) return { msgs: carryClocks(theirs, st.msgs) };
             const out = st.msgs.slice();
             for (let i = out.length - 1; i >= 0; i--) {
               if (out[i].role === 'assistant') {
@@ -1118,6 +1291,8 @@ export function useConversationTurn({ harnessId, sessionId, target, onRan, onSes
     let started = false;                        // the server accepted the turn (its first event arrived)
     let settle: (took: boolean) => void = () => {};
     const accepted = new Promise<boolean>((r) => { settle = r; });
+    const mine = { stop: false };
+    firstSend.current = knownSid ? null : mine;
     const run = async () => {
     try {
       const id = await streamResponse(
@@ -1150,7 +1325,10 @@ export function useConversationTurn({ harnessId, sessionId, target, onRan, onSes
               _busSuppress.add(sid);
               sidRef.current = sid;
               setBoundSid(sid);
+              if (mine.stop) setStoppingIn(sid);
             }
+            if (sid && firstSend.current === mine) firstSend.current = null;
+            if (sid && mine.stop) { mine.stop = false; cancelTask(sid); }
             onSession?.(sid);
           },
           onReasoningDelta: (d) => updateLast((a) => { a.blocks = addReasoning(a.blocks, d); }),
@@ -1225,6 +1403,7 @@ export function useConversationTurn({ harnessId, sessionId, target, onRan, onSes
       }
     } finally {
       sendingRef.current = false;
+      if (firstSend.current === mine) firstSend.current = null;
       const sk = sessionId ?? sidRef.current;
       // If the stream ended (returned, threw, or went silent past its deadline) but no terminal event
       // set the assistant status, the turn may still be live server-side (transport drop OR a clean
@@ -1254,18 +1433,28 @@ export function useConversationTurn({ harnessId, sessionId, target, onRan, onSes
 
   /** Cancel the running turn, settling from the server verdict as well as the bus event. */
   function stop() {
+    if (stopping) return;
     const sid = sessionId ?? sidRef.current;
-    if (!sid || stopping) return;
-    setStopping(true);
+    if (!sid) {
+      // sent, and its task has no id to stop it by yet
+      if (firstSend.current) { firstSend.current.stop = true; setStoppingIn(convKeyRef.current); }
+      return;
+    }
+    setStoppingIn(convKeyRef.current);
+    cancelTask(sid);
+  }
+  function cancelTask(sid: string) {
+    const here = () => (sessionIdRef.current ?? sidRef.current) === sid;   // not another task opened here meanwhile
     void cancelSession(sid).then((r) => {
+      if (!here()) return;
       const terminal = ['cancelled', 'failed', 'error', 'done', 'completed', 'incomplete', 'max_turns', 'timeout'];
       if (r.cancelled || terminal.includes(r.status)) {
         updateLast((a) => { a.status = 'cancelled'; if (a.clock && a.clock.status === 'running') a.clock = finish(a.clock, 'cancelled', Date.now()); });
         setBusy(false);
       } else {
-        setStopping(false);   // cancel did not land, let the user retry
+        setStoppingIn(null);   // cancel did not land, let the user retry
       }
-    }).catch(() => setStopping(false));
+    }).catch(() => { if (here()) setStoppingIn(null); });
   }
 
   /** A recorded run played into this conversation as if it streamed now (start/replay.ts): the

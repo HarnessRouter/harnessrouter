@@ -150,8 +150,18 @@ export default function SetupPage() {
     router.replace(pgHref(null), { scroll: false });
     requestAnimationFrame(() => document.getElementById('input')?.focus());
   };
-  // a new test's task, once it has one: kept in the address (a reload continues it), marked in the list
-  const bornTest = (sid: string) => { mine.current.add(sid); setTestSid(sid); router.replace(pgHref(sid), { scroll: false }); };
+  // what is open now, for an answer that comes later (null once this page has been left)
+  const here = useRef<{ slot: string | null; tab: SetupTab } | null>(null);
+  useEffect(() => { here.current = { slot: slot?.key ?? null, tab }; return () => { here.current = null; }; }, [slot?.key, tab]);
+  // a new test's task, once it has one: kept in the address (a reload continues it), marked in the list. It comes a
+  // moment after the message, to the render that sent it: `slot` is the task it was sent in. Gone on to another task
+  // by then, that one stays the open task and the new one is in the list; on another tab, the address stays the tab's.
+  const bornTest = (sid: string) => {
+    mine.current.add(sid);
+    if (!here.current || here.current.slot !== (slot?.key ?? null)) return;
+    setTestSid(sid);
+    if (here.current.tab === 'tasks') router.replace(pgHref(sid), { scroll: false });
+  };
   const onTab = (t: SetupTab) => {
     setPicked(false);
     router.replace(t === 'tasks' ? pgHref(testSid) : `/studio/${enc(id)}?tab=${t}`, { scroll: false });
