@@ -138,9 +138,11 @@ def test_a_job_gains_no_rights_from_a_setuid_program(helper, block):
     def who(): return subprocess.run([roots, "-u"], capture_output=True, text=True, check=True).stdout.strip()
     assert as_user(FIRST, who) == "0"                                  # without our line that user does become root
     helper.filter = block
-    t = tell(helper, "t['nnp']=[l.split()[1] for l in open('/proc/self/status') if l.startswith('NoNewPrivs')]; "
+    t = tell(helper, "t.update(l.split()[:2] for l in open('/proc/self/status') if l.startswith(('NoNewPrivs','Cap')))\n"
                      f"t['who']=subprocess.run([{roots!r},'-u'],capture_output=True,text=True).stdout.strip()")
-    assert t == {"nnp": ["1"], "who": str(FIRST)}
+    assert t["NoNewPrivs:"] == "1"
+    assert [t[f"Cap{k}:"] for k in ("Inh", "Prm", "Eff", "Amb")] == ["0" * 16] * 4
+    assert t["who"] == str(FIRST)
 
 
 @pytest.mark.parametrize("folder_open", [False, True])
