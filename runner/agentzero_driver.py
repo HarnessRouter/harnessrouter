@@ -586,14 +586,120 @@ def withhold_vision_load(agent_class, response_class) -> None:
     agent_class.get_tool = get
 
 
+# Agent Zero sends every picture of its history with every call, as base64. All of them together stay within this, the
+# newest kept, so that they and the conversation's text fit the 32 MB the runner's relay takes (server._RELAY_MAX_BODY).
+PICTURES_MAX = 28 * 1024 * 1024
+# why a picture is taken out -> what the model reads in its place, and what the person is told once a turn
+PICTURES_OUT = {
+    "count": ("Pictures from this point are not shown any more: a request carries the newest {n}. Load the one you need again "
+              "with vision_load.",
+              "The model no longer sees some earlier pictures of this conversation: a request carries the newest {n}."),
+    "size": ("Pictures from this point are not shown: together with the newer ones they are too large for one request. Load what "
+             "you need again with vision_load, fewer at a time or as smaller copies.",
+             "The model does not see some pictures of this conversation: together they are too large for one request."),
+    "refused": ("Pictures from this point are not shown: the model's provider refused the request that carried them. You have not "
+                "seen them unless you described them before; say so if the task needs them, or load a smaller copy.",
+                "The model's provider refused a request that carried this conversation's pictures, so the reply was written "
+                "without them."),
+    "none": ("Pictures from this point are not shown: the model of this turn takes no pictures.",
+             "The model of this turn takes no pictures, so it does not see the ones from earlier in this conversation."),
+}
+
+
+def bound_pictures(history, images) -> None:
+    """Which of a conversation's pictures the next call carries, and a sentence wherever one is taken out. Agent Zero's own
+    count (max_embeds) leaves only "embedded data removed" to the model and nothing to the person, and it knows no size: ten
+    large pictures were refused for theirs, all of them taken out, and the turn answered as if it had seen them. It counts
+    from History.output (max_embeds, 0 for a model that takes no pictures) and, after a refusal, remove_all_embeds."""
+    told: set[str] = set()
+
+    def pictures(message) -> list[str]:
+        content = message.content
+        parts = content.get("raw_content") if isinstance(content, dict) and not message.summary else None
+        return [str((p.get("image_url") or {}).get("url") or "") if isinstance(p.get("image_url"), dict) else str(p.get("image_url") or "")
+                for p in parts if isinstance(p, dict) and p.get("type") == "image_url"] if isinstance(parts, list) else []
+
+    def newest_first(record):
+        inner = getattr(record, "messages", None) or getattr(record, "records", None)
+        if inner is None:
+            yield record
+        elif not record.summary:                        # a summarized stretch sends its summary alone
+            for r in reversed(inner):
+                yield from newest_first(r)
+
+    def sent_size(url: str) -> int:
+        if url.startswith("data:"):
+            return len(url)
+        try:
+            return (images.resolve_ref(url).stat().st_size + 2) // 3 * 4
+        except OSError:
+            return 0
+
+    def trim(self, max_embeds: int, refused: bool = False) -> int:
+        count = size = removed = 0
+        for record in reversed(self.bulks + self.topics + [self.current]):
+            for message in newest_first(record):
+                urls = pictures(message)
+                if not urls:
+                    continue
+                count, size = count + len(urls), size + sum(map(sent_size, urls))
+                why = ("refused" if refused else "none" if max_embeds == 0 else
+                       "count" if 0 < max_embeds < count else "size" if size > PICTURES_MAX else "")
+                if not why:
+                    continue
+                to_model, to_person = PICTURES_OUT[why]
+                message.set_summary(to_model.format(n=max_embeds))
+                removed += len(urls)
+                if why not in told:
+                    told.add(why)
+                    _emit("notice", {"text": to_person.format(n=max_embeds)})
+        return removed
+
+    history.History.trim_embeds = trim
+    history.History.remove_all_embeds = lambda self: trim(self, 0, refused=True)
+
+
+def say_what_was_not_loaded(agent_class, too_large) -> None:
+    """vision_load passes over a file above Agent Zero's own size for one picture and answers "No images processed"; it names
+    the file and the size here."""
+    get_tool = agent_class.get_tool
+
+    def get(self, name, *args, **kwargs):
+        tool = get_tool(self, name, *args, **kwargs)
+        if name == "vision_load":
+            store, execute, over = tool._store_local_image, tool.execute, []
+
+            def keep(path, **kw):
+                try:
+                    return store(path, **kw)
+                except too_large as e:
+                    over.append(f"{path} ({e.size / 1048576:.0f} MB, at most {e.limit // 1048576} MB)")
+                    raise
+
+            async def run(**kw):
+                over.clear()
+                response = await execute(**kw)
+                if over:
+                    response.message += "\n\nNot loaded, too large: " + ", ".join(over) + ". Save a smaller copy and load that."
+                return response
+            tool._store_local_image, tool.execute = keep, run
+        return tool
+
+    agent_class.get_tool = get
+
+
 async def _run(job: dict) -> int:
     import initialize
     from agent import Agent, AgentContext, AgentContextType, UserMessage
-    from helpers import persist_chat
+    from helpers import history, images, persist_chat
 
+    bound_pictures(history, images)
     if job.get("vision") is not True:
         from helpers.tool import Response
         withhold_vision_load(Agent, Response)
+    else:
+        from helpers.media_artifacts import ArtifactTooLarge
+        say_what_was_not_loaded(Agent, ArtifactTooLarge)
     initialize.initialize_migration()
     from helpers import settings as a0_settings
     from helpers.mcp_handler import initialize_mcp

@@ -17551,6 +17551,8 @@ def _agentzero_to_claude(obj: dict, state: dict) -> list[dict]:
              "content": out if isinstance(out, str) else json.dumps(out, default=str)}]}}]
     if m == "mcp_unavailable":
         return [{"type": "system", "subtype": "mcp_unavailable", "servers": p.get("servers") or []}]
+    if m == "notice":                       # something the person should know of how the turn went (the driver's words)
+        return [{"type": "system", "subtype": "notice", "text": str(p.get("text") or "")}]
     if m == "warning":
         state.setdefault("_a0_warnings", []).append(str(p.get("text") or ""))
         return []
