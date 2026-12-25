@@ -1436,6 +1436,27 @@ _SECRET_AUTH_FIELDS = ("api_key", "aws_access_key_id", "aws_secret_access_key",
 SANDBOX_TRUST = os.environ.get("HR_SANDBOX_TRUST", "").strip().lower()
 
 
+def _upstream_name(conn: dict, base: str) -> str:
+    """What the runner is told of a brokered connection, whose address it never sees and whose credential is new each
+    turn: a hash by which it knows the connection again (whether it names the end of its answers, runner/answer_end.py),
+    after the host when that is the maker's own public one, an Azure one without the resource's name."""
+    provider = str(conn.get("provider") or "").strip().lower()
+    own = _PROVIDER_BASE.get(provider, "")
+    base = base or own
+    # keyed, as the turn's credential is: an address is short enough to guess, and a plain hash would confirm a guess
+    known = hmac.new(_signing_key(), b"upstream|" + json.dumps([str(conn.get("name") or ""), base]).encode(),
+                     hashlib.sha256).hexdigest()[:16]
+    try:
+        host = (urllib.parse.urlsplit(base).hostname or "").lower()
+    except ValueError:                      # an address that cannot be read
+        host = ""
+    if provider in ("azure", "azure-foundry") and host.endswith(".azure.com"):
+        host = "." + host.split(".", 1)[1]
+    elif not host or host != urllib.parse.urlsplit(own).hostname:
+        host = ""
+    return f"{host} {known}"
+
+
 def _auth_from_conn(conn: dict, sid: str = "", effort: str = "") -> dict | None:
     """What the SANDBOX is allowed to see, or None if it cannot be given anything safely.
 
@@ -1513,6 +1534,7 @@ def _auth_from_conn(conn: dict, sid: str = "", effort: str = "") -> dict | None:
               flush=True)
         return None
     out["api_key"] = _mint_turn_cred(sid, str(conn.get("name") or ""), effort)
+    out["upstream"] = _upstream_name(conn, str(out.get("base_url") or ""))
     out["base_url"] = f"{_sandbox_broker_origin()}/v1/llm"
     # `full_url` describes the connection's own address, which the broker uses; the base handed over
     # is the broker's, to which the CLI appends its resource as it does to any base.
@@ -14338,7 +14360,7 @@ async def _resp_execute(translator: _RespTranslator, *, org: str, member: str, s
         # fed to the translator and emitted. Events are asked for from fed_upto, so nothing comes
         # twice, and what is fed and not yet written waits in `pending`.
         cursor, fed_upto, terminal, poll_fails, kill_sent = 0, 0, None, 0, False
-        no_answer = False
+        ends_here = False
         pending: list = []
         last_flush = time.time()
         # A runner that holds the request says so in its answer; one that does not is paced by our
@@ -14469,7 +14491,7 @@ async def _resp_execute(translator: _RespTranslator, *, org: str, member: str, s
                         rec["tried"].append({"connection": name, "status": st,
                                              "error": "turn hit its wall-clock cap"})
                 else:
-                    no_answer = s.get("reason") == "no_answer"      # any other reason: as a failure without one
+                    ends_here = s.get("reason") in ("no_answer", "answer_broke_off")   # any other: as without one
                     rec["tried"].append({"connection": name, "status": st,
                                          # The runner's `error` is the reason (the provider's refusal, the result
                                          # event's message); its `result` is the answer so far, which a failed turn
@@ -14523,9 +14545,10 @@ async def _resp_execute(translator: _RespTranslator, *, org: str, member: str, s
             rec["status"] = "failed"
             await _vertex_upsert(sid, {"status": "failed", "turn_status": "failed", "last_connection": name})
             break
-        if not terminal and no_answer:
+        if not terminal and ends_here:
             # The agent ran to its end and left nothing: no words, no tool call, no file. That is not this
             # connection's failure, and running the whole turn again on the next one would be paid for again.
+            # Or its last answer broke off: run again, the work is done twice and the new words follow the half answer.
             rec["error_message"] = _last_err
             status = "failed"
             rec["status"] = "failed"

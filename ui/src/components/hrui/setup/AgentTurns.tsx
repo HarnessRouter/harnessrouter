@@ -24,6 +24,7 @@ export function incompleteWhy(reason?: string, detail?: string): string {
     case 'max_steps': case 'timeout': return limitStopWhy(reason, SETUP_LIMITS) || '';
     case 'interrupted': return 'Interrupted before it finished. No limit was hit.';
     case 'input_required': return 'Waiting for your answer.';
+    case 'max_output_tokens': return 'The model reached its output limit, so the answer is cut short. Ask it to go on.';
     default: return detail || '';
   }
 }
