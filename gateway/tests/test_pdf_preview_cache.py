@@ -255,6 +255,7 @@ def test_a_linked_picture_is_not_asked_for(monkeypatch, tmp_path, kind, ext):
         if tuple(int(n) for n in re.search(r"LibreOffice (\d+)\.(\d+)", version.stdout).groups()) < (26, 8):
             # the control: without the setting, 25.2.3 asks for it. 26.8.3 asks for none either way (both measured)
             monkeypatch.setattr(gw, "_SOFFICE_PROFILE", gw._SOFFICE_PROFILE.split("<item", 1)[0] + "</oor:items>")
+            monkeypatch.setattr(gw.media_plane, "off_network", list)                    # nor the network taken away
             assert gw._convert_to_pdf(doc, ext) and asked
         else:
             with pytest.raises(urllib.error.HTTPError):         # the control: the address does answer, and is counted

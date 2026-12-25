@@ -18380,6 +18380,7 @@ def _convert_to_pdf(data: bytes, ext: str) -> bytes | None:
     """Blocking: run LibreOffice headless to convert one office file (bytes) to PDF bytes."""
     if not _SOFFICE:
         return None
+    launch = media_plane.off_network([_SOFFICE])            # refuses in words where the image can't keep it off the network
     with tempfile.TemporaryDirectory() as td:
         src = os.path.join(td, f"in.{ext}")
         with open(src, "wb") as f:
@@ -18391,7 +18392,7 @@ def _convert_to_pdf(data: bytes, ext: str) -> bytes | None:
             with open(os.path.join(profile, "user", "registrymodifications.xcu"), "w", encoding="utf-8") as f:
                 f.write(_SOFFICE_PROFILE)
             # named, not left to HOME: XDG_CONFIG_HOME would send it to another profile
-            _run_group([_SOFFICE, f"-env:UserInstallation={pathlib.Path(profile).as_uri()}",
+            _run_group([*launch, f"-env:UserInstallation={pathlib.Path(profile).as_uri()}",
                         "--headless", "--norestore", "--convert-to", "pdf",
                         "--outdir", td, src], env, _SOFFICE_SECONDS)
         except Exception:  # noqa: BLE001
@@ -18429,7 +18430,10 @@ async def container_file_pdf(container_id: str, file_id: str, request: Request):
         # Distinguish "this build cannot preview documents" from "this document failed to
         # convert" — they need different actions, and one generic error told the user neither.
         raise HTTPException(501, "document preview is not available in this build")
-    pdf = await asyncio.to_thread(_convert_to_pdf, data, ext)
+    try:
+        pdf = await asyncio.to_thread(_convert_to_pdf, data, ext)
+    except media_plane.ConversionRefused as e:
+        raise HTTPException(501, str(e)) from None
     if pdf is None:
         raise HTTPException(502, f"could not convert this .{ext} file")
     stored = await _blob_put(cache_key, pdf, kb=RESP_BLOB_KB)

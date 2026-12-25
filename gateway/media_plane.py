@@ -74,6 +74,7 @@ import re
 import shutil
 import signal
 import subprocess
+import sys
 import tempfile
 import time
 import uuid
@@ -1983,7 +1984,12 @@ def _verified(kind: str, head: bytes, size: int, measure) -> dict:
         # A PICTURE HAS A SIZE AND IT IS MEASURABLE, so it is measured — an imported reference
         # used to report 0x0, which is a number nobody can act on standing in for one anybody
         # could have read off the file.
-        probed = measure(ext)
+        try:
+            probed = measure(ext)
+        except ConversionRefused:
+            if want != "image":
+                raise
+            probed = {}             # a picture is whole without its size, and may be paid for: kept, not measured
         if want != "image" and not probed.get("seconds"):
             # A file whose duration cannot be read cannot be cut, timed or summed. Refusing is the
             # honest answer; a zero-length shot in a timeline is not.
@@ -2182,13 +2188,68 @@ def ffmpeg_env() -> dict:
     return {**helper_env(), "MALLOC_ARENA_MAX": "2"}
 
 
+# ── a converter has no network ────────────────────────────────────────────────────────────────────────────────────────
+# Every converter this gateway starts (ffmpeg and ffprobe in _run below, LibreOffice in app.py) reads a file on this disk
+# and writes one beside it, so none needs a connection. Each starts through runner/no_network.py, the launcher a model's
+# own commands start through: no socket but a local one, which LibreOffice uses among its own processes.
+# The image holds the file named below, root's, made in the Dockerfile. Where it is, a conversion that could not be kept
+# off the network is refused in words and nothing is started; no setting changes that, and an image built from ours has it
+# too. Run from source there is no such file, and a system without the filter (macOS) converts as it always did.
+_ROOT = pathlib.Path(__file__).resolve().parents[1]
+_LAUNCHER = _ROOT / "runner" / "no_network.py"
+_ALWAYS_OFF_NETWORK = _ROOT / "conversions-have-no-network"
+_FILTER_HOLDS: list[bool] = []             # [True] once the launcher has proven its filter here; a bad answer is not kept
+NOT_CONVERTED = ("Files can't be converted on this system, because a conversion can't be kept off the network here. "
+                 "Nothing was converted.")
+
+
+class ConversionRefused(MediaError):
+    """No converter was started, because it could not be kept off the network: NOT_CONVERTED."""
+
+
+def _in_the_image() -> bool:
+    """Whether the image's file is there. One that can't be looked at for another reason counts as there."""
+    try:
+        os.lstat(_ALWAYS_OFF_NETWORK)
+    except FileNotFoundError:
+        return False
+    except OSError:
+        pass
+    return True
+
+
+def _filter_holds() -> bool:
+    if not _FILTER_HOLDS:
+        try:
+            ok = subprocess.run([sys.executable, "-I", str(_LAUNCHER), "--check"], stdin=subprocess.DEVNULL,
+                                capture_output=True, timeout=20, check=False).returncode == 0
+        except (OSError, subprocess.SubprocessError):
+            ok = False
+        if not ok:
+            return False
+        _FILTER_HOLDS.append(True)
+    return True
+
+
+def off_network(cmd: list[str]) -> list[str]:
+    """The command line that runs a converter with no network. Where that can't be had: ConversionRefused in the image,
+    the command as it is from source. A blocking call: off the event loop."""
+    if _filter_holds():
+        return [sys.executable, "-I", str(_LAUNCHER), "--", shutil.which(cmd[0]) or cmd[0], *cmd[1:]]      # it starts a path, not a name
+    if _in_the_image():
+        print("[media] a file was not converted: this system can't keep a conversion off the network", flush=True)
+        raise ConversionRefused(NOT_CONVERTED)
+    return list(cmd)
+
+
 def _run(cmd: list[str], timeout: float) -> subprocess.CompletedProcess:
     """THE one way this process starts ffmpeg or ffprobe: every input confined (confined), threads held, address space
-    capped when a cap is set (see above), and none of the gateway's settings or keys in its environment."""
+    capped when a cap is set (see above), no network (off_network), and none of the gateway's settings or keys in its
+    environment."""
     kw: dict = {}
     if resource is not None and FFMPEG_MAX_BYTES > 0:
         kw["preexec_fn"] = _address_cap(FFMPEG_MAX_BYTES)
-    p = subprocess.run(bounded(confined(cmd)), capture_output=True, timeout=timeout, check=False,
+    p = subprocess.run(off_network(bounded(confined(cmd))), capture_output=True, timeout=timeout, check=False,
                        env=ffmpeg_env(), **kw)
     if resource is not None and cmd and cmd[0] == "ffmpeg":
         try:   # the largest any child of this process has been, so far (Linux: KiB): what the cap will be set from

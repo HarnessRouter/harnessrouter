@@ -73,6 +73,7 @@ def _fake_ff(monkeypatch, *, ffmpeg_rc: int = 0, ffmpeg_err: bytes = b"", second
                 f.write(MP4_HEAD + b"\x00" * 64)
         return subprocess.CompletedProcess(cmd, ffmpeg_rc, b"", ffmpeg_err)
     monkeypatch.setattr(media_plane.subprocess, "run", run)
+    monkeypatch.setattr(media_plane, "off_network", list)       # its own tests: test_converters_off_network.py
     monkeypatch.setattr(media_plane, "have_ffmpeg", lambda: True)
     return calls
 
