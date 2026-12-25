@@ -228,20 +228,27 @@ class SqliteGraphStore:
     def __init__(self, path: str):
         self._path = path
         Path(path).parent.mkdir(parents=True, exist_ok=True)
-        with self._conn() as c:
+        c = self._conn()
+        try:
+            c.execute("PRAGMA journal_mode=WAL")
             c.execute("CREATE TABLE IF NOT EXISTS vertices (vid TEXT PRIMARY KEY, label TEXT NOT NULL, props TEXT NOT NULL)")
             c.execute("CREATE INDEX IF NOT EXISTS idx_vertices_label ON vertices(label)")
             c.execute("CREATE TABLE IF NOT EXISTS edges (eid TEXT PRIMARY KEY, label TEXT NOT NULL, src TEXT NOT NULL, dst TEXT NOT NULL)")
+        finally:
+            c.close()
 
     def _conn(self) -> sqlite3.Connection:
-        c = sqlite3.connect(self._path, timeout=30)
-        c.execute("PRAGMA journal_mode=WAL")
+        c = sqlite3.connect(self._path, timeout=30, isolation_level=None)
+        c.execute("PRAGMA busy_timeout=30000")
         return c
 
     async def get(self, vid: str, label: str | None = None) -> dict | None:
         def _do():
-            with self._conn() as c:
+            c = self._conn()
+            try:
                 row = c.execute("SELECT vid, label, props FROM vertices WHERE vid=?", (vid,)).fetchone()
+            finally:
+                c.close()
             if not row:
                 return None
             if label is not None and row[1] != label:
@@ -253,7 +260,9 @@ class SqliteGraphStore:
         clean = {k: str(v) for k, v in props.items()}   # VG stores string props; keep parity
 
         def _do():
-            with self._conn() as c:
+            c = self._conn()
+            try:
+                c.execute("BEGIN IMMEDIATE")
                 row = c.execute("SELECT props FROM vertices WHERE vid=?", (vid,)).fetchone()
                 merged = json.dumps({**(json.loads(row[0]) if row else {}), **clean})
                 try:
@@ -265,6 +274,13 @@ class SqliteGraphStore:
                     if getattr(e, "sqlite_errorname", "") != "SQLITE_TOOBIG" and "too big" not in str(e):
                         raise
                     raise StoreTooLong(too_long_said(len(merged.encode()), c.getlimit(sqlite3.SQLITE_LIMIT_LENGTH))) from None
+                c.execute("COMMIT")
+            except BaseException:
+                if c.in_transaction:
+                    c.execute("ROLLBACK")
+                raise
+            finally:
+                c.close()
         try:
             await asyncio.to_thread(_do)
         except StoreTooLong:
@@ -297,9 +313,12 @@ class SqliteGraphStore:
         eid = str(uuid.uuid5(uuid.NAMESPACE_URL, f"{src}|{label}|{dst}"))
 
         def _do():
-            with self._conn() as c:
+            c = self._conn()
+            try:
                 c.execute("INSERT OR IGNORE INTO edges(eid,label,src,dst) VALUES(?,?,?,?)",
                           (eid, label, src, dst))
+            finally:
+                c.close()
         try:
             await asyncio.to_thread(_do)
         except Exception:  # noqa: BLE001 — best-effort, matches VG edge semantics
@@ -307,13 +326,23 @@ class SqliteGraphStore:
 
     async def delete(self, vid: str, label: str | None = None) -> bool:
         def _do():
-            with self._conn() as c:
+            c = self._conn()
+            try:
+                c.execute("BEGIN IMMEDIATE")
                 row = c.execute("SELECT label FROM vertices WHERE vid=?", (vid,)).fetchone()
                 if not row or (label is not None and row[0] != label):
+                    c.execute("ROLLBACK")
                     return False
                 c.execute("DELETE FROM vertices WHERE vid=?", (vid,))
                 c.execute("DELETE FROM edges WHERE src=? OR dst=?", (vid, vid))
+                c.execute("COMMIT")
                 return True
+            except BaseException:
+                if c.in_transaction:
+                    c.execute("ROLLBACK")
+                raise
+            finally:
+                c.close()
         try:
             return await asyncio.to_thread(_do)
         except Exception:  # noqa: BLE001
@@ -327,8 +356,11 @@ class SqliteGraphStore:
 
     async def find_strict(self, label: str, eq: dict | None = None, neq: dict | None = None) -> list[dict]:
         def _do():
-            with self._conn() as c:
+            c = self._conn()
+            try:
                 rows = c.execute("SELECT vid, props FROM vertices WHERE label=?", (label,)).fetchall()
+            finally:
+                c.close()
             out = []
             for vid, props_json in rows:
                 p = json.loads(props_json)
@@ -342,8 +374,11 @@ class SqliteGraphStore:
 
     async def probe(self) -> None:
         def _do():
-            with self._conn() as c:
+            c = self._conn()
+            try:
                 c.execute("SELECT 1 FROM vertices LIMIT 1").fetchone()
+            finally:
+                c.close()
         await asyncio.to_thread(_do)
 
 

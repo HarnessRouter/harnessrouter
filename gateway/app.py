@@ -5569,9 +5569,10 @@ _PROVIDER_MODEL_REFUSED_RE = re.compile(r"model_not_found|model_not_allowed|mode
                                         r"not (?:allowed|permitted|authori[sz]ed|entitled) to (?:use|access) (?:this |the )?model|"
                                         r"model\W{0,3}[\w./:-]{0,80}\W{0,3}(?:is not available|not available to|is not allowed|"
                                         r"not enabled|access denied|permission denied|does not exist or you do not have access)", re.I)
-# "retry after 20s", "Retry-After: 20", "try again in 1.5s", "please retry in 20 seconds", "try again in 120ms"
-_PROVIDER_RETRY_AFTER_RE = re.compile(r"(?:retry[ _-]?after|(?:try again|retry) in)\W{0,3}(\d+(?:\.\d+)?)\s*"
-                                      r"(ms|milliseconds?|s|secs?|seconds?|m|mins?|minutes?)?\b", re.I)
+# "retry after 20s", "Retry-After: 20", "try again in 1.5s", "please retry in 20 seconds", "try again in 120ms",
+# and a longer wait in hours, minutes and seconds, as OpenAI writes it: "Please try again in 7m12s."
+_PROVIDER_RETRY_AFTER_RE = re.compile(r"(?:retry[ _-]?after|(?:try again|retry) in)\W{0,3}(?:(\d+)h)?(?:(\d+)m)?"
+                                      r"(\d+(?:\.\d+)?)\s*(ms|milliseconds?|s|secs?|seconds?|m|mins?|minutes?)?\b", re.I)
 # What each one is called in a failed response's error.detail.reason, and whether running the task again can succeed.
 _PROVIDER_FAILURE_REASONS = {"refused": ("provider_key_refused", False), "model": ("provider_model_refused", False),
                              "quota": ("provider_quota_exhausted", False), "rate_limit": ("provider_rate_limited", True)}
@@ -5620,8 +5621,9 @@ def _provider_retry_after(err: str) -> float | None:
     m = _PROVIDER_RETRY_AFTER_RE.search((err or "").split("\n", 1)[0])
     if not m:
         return None
-    n, unit = float(m.group(1)), (m.group(2) or "s").lower()
-    return n / 1000 if unit.startswith("ms") or unit.startswith("milli") else n * 60 if unit.startswith("m") else n
+    h, mn, n, unit = m.group(1), m.group(2), float(m.group(3)), (m.group(4) or "s").lower()
+    n = n / 1000 if unit.startswith("ms") or unit.startswith("milli") else n * 60 if unit.startswith("m") else n
+    return int(h or 0) * 3600 + int(mn or 0) * 60 + n
 
 
 def _provider_failure_detail(err: str, kind: str = "", extra: dict | None = None) -> dict:

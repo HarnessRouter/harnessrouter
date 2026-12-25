@@ -69,3 +69,20 @@ def test_a_plugins_manifest_past_24_kb_is_kept_whole(client):
     assert r.status_code == 200, r.text[:300]
     assert r.json()["plugins"][0]["manifest"]["description"] == long
     assert not hasattr(gw, "_PLUGIN_DERIVED_MAX")
+
+
+def test_sqlite_graph_store_concurrent_upserts_preserve_all_properties(tmp_path):
+    store = backing.SqliteGraphStore(str(tmp_path / "graph.db"))
+
+    async def run():
+        await store.upsert("HarnessSession", "hsess_1", {"status": "running"})
+        await asyncio.gather(
+            *(store.upsert("HarnessSession", "hsess_1", {f"k{i}": str(i)}) for i in range(20))
+        )
+        return await store.get("hsess_1")
+
+    got = asyncio.run(run())
+    assert got is not None
+    assert got["status"] == "running"
+    for i in range(20):
+        assert got.get(f"k{i}") == str(i)
