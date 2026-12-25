@@ -183,3 +183,19 @@ def test_a_git_that_cannot_be_started_loses_no_file(task, step):
     (task.ws / "new.txt").write_text("made\n")
     task.raises = (step,)
     assert task.checkpoint() == ""
+
+
+def test_past_its_limit_git_is_asked_about_no_folder_and_no_commit_is_named(task, monkeypatch, capsys):
+    monkeypatch.setattr(server, "_GIT_NESTED_MAX", 2)
+    nested(task.ws / "one")
+    nested(task.ws / "two")
+    assert task.held(task.checkpoint()) == {"first.txt": "100644"}
+    nested(task.ws / "three")
+    asked = []
+    without = server._git
+    monkeypatch.setattr(server, "_git", lambda ws, *a, **k: (asked.append(a), without(ws, *a, **k))[1])
+    capsys.readouterr()
+    assert task.checkpoint() == ""
+    assert not [a for a in asked if "--dry-run" in a]
+    assert ("[git] the workspace was not committed: add failed, too many folders are repositories (1 since the start)"
+            in capsys.readouterr().out)

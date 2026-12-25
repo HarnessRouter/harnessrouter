@@ -2808,7 +2808,12 @@ _GIT_ADD_ALL = ("add", "-A", "--", ".")
 _GIT_KEEP_COUNT = {"failed": 0, "left out": 0}
 _GIT_KEEP_WHY = (("dubious ownership", "the folder belongs to another user"), ("index.lock", "another git holds the index"),
                  ("No space left", "the disk is full"), ("Permission denied", "a file can't be read or written"),
-                 ("was not run", "git was not run"))
+                 ("was not run", "git was not run"),
+                 ("too many repositories", "too many folders are repositories"))
+
+
+# The most folders one checkpoint asks git about; each is a git of its own (_git_without_commit).
+_GIT_NESTED_MAX = 200
 
 
 def _git_keep_counted(what: str, n: int = 1) -> int:
@@ -2819,13 +2824,17 @@ def _git_keep_counted(what: str, n: int = 1) -> int:
 
 def _git_without_commit(ws: str) -> list[bytes]:
     """The folders of the workspace that are repositories without a commit. Git has nothing to record for one, and one is
-    enough for `add` to take in nothing at all. A folder with files the task's repository already has is none of them."""
+    enough for `add` to take in nothing at all. A folder with files the task's repository already has is none of them. Past
+    _GIT_NESTED_MAX folders none is asked about, and nothing is committed."""
     r = _git(ws, "ls-files", "--others", "--exclude-standard", "-z", raw=True)
     if r.returncode:
         return []
-    return [p.rstrip(b"/") for p in r.stdout.split(b"\0") if p.endswith(b"/")
-            and _git(ws, "--literal-pathspecs", "add", "--dry-run", "--pathspec-from-file=-", "--pathspec-file-nul",
-                     stdin=p + b"\0", raw=True).returncode]
+    found = [p for p in r.stdout.split(b"\0") if p.endswith(b"/")]
+    if len(found) > _GIT_NESTED_MAX:
+        raise RuntimeError("too many repositories in the workspace")
+    return [p.rstrip(b"/") for p in found
+            if _git(ws, "--literal-pathspecs", "add", "--dry-run", "--pathspec-from-file=-", "--pathspec-file-nul",
+                    stdin=p + b"\0", raw=True).returncode]
 
 
 def _git_keep(ws: str, message: str) -> str:
@@ -2852,7 +2861,7 @@ def _git_keep(ws: str, message: str) -> str:
                 return head
         said = r.stderr if isinstance(r.stderr, str) else r.stderr.decode(errors="replace")
     except Exception as e:  # noqa: BLE001 (the files are kept without it)
-        said = type(e).__name__
+        said = f"{type(e).__name__}: {e}"
     # git's words can name the workspace's files: only their kind is logged
     why = next((w for k, w in _GIT_KEEP_WHY if k in said), "other")
     print(f"[git] the workspace was not committed: {step} failed, {why} ({_git_keep_counted('failed')} since the start)",
