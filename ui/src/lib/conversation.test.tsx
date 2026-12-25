@@ -692,6 +692,17 @@ describe('a page opened in the middle of an answer', () => {
         expect(words(sid)).toEqual([...upTo(6), ...upTo(18).slice(7)]);
         await ended(sid, 12, 18);
       });
+      test('another server takes over and says the last words once more: they are there once, also after the feed connects again', async () => {
+        const sid = await watching();
+        for (const e of count('m2', 5, 8)) await go(sid, e);
+        expect(words(sid)).toEqual(upTo(8));
+        await go(sid, { type: 'harness.turn.started' }, true);
+        for (const e of count('m2', 5, 11)) await go(sid, e, true);
+        await tick(50);
+        await go(sid, says(9, 'm2', 'word12 '));
+        expect(words(sid)).toEqual(upTo(12));
+        await ended(sid, 10, 14);
+      });
       test('the feed connects again, and then another server takes over: the record’s answer once it has ended', async () => {
         const sid = await watching();
         await go(sid, { type: 'harness.turn.started' }, true);
@@ -711,6 +722,47 @@ describe('a page opened in the middle of an answer', () => {
       expect(words(sid)).toEqual(upTo(18));
       await send(sid, says(13, 'm2', 'word19 '));
       expect(words(sid)).toEqual(upTo(19));
+    });
+    describe.each([[true, 'with'], [false, 'without']])('the page is opened after it, and the new count comes alone, as it began, %s the turn’s start before it (%s)', (start) => {
+      async function sent(sid: string) {
+        if (start) await send(sid, { type: 'harness.turn.started' }, true);
+        await all(sid, count('m2', 7, 18), true);
+        await tick(50);
+      }
+      test('what was said between the record and the first live word is there', async () => {
+        const { sid, give } = await open();
+        await give(running(8));
+        await sent(sid);
+        expect(words(sid)).toEqual(upTo(18));
+        await send(sid, says(14, 'm2', 'word19 '));
+        expect(words(sid)).toEqual(upTo(19));
+        mockChat.load.mockResolvedValue(whole(21));           // 20 and 21 did not reach this page
+        await end(sid, 17);
+        await tick(2500);
+        expect(words(sid)).toEqual(upTo(21));
+      });
+      test('the record comes after it', async () => {
+        const { sid, give } = await open();
+        await sent(sid);
+        await send(sid, says(14, 'm2', 'word19 '));
+        await give(running(8));
+        expect(words(sid)).toEqual(upTo(19));
+      });
+      test('the record is ahead of it', async () => {
+        const { sid, give } = await open();
+        await give(running(20));
+        await sent(sid);
+        for (const n of [19, 20, 21]) await send(sid, says(n - 5, 'm2', `word${n} `));
+        expect(words(sid)).toEqual(upTo(21));
+      });
+      test('its first word is the answer’s first, too', async () => {
+        const { sid, give } = await open();
+        await give(record([turn({ status: 'in_progress', assistant: 'word1 word2 word3 ' })]));
+        if (start) await send(sid, { type: 'harness.turn.started' }, true);
+        await all(sid, [item(0, 'm2'), part(1, 'm2'), says(2, 'm2', 'word1 '), says(3, 'm2', 'word5 '), says(4, 'm2', 'word6 '), says(5, 'm2', 'word7 '), says(6, 'm2', 'word8 ')], true);
+        await tick(50);
+        expect(words(sid)).toEqual([1, 2, 3, 1, 5, 6, 7, 8]);
+      });
     });
     test('the feed connects again after it', async () => {
       const sid = await followed(6);

@@ -440,7 +440,9 @@ function busAppend(sid: string, fn: (a: AsstMsg) => void) {
 //
 // A server that takes over a running turn counts its events from the start again, for the same answer, and may say once
 // more what was said last. Then `before` is the answer up to there and `a` what the new count has brought; the turn is no
-// longer known whole, so the record's answer takes its place once it has ended (_gapped).
+// longer known whole, so the record's answer takes its place once it has ended (_gapped). The new count
+// may begin without the turn's `response.created` (`late`), and be all that a page opened after it gets: what was before is
+// then what the page shows, the record's text or what it drew itself.
 interface Joined {
   rid: string;
   next: number;
@@ -450,13 +452,15 @@ interface Joined {
   /** where each piece of `a`'s text ends, in characters that are not space */
   ends: number[];
   before: AsstMsg | null;
+  /** it does not begin with the turn's start: a later count, whatever its first words are */
+  late: boolean;
   /** the turn's start came once more: the feed sends the turn again from the start, if number 0 follows */
   again: boolean;
 }
 const _joined = new Map<string, Joined>();
 const _joinedSoon = new Set<string>();
 const emptyAnswer = (): AsstMsg => ({ role: 'assistant', blocks: [], files: [], status: 'running' });
-const freshJoined = (rid: string): Joined => ({ rid, next: 0, taken: [], a: emptyAnswer(), ends: [], before: null, again: false });
+const freshJoined = (rid: string): Joined => ({ rid, next: 0, taken: [], a: emptyAnswer(), ends: [], before: null, late: false, again: false });
 /** What an event is, to know it again when it comes a second time. */
 const sameAs = (ev: Record<string, unknown>) =>
   [ev.type, ev.output_index, ev.item_id ?? (ev.item as { id?: unknown } | undefined)?.id, ev.delta ?? ev.arguments].join('|');
@@ -469,8 +473,11 @@ function followJoined(sid: string, rid: string, ev: Record<string, unknown>, rep
     else _joined.delete(sid);
     return false;
   }
-  if (!j || j.rid !== rid) return false;
   const n = ev.sequence_number;
+  // Not followed so far: sent again without the turn's start before it, or a page that drew the turn from its start gets
+  // another server's count, which never begins with `response.created` for it.
+  if (!j && rid && n === 0 && (replay || ev.type !== 'response.created')) _joined.set(sid, j = freshJoined(rid));
+  if (!j || j.rid !== rid) return false;
   if (typeof n === 'number') {
     if (n === 0 && j.again && ev.type === 'response.created') _joined.set(sid, j = freshJoined(rid));   // all of it again, from the start
     else if (n < j.next) {
@@ -480,7 +487,8 @@ function followJoined(sid: string, rid: string, ev: Record<string, unknown>, rep
       _gapped.add(sid);
     }
     j.again = false;
-    if (!j.before && (n > j.next || (n === 0 && ev.type !== 'response.created'))) { _joined.delete(sid); return false; }
+    if (!j.before && n > j.next) { _joined.delete(sid); return false; }
+    if (!j.before && n === 0 && ev.type !== 'response.created') j.late = true;
     j.next = n + 1;
     j.taken[n] = sameAs(ev);
   }
@@ -547,7 +555,7 @@ function drawJoined(sid: string): boolean {
   if (j) busAppend(sid, (a) => {
     // What the feed sent does not begin as the answer does: it is a later count alone, and goes after what is there.
     const begins = bare(saidIn(a)), sent = bare(saidIn(j.a)).slice(0, j.ends.find((x) => x > 0) ?? 0);
-    const later = !j.before && !!begins && !begins.startsWith(sent.slice(0, begins.length));
+    const later = !j.before && (j.late || (!!begins && !begins.startsWith(sent.slice(0, begins.length))));
     if (later) _gapped.add(sid);
     // the record knew more of what was said before the new count: that goes on from the record's text
     if (later || (j.before && drawn(wholeJoined(j)) < drawn(a))) j.before = { ...a };
