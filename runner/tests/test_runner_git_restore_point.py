@@ -35,6 +35,7 @@ def task(tmp_path, monkeypatch):
     class Task:
         client = TestClient(server.app)
         fails: tuple = ()
+        others_folder = False           # as on a mounted volume: the folder is another user's than the runner's
 
         def checkpoint(self) -> str:
             r = self.client.get(f"/checkpoint?identifier={SID}")
@@ -59,6 +60,8 @@ def task(tmp_path, monkeypatch):
         if args[:1] == ["git"] and any(f in args for f in t.fails):
             words = "fatal: Unable to create '/w/.git/index.lock': File exists."
             return subprocess.CompletedProcess(args, 128, "" if kw.get("text") else b"", words if kw.get("text") else words.encode())
+        if args[:1] == ["git"] and t.others_folder:
+            kw["env"] = {**kw["env"], "GIT_TEST_ASSUME_DIFFERENT_OWNER": "1"}
         if args[:1] == ["tar"] and "gzip -1" in args and not sys.platform.startswith("linux"):       # GNU tar's own options
             args = ["tar", "-z", *(a for a in args[1:] if a not in ("--ignore-failed-read", "-I", "gzip -1"))]
         return run(args, **kw)
@@ -142,3 +145,31 @@ def test_files_that_could_not_be_taken_in_are_listed_again(task, step):
     assert task.produced() == ["new.txt"]
     assert task.ack()
     assert task.produced() == []
+
+
+def test_a_folder_of_another_user_has_restore_points_and_lists_what_was_made(task, capsys):
+    task.others_folder = True
+    (task.ws / "new.txt").write_text("made\n")
+    assert task.produced() == ["new.txt"]
+    commit = task.checkpoint()
+    collected = task.ack()
+    assert "[git]" not in capsys.readouterr().out
+    assert task.produced() == []
+    task.others_folder = False              # for this file's own look at the commits
+    assert task.held(commit)["new.txt"] == task.held(collected)["new.txt"] == "100644"
+
+
+def test_only_the_tasks_own_folder_is_taken_for_another_users(task, tmp_path):
+    task.others_folder = True
+    beside = nested(tmp_path / "root" / "s2")
+    r = server._git(str(task.ws), "-C", str(beside), "status", "--porcelain")
+    assert r.returncode and "dubious ownership" in r.stderr
+
+
+def test_with_a_user_per_session_the_owner_is_still_checked(task, monkeypatch):
+    task.others_folder = True
+    monkeypatch.setattr(server, "_SESSION_UIDS", True)
+    monkeypatch.setattr(server, "_in_session", lambda argv, ws, env: argv)
+    monkeypatch.setattr(server, "_session_uid", lambda ws: None)
+    r = server._git(str(task.ws), "status", "--porcelain")
+    assert r.returncode and "dubious ownership" in r.stderr

@@ -2786,10 +2786,13 @@ def _git(ws: str, *args: str, check: bool = False, env: dict | None = None,
         return done
     genv = {k: v for k, v in _child_env().items() if not k.upper().startswith("GIT_")}
     genv = {**genv, **_GIT_ENV, **(env or {})}
+    # Without a user per session the folder can be another user's (a mounted volume), which git refuses to read unless
+    # told of it: of this one folder, since no user configuration is read. With one, the folder is the session's own.
+    own = () if _SESSION_UIDS else ("-c", f"safe.directory={os.path.realpath(ws)}")
     with _GIT_RUNNING_LOCK:
         _GIT_RUNNING[ws] += 1
     try:
-        return subprocess.run(_in_session(["git", "-C", ws, *_GIT_SAFE, *args], ws, genv), capture_output=True,
+        return subprocess.run(_in_session(["git", "-C", ws, *_GIT_SAFE, *own, *args], ws, genv), capture_output=True,
                               text=not raw, env=genv, check=check, input=stdin)
     finally:
         with _GIT_RUNNING_LOCK:
