@@ -10,10 +10,12 @@ HR_USAGE_POSTHOG_KEY is the project's key, given as a secret. It is only here, n
 """
 from __future__ import annotations
 
+import asyncio
 import collections
 import datetime
 import hashlib
 import hmac
+import ipaddress
 import json
 import logging
 import os
@@ -32,6 +34,8 @@ import usage_schema as schema
 POSTHOG_URL = "https://eu.i.posthog.com/i/v0/e/"
 PER_ADDRESS_DAY = 20              # installs behind one address that are taken in a day
 OLDEST_DAYS = 4
+BODY_S = 10                       # a summary is a few KB: what takes longer to arrive is let go
+OPEN_MAX = 100                    # summaries in work at once; an install that is turned away tries again
 SEEN_MAX = 200_000
 # the namespace of the event ids: one install and one day are always the same event, so a repeat is not counted twice
 _EVENTS = uuid.UUID("5e2c0f0a-6f0b-4a53-9d43-4b0f2d5a1c77")
@@ -46,7 +50,7 @@ class Limits:
 
     def __init__(self, now=time.time):
         self._now, self._key, self._day = now, secrets.token_bytes(32), 0
-        self._by_address: collections.Counter = collections.Counter()
+        self._by_address: collections.OrderedDict = collections.OrderedDict()
         self._seen: collections.OrderedDict = collections.OrderedDict()
 
     def _hash(self, text: str) -> bytes:
@@ -58,11 +62,11 @@ class Limits:
             self._day, self._key = day, secrets.token_bytes(32)
             self._by_address.clear()
             self._seen.clear()
-        if len(self._by_address) > SEEN_MAX:
-            return False
         h = self._hash(address)
-        self._by_address[h] += 1
-        return self._by_address[h] <= PER_ADDRESS_DAY
+        n = self._by_address[h] = self._by_address.pop(h, 0) + 1
+        while len(self._by_address) > SEEN_MAX:           # full: the one not heard from for longest is forgotten
+            self._by_address.popitem(last=False)
+        return n <= PER_ADDRESS_DAY
 
     def seen(self, install: str, day: str) -> bool:
         return self._hash(install + day) in self._seen
@@ -74,8 +78,17 @@ class Limits:
 
 
 def _address(request: Request) -> str:
-    """The sender's, as the platform's own ingress wrote it: the last entry, since a sender can write the others."""
-    return (request.headers.get("x-forwarded-for") or "").split(",")[-1].strip() or (request.client.host if request.client else "")
+    """The sender's, as the platform's own ingress wrote it: the last entry, since a sender can write the others.
+    One IPv6 connection usually holds a whole /64, so that is what counts as one sender."""
+    last = ",".join(request.headers.getlist("x-forwarded-for")).split(",")[-1].strip()
+    text = last or (request.client.host if request.client else "")
+    try:
+        ip = ipaddress.ip_address(text)
+    except ValueError:
+        return text
+    if ip.version == 4 or ip.ipv4_mapped:
+        return str(ip.ipv4_mapped if ip.version == 6 else ip)
+    return str(ipaddress.ip_network((int(ip), 64), strict=False))
 
 
 async def _body(request: Request) -> bytes | None:
@@ -100,16 +113,31 @@ def make_app(key: str, *, client: httpx.AsyncClient | None = None, now=time.time
     limits = Limits(now)
     http = client or httpx.AsyncClient(timeout=10, follow_redirects=False)
 
+    open_now = 0
+
     async def summary(request: Request) -> Response:
+        nonlocal open_now
+        if open_now >= OPEN_MAX:
+            return Response(status_code=503)
+        open_now += 1
+        try:
+            return await take(request)
+        finally:
+            open_now -= 1
+
+    async def take(request: Request) -> Response:
         if not limits.address(_address(request)):
             return Response(status_code=429)
         try:
-            raw = await _body(request)
+            async with asyncio.timeout(BODY_S):
+                raw = await _body(request)
             if raw is None:
                 return Response(status_code=413)
             doc = json.loads(raw)
             schema.check(doc)
             age = datetime.datetime.fromtimestamp(now(), datetime.timezone.utc).date() - datetime.date.fromisoformat(doc["day"])
+        except TimeoutError:
+            return Response(status_code=408, headers={"connection": "close"})
         except ClientDisconnect:
             return Response(status_code=400)
         except (ValueError, RecursionError):         # not JSON, or not a summary (Refused is a ValueError)

@@ -1,4 +1,5 @@
 """The receiver: what it takes, what it passes on, and that nothing of a sender is written anywhere."""
+import asyncio
 import datetime
 import json
 import logging
@@ -89,6 +90,59 @@ def test_one_address_is_held_to_a_number_a_day_and_cannot_write_itself_another()
     assert s.send(address="192.0.2.1").status_code == 204
     s.now += 86400
     assert s.send().status_code == 204
+
+
+def test_an_ipv6_sender_is_its_network_and_a_mapped_one_its_ipv4():
+    s = Setup()
+    for i in range(receiver.PER_ADDRESS_DAY):
+        assert s.send(address=f"2001:db8:1:2::{i:x}").status_code == 204
+    assert s.send(address="2001:db8:1:2:ffff::1").status_code == 429
+    assert s.send(address="2001:db8:1:3::1").status_code == 204
+    for _ in range(receiver.PER_ADDRESS_DAY):
+        s.send(address=ADDRESS)
+    assert s.send(address=f"::ffff:{ADDRESS}").status_code == 429
+
+
+def test_a_full_table_forgets_the_longest_silent_sender_and_refuses_nobody(monkeypatch):
+    monkeypatch.setattr(receiver, "SEEN_MAX", 3)
+    monkeypatch.setattr(receiver, "PER_ADDRESS_DAY", 2)
+    s = Setup()
+    codes = [s.send(address=f"192.0.2.{i}").status_code for i in (1, 1, 1, 2, 3, 1, 4, 5, 1, 2)]
+    assert codes == [204, 204, 429, 204, 204, 429, 204, 204, 429, 204]        # 1 keeps being heard and stays held
+
+
+def _asgi(app, receive):
+    """One request straight into the app, whose body arrives as `receive` says; gives the status."""
+    said = []
+
+    async def send(m):
+        said.append(m)
+    scope = {"type": "http", "http_version": "1.1", "method": "POST", "path": "/v1/summary", "raw_path": b"/v1/summary", "root_path": "",
+             "scheme": "https", "query_string": b"", "headers": [], "client": ("192.0.2.9", 1), "server": ("x", 443)}
+
+    async def call():
+        await app(scope, receive, send)
+        return said[0]["status"]
+    return call()
+
+
+def test_a_body_that_does_not_arrive_is_let_go_and_open_requests_are_capped(monkeypatch):
+    monkeypatch.setattr(receiver, "BODY_S", 0.2)
+    monkeypatch.setattr(receiver, "OPEN_MAX", 2)
+    app = receiver.make_app("phc_test", client=httpx.AsyncClient(transport=httpx.MockTransport(lambda r: httpx.Response(200))), now=lambda: NOW)
+
+    async def never():
+        await asyncio.sleep(60)
+
+    async def whole():
+        return {"type": "http.request", "body": json.dumps(DOC).encode(), "more_body": False}
+
+    async def go():
+        slow = [asyncio.create_task(_asgi(app, never)) for _ in range(2)]
+        await asyncio.sleep(0.05)
+        turned_away = await _asgi(app, whole)
+        return turned_away, await asyncio.gather(*slow), await _asgi(app, whole)
+    assert asyncio.run(asyncio.wait_for(go(), 5)) == (503, [408, 408], 204)
 
 
 def test_no_address_and_no_summary_reaches_a_log(caplog, capfd):
