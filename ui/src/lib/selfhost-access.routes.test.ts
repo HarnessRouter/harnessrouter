@@ -11,7 +11,7 @@ import { config } from '@/middleware';
 const SRC = join(__dirname, '..');
 const TAKES_A_BODY: Record<string, 'through the middleware' | 'checks itself'> = {
   'app/api/engine/[...path]/route.ts': 'through the middleware',       // no accounts service in this edition: refused unread
-  'pages/api/harness/[...path].ts': 'checks itself',                // files, archives, messages with their files
+  'pages/api/harness/[...relayed].ts': 'checks itself',                // files, archives, messages with their files
   'app/api/memlive/[mid]/[rid]/route.ts': 'through the middleware',    // typing; its own most is under 3 MB
   'app/api/selfhost/login/route.ts': 'through the middleware',
   'app/api/selfhost/logout/route.ts': 'through the middleware',
