@@ -599,3 +599,166 @@ def test_a_call_is_never_given_ask_user(w):
     s = w.az.body()["session"]
     assert [t["name"] for t in s["tools"]] == ["github__list_pull_requests", "github__merge_pull_request", "page_a"]
     assert "ask_user" not in out["tools"] and "ask_user" not in s["instructions"]
+
+
+def _track_end(w, monkeypatch, *, fail=False):
+    ended = []
+
+    async def end(ref):
+        ended.append(ref)
+        if fail:
+            raise RuntimeError("hang-up failed")
+
+    monkeypatch.setattr(w.provider, "end", end)
+    return ended
+
+
+def test_a_call_settled_or_past_deadline_during_mint_is_never_left_live(w, monkeypatch):
+    ended, real_mint = _track_end(w, monkeypatch), w.provider.mint
+    # 1. Sweep settles "minting" -> failed/rt_open="0" while mint() is in flight
+    async def settled_mid_mint(spec):
+        w.now[0] = T0 + 1.0
+        assert await w.svc.sweep() == 0
+        return await real_mint(spec)
+
+    monkeypatch.setattr(w.provider, "mint", settled_mid_mint)
+    e = _refused(lambda: w.create(max_cost_usd=0.0001))
+    assert e.status_code == 503 and "time limit passed" in str(e.detail) and SECRET not in str(e.detail)
+    (sid1, rec1), = w.records.items()
+    assert rec1["status"] == "failed" and rec1["rt_open"] == "0" and rec1["rt_end_reason"] == "not started"
+    assert ended == [{"provider": "azure", "session": "sess_abc"}] and f"realtime-mint::{sid1}" not in w.locks
+
+    # 2. Boundary clock() == deadline reached during mint() before any sweep ticks
+    w.now[0] = T0
+    async def boundary_mint(spec):
+        w.now[0] = T0 + 60.0
+        return await real_mint(spec)
+
+    monkeypatch.setattr(w.provider, "mint", boundary_mint)
+    e = _refused(lambda: w.create(max_minutes=1))
+    assert e.status_code == 503 and "time limit passed" in str(e.detail) and len(ended) == 2
+    (sid2,) = [k for k in w.records if k != sid1]
+    assert w.records[sid2]["status"] == "failed" and w.records[sid2]["rt_open"] == "0"
+    assert w.cards == [] and w.posted == [] and asyncio.run(w.svc.sweep()) == 0
+
+    # 3. Deadline reached during pre-mint setup refuses before calling provider.mint
+    w.now[0], calls_before = T0, len(w.az.calls)
+    real_plugs = w.svc.ports.plugs
+    async def slow_plugs(*a):
+        w.now[0] = T0 + 60.0
+        return await real_plugs(*a)
+
+    w.svc.ports.plugs = slow_plugs
+    e = _refused(lambda: w.create(max_minutes=1))
+    assert e.status_code == 503 and "time limit passed" in str(e.detail) and len(w.az.calls) == calls_before
+    (sid3,) = [k for k in w.records if k not in (sid1, sid2)]
+    assert w.records[sid3]["status"] == "failed" and w.records[sid3]["rt_open"] == "0"
+
+
+def test_a_call_deleted_before_or_during_mint_keeps_its_deleted_status(w, monkeypatch):
+    ended, real_mint = _track_end(w, monkeypatch), w.provider.mint
+    async def deleted_mid_mint(spec):
+        w.records[spec.session_id].update({"status": "deleted", "rt_open": "0"})
+        return await real_mint(spec)
+
+    monkeypatch.setattr(w.provider, "mint", deleted_mid_mint)
+    assert _refused(lambda: w.create(max_minutes=5)).status_code == 503
+    (sid1, rec1), = w.records.items()
+    assert rec1["status"] == "deleted" and rec1["rt_open"] == "0" and len(ended) == 1 and w.cards == []
+
+    async def deleted_pre_mint(hid, call_sid, method, params):
+        w.records[call_sid].update({"status": "deleted"})
+        raise RuntimeError("plugs down")
+
+    w.svc.ports.plugs = deleted_pre_mint
+    with pytest.raises(RuntimeError, match="plugs down"):
+        w.create(max_minutes=5)
+    (sid2,) = [k for k in w.records if k != sid1]
+    assert w.records[sid2]["status"] == "deleted"
+
+
+def test_stale_minting_settle_handles_live_deleted_done_and_failed_records(w):
+    sid = w.create(max_minutes=5)["session_id"]
+    stale = {**w.records[sid], "status": "minting", "rt_open": "1"}
+    assert asyncio.run(w.svc.settle(sid, stale, "minting")) is None
+    assert w.records[sid]["status"] == "live" and w.records[sid]["rt_open"] == "1" and w.posted == []
+    w.now[0] = T0 + 60.0
+    assert asyncio.run(w.svc.settle(sid, stale, "deleted")) == {"minutes": 1.0, "spend_usd": 0.1}
+    assert w.records[sid]["rt_open"] == "0" and w.records[sid]["rt_end_reason"] == "deleted" and len(w.posted) == 1
+    # Never-started deleted, done, and failed records with rt_open="1" are never billed
+    base = {"kind": rp.KIND, "rt_open": "1", "created_at": str(T0), "rt_deadline": str(T0 + 300), "rt_max_minutes": "5"}
+    for suffix, cur_status, want_open in (("a", "deleted", "0"), ("b", rp.ENDED, "1"), ("c", "failed", "0")):
+        k = "hrrt_" + suffix * 32
+        w.records[k] = {**base, "status": cur_status}
+        w.now[0] = T0 + 600.0
+        assert asyncio.run(w.svc.settle(k, {**w.records[k], "status": "minting"}, "minting")) is None
+        assert w.records[k]["status"] == cur_status and w.records[k]["rt_open"] == want_open
+    assert len(w.posted) == 1
+
+
+def test_mint_claim_contention_store_errors_and_cancellation(w, monkeypatch):
+    ended, real_mint = _track_end(w, monkeypatch, fail=True), w.provider.mint
+    # 1. Held mint claim blocks commit (503) and settle (409, swallowed by sweep)
+    held = []
+    async def held_mint(spec):
+        held.append(spec.session_id)
+        w.locks.add(f"realtime-mint::{spec.session_id}")
+        return await real_mint(spec)
+
+    monkeypatch.setattr(w.provider, "mint", held_mint)
+    assert _refused(lambda: w.create(max_minutes=5)).status_code == 503 and len(ended) == 1
+    sid_held = held[0]
+    w.now[0] = T0 + 600.0
+    assert _refused(lambda: asyncio.run(w.svc.settle(sid_held, w.records[sid_held], "minting"))).status_code == 409
+    assert asyncio.run(w.svc.sweep()) == 0
+    w.locks.discard(f"realtime-mint::{sid_held}")
+    assert asyncio.run(w.svc.sweep()) == 0 and w.records[sid_held]["status"] == "failed"
+
+    # 2. Claim store down ends minted session; orphan status="minting"/rt_open="0" is closed; ports.get error -> 503
+    w.now[0] = T0
+    async def store_down(spec):
+        out = await real_mint(spec)
+        w.lock_fails = True
+        return out
+
+    monkeypatch.setattr(w.provider, "mint", store_down)
+    assert _refused(lambda: w.create(max_minutes=1)).status_code == 503 and len(ended) == 2
+    w.lock_fails = False
+
+    async def orphan_mint(spec):
+        w.records[spec.session_id]["rt_open"] = "0"
+        return await real_mint(spec)
+
+    monkeypatch.setattr(w.provider, "mint", orphan_mint)
+    seen = set(w.records)
+    assert _refused(lambda: w.create(max_minutes=5)).status_code == 503 and len(ended) == 3
+    (sid_orph,) = [k for k in w.records if k not in seen]
+    assert w.records[sid_orph]["status"] == "failed" and f"realtime-mint::{sid_orph}" not in w.locks
+
+    monkeypatch.setattr(w.provider, "mint", real_mint)
+    real_get, real_put = w.svc.ports.get, w.svc.ports.put
+    async def broken_get(sid):
+        raise RuntimeError("store read failed")
+
+    w.svc.ports.get = broken_get
+    seen = set(w.records)
+    assert _refused(lambda: w.create(max_minutes=5)).status_code == 503 and len(ended) == 4
+    (sid_get,) = [k for k in w.records if k not in seen]
+    assert f"realtime-mint::{sid_get}" not in w.locks
+    w.svc.ports.get = real_get
+
+    # 3. RuntimeError / CancelledError on put(live) ends minted session once and unlocks claim
+    for exc_type in (RuntimeError, asyncio.CancelledError):
+        seen, puts, before = set(w.records), [0], len(ended)
+        async def raising_put(sid, props, _exc=exc_type, _puts=puts):
+            _puts[0] += 1
+            if _puts[0] == 2:
+                raise _exc("boom")
+            return await real_put(sid, props)
+
+        w.svc.ports.put = raising_put
+        with pytest.raises(exc_type):
+            w.create(max_minutes=5)
+        (sid_new,) = [k for k in w.records if k not in seen]
+        assert len(ended) == before + 1 and f"realtime-mint::{sid_new}" not in w.locks
+        w.svc.ports.put = real_put

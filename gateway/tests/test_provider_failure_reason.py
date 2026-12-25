@@ -82,9 +82,16 @@ def test_a_rate_limit_says_the_key_was_not_refused_and_to_wait():
     ("Rate limit reached for gpt-5.4. Please try again in 1.5s.", "It asked to wait 1.5 s"),
     ("Rate limit reached. Please try again in 120ms.", "It asked to wait 0.12 s"),
     ("429 rate limit: try again in 5 minutes", "It asked to wait 5 min"),
+    ("Rate limit reached for gpt-5.4 on requests per day. Limit: 200 / day. Please try again in 7m12s.", "It asked to wait 7 min"),
 ])
 def test_the_wait_the_provider_names_is_passed_on(err, wait):
     assert wait in gw._refusal_message(CONN, err)
+
+
+def test_a_wait_in_minutes_and_seconds_is_read_whole():
+    err = "Rate limit reached for gpt-5.4 on requests per day. Limit: 200 / day. Please try again in 7m12s."
+    assert gw._provider_failure_detail(err) == {"reason": "provider_rate_limited", "retryable": True, "retry_after_seconds": 432.0}
+    assert gw._provider_retry_after("Rate limit reached. Please try again in 1h2m3.5s.") == 3723.5
 
 
 def test_an_empty_account_and_a_refused_model_say_what_to_do():
