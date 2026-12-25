@@ -50,7 +50,8 @@ else:
 held = [{{str(p.relative_to(d)): p.read_bytes().decode("latin-1")[:400] for p in sorted(pathlib.Path(d).rglob("*")) if p.is_file()}}
         for d in dirs]
 with open({str(report)!r}, "a") as fh:
-    fh.write(json.dumps({{"argv": argv, "dirs": dirs, "held": held, "named": "skill_paths" in conf}}) + "\\n")
+    fh.write(json.dumps({{"argv": argv, "dirs": dirs, "held": held, "named": "skill_paths" in conf, "uid": os.getuid(),
+                         "owners": sorted({{p.lstat().st_uid for d in dirs for p in pathlib.Path(d).rglob("*")}})}}) + "\\n")
 """)
     script.chmod(0o755)
     if base == "vibe":
@@ -166,10 +167,10 @@ def test_only_skills_are_handed_over_and_the_unfit_are_left_out_whole(box, monke
     assert set(held) == {"note/SKILL.md", "note/scripts/run.sh"}
     assert not [w for w in ("ELSEWHERE", "SETTINGS", "HOOKS", "TOOLS", "BAD") if w in json.dumps(got["held"])]
     said = [x for x in capfd.readouterr().out.splitlines() if x.startswith("[project-skills]")]
-    # the linked folder, the two skills with a linked file, the one with a second name; and the large one
+    # the two skills with a linked file and the one with a second name; the large one; the folder that lies elsewhere
     assert said == ["[project-skills] .agents/skills: left out: a skill, whole: not a plain file (3 times)",
                     "[project-skills] .agents/skills: left out: a skill, whole: a file too large",
-                    "[project-skills] .agents/skills: left out: a skill, whole: not a plain file or folder"]
+                    "[project-skills] .agents/skills: left out: a skill, whole: not in the project"]
 
 
 # ── the module ────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -201,7 +202,7 @@ def test_a_skills_folder_that_is_not_a_plain_folder_is_not_read_and_an_empty_one
     for base in BASES:
         [d] = ps.copy(str(ws), base)
         assert os.path.isdir(d) and _tree(d) == set()
-    assert capfd.readouterr().out.count("the whole folder: not a plain folder") == 2
+    assert capfd.readouterr().out.count("the whole folder: not in the project") == 2
 
 
 def test_where_no_copy_can_be_made_a_folder_that_is_not_there_is_named(ws, capfd):
@@ -273,3 +274,183 @@ def test_a_folder_is_judged_when_it_is_open(tmp_path):
             ps._open_dir(fd, "link")
     finally:
         os.close(fd)
+
+
+# ── links that stay in the project ────────────────────────────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("base", BASES)
+def test_a_skill_linked_from_inside_the_project_reaches_the_call(box, monkeypatch, base):
+    """The two ways repositories do it: every skill a link, or the whole folder one."""
+    _session(box, base)
+    _put(box["ws"], {"shared/note/SKILL.md": _skill("note", "ONE-PLACE"), "shared/note/more/a.md": "a\n",
+                     ".claude/skills/own/SKILL.md": _skill("own", "OTHER-PLACE")})
+    (box["ws"] / ".agents/skills").mkdir(parents=True)
+    os.symlink("../../shared/note", box["ws"] / ".agents/skills/note")
+    (box["ws"] / OWN[base]).parent.mkdir()
+    os.symlink("../.claude/skills", box["ws"] / OWN[base])
+    got = _start(box, monkeypatch, base)
+    assert told(got) == {"own": "OTHER-PLACE", "note": "ONE-PLACE"}
+    assert not [p for d in got["dirs"] for p in pathlib.Path(d).rglob("*") if p.is_symlink()]
+
+
+def _linked(ws, tmp_path, text) -> tuple[set[str], pathlib.Path]:
+    _put(tmp_path / "away", {"s/SKILL.md": _skill("away", "ELSEWHERE")})
+    _put(ws, {"real/s/SKILL.md": _skill("real", "HERE"), ".harness/home/s/SKILL.md": _skill("ours", "RUNNER"), ".git/s/SKILL.md": _skill("git", "GIT")})
+    (ws / ".agents/skills").mkdir(parents=True)
+    os.symlink(text.format(ws=ws, away=tmp_path / "away"), ws / ".agents/skills/s")
+    [d] = ps.copy(str(ws), "vibe")
+    return _tree(d), pathlib.Path(d)
+
+
+@pytest.mark.parametrize("text", ("../../real/s", "../../real/../real/./s/", "../../hop/s", "../../up/.agents/../real/s", "../../far3/s"))
+def test_a_link_inside_is_read_from_where_it_leads(ws, tmp_path, text):
+    os.symlink("real", ws / "hop")
+    for i in range(3, 9):                              # with the skill's own, eight links
+        os.symlink(f"far{i + 1}", ws / f"far{i}")
+    os.symlink("real", ws / "far9")
+    os.symlink(".", ws / "up")
+    tree, d = _linked(ws, tmp_path, text)
+    assert tree == {"s/SKILL.md"} and "HERE" in (d / "s/SKILL.md").read_text()
+
+
+@pytest.mark.parametrize("text", ("{away}/s", "{ws}/real/s", "../../../away/s", "../../out/s", "../../../ws/real/s", "../../../real/s", "../../.harness/home/s",
+                                  "../../.git/s", "../../round", "../../chain/s", "../../real2/s", "../../far2/s", "../../nothing", "../../real/s/SKILL.md"))
+def test_a_link_that_leaves_the_project_or_leads_nowhere_is_left_out(ws, tmp_path, text, capfd):
+    os.symlink("../away", ws / "out")
+    os.symlink("round", ws / "round")
+    _put(ws, {"real2/other/a.md": "a\n"})
+    os.symlink("../../away/s", ws / "real2/s")          # a folder of the project in which the name is a link out
+    os.symlink("chain2", ws / "chain")                 # a link to a link to a folder outside
+    os.symlink("../away", ws / "chain2")
+    for i in range(2, 9):                              # with the skill's own, nine links
+        os.symlink(f"far{i + 1}", ws / f"far{i}")
+    os.symlink("real", ws / "far9")
+    tree, _ = _linked(ws, tmp_path, text)
+    assert tree == set() and capfd.readouterr().out.count("left out: a skill, whole: ") == 1
+
+
+def test_a_linked_folder_of_skills_is_no_skill(ws):
+    _put(ws, {"real/s/SKILL.md": _skill("real", "HERE")})
+    (ws / ".agents/skills").mkdir(parents=True)
+    os.symlink("../..", ws / ".agents/skills/all")
+    for base in BASES:
+        [d] = ps.copy(str(ws), base)
+        assert _tree(d) == set()
+
+
+def test_the_files_of_a_linked_skill_are_held_to_the_same(ws, tmp_path, monkeypatch):
+    """A second name of a file, in the skill or elsewhere in the project, a link among its files, a file too large; and
+    the limits of a turn count a skill for each of its names."""
+    _put(ws, {f"real/{n}/SKILL.md": _skill(n, "x") for n in ("good", "twice", "other", "inner", "large")})
+    (ws / ".agents/skills").mkdir(parents=True)
+    os.link(ws / "real/twice/SKILL.md", ws / "real/twice/again.md")
+    os.link(ws / "real/other/SKILL.md", ws / "notes.md")
+    os.symlink("SKILL.md", ws / "real/inner/more.md")
+    _put(ws, {"real/large/data.bin": b"\0" * (ps.MAX_FILE + 1)})
+    for n in ("good", "twice", "other", "inner", "large"):
+        os.symlink(f"../../real/{n}", ws / ".agents/skills" / n)
+    os.symlink("../../real/good", ws / ".agents/skills/good2")
+    [d] = ps.copy(str(ws), "kimi")
+    assert _tree(d) == {"good/SKILL.md", "good2/SKILL.md"}
+    monkeypatch.setattr(ps, "MAX_SKILLS", 1)
+    [d] = ps.copy(str(ws), "kimi")
+    assert _tree(d) == {"good/SKILL.md"}
+
+
+def test_the_place_is_asked_of_the_open_folder(ws, tmp_path, monkeypatch):
+    """The folder is moved out of the project after its name was opened: it is no longer in the project."""
+    real, moved = ps._place_of, []
+
+    def after_a_move(root, fd):
+        if (ws / "real/s").exists() and os.path.samestat(os.fstat(fd), os.stat(ws / "real/s")):
+            (ws / "real/s").rename(tmp_path / "moved")
+            moved.append(1)
+        return real(root, fd)
+
+    monkeypatch.setattr(ps, "_place_of", after_a_move)
+    tree, _ = _linked(ws, tmp_path, "../../real/s")
+    assert moved and tree == set()
+
+
+@pytest.mark.parametrize("when", ("the link", "its target", "a folder on the way"))
+def test_a_link_changed_while_it_is_read_leads_nowhere_else(ws, tmp_path, monkeypatch, when):
+    """The names change between the look at the link and the opening: what is opened is still opened name by name."""
+    real, done = os.readlink, []
+
+    def then_changed(name, **kw):
+        text = real(name, **kw)
+        if not done:
+            done.append(name)
+            what = {"the link": ws / ".agents/skills/s", "its target": ws / "real/s", "a folder on the way": ws / "real"}[when]
+            what.rename(tmp_path / "moved")
+            os.symlink(tmp_path / "away" / ("" if when == "a folder on the way" else "s"), what)
+        return text
+
+    monkeypatch.setattr(ps.os, "readlink", then_changed)
+    tree, d = _linked(ws, tmp_path, "../../real/s")
+    assert done and "ELSEWHERE" not in "".join((d / x).read_text() for x in tree)
+    assert tree == ({"s/SKILL.md"} if when == "the link" else set())      # the text already read still leads inside
+
+
+@pytest.mark.parametrize("folder", (".harness/home", ".git"))
+def test_a_link_to_a_link_to_the_runner_s_or_the_repository_s_folder_is_left_out(ws, tmp_path, folder):
+    os.symlink(folder, ws / "kept")
+    os.symlink("kept/s", ws / "again")
+    tree, _ = _linked(ws, tmp_path, "../../again")
+    assert (ws / ".agents/skills/s/SKILL.md").exists() and tree == set()
+
+
+def test_the_folder_above_after_a_link_is_the_one_above_where_the_link_leads(ws, tmp_path):
+    """`..` behind a link: from the place the link leads to, as the system reads it, and not from where the link stands."""
+    _put(ws, {"deep/er/x/a.md": "a\n", "deep/er/s/SKILL.md": _skill("below", "HERE-BELOW"), "s/SKILL.md": _skill("top", "AT-THE-TOP")})
+    os.symlink("deep/er/x", ws / "jump")
+    tree, d = _linked(ws, tmp_path, "../../jump/../s")
+    assert tree == {"s/SKILL.md"} and "HERE-BELOW" in (d / "s/SKILL.md").read_text()
+
+
+def test_the_folder_above_after_a_link_can_leave_the_project_no_more_than_any(ws, tmp_path):
+    (ws / "one").mkdir()
+    os.symlink("one", ws / "jump")
+    tree, _ = _linked(ws, tmp_path, "../../jump/../../away/s")
+    assert (ws / ".agents/skills/s/SKILL.md").exists() and tree == set()
+
+
+def test_a_folder_swapped_for_a_link_between_the_look_and_the_opening_leads_nowhere_else(ws, tmp_path, monkeypatch):
+    """A skill's folder is a plain folder when it is looked at, and a link to a folder outside when it is opened."""
+    _put(tmp_path / "away", {"s/SKILL.md": _skill("away", "ELSEWHERE")})
+    _put(ws, {".agents/skills/s/SKILL.md": _skill("s", "HERE")})
+    real, done = ps._kind, []
+
+    def then_swapped(dfd, name):
+        kind = real(dfd, name)
+        if name == "s" and not done:
+            done.append(kind)
+            (ws / ".agents/skills/s").rename(tmp_path / "moved")
+            os.symlink(tmp_path / "away/s", ws / ".agents/skills/s")
+        return kind
+
+    monkeypatch.setattr(ps, "_kind", then_swapped)
+    [d] = ps.copy(str(ws), "vibe")
+    assert done == ["dir"] and _tree(d) == set()
+
+
+def test_the_links_of_a_turn_are_limited(ws, monkeypatch, capfd):
+    _put(ws, {"real/s/SKILL.md": _skill("s", "x"), ".agents/skills/z/SKILL.md": _skill("z", "x")})
+    for n in "abc":
+        os.symlink("../../real/s", ws / ".agents/skills" / n)
+    assert ps.MAX_LINKS_ALL == 200
+    monkeypatch.setattr(ps, "MAX_LINKS_ALL", 3)
+    [d] = ps.copy(str(ws), "vibe")
+    assert _tree(d) == {f"{n}/SKILL.md" for n in "abcz"} and "links" not in capfd.readouterr().out
+    monkeypatch.setattr(ps, "MAX_LINKS_ALL", 2)
+    [d] = ps.copy(str(ws), "vibe")
+    assert _tree(d) == {"a/SKILL.md", "b/SKILL.md"} and "every further skill: more than 2 links" in capfd.readouterr().out
+
+
+def test_a_skills_folder_that_is_one_link_too_many_ends_no_turn(ws, monkeypatch, capfd):
+    (ws / "shared").mkdir()
+    (ws / ".agents").mkdir()
+    os.symlink("../shared", ws / ".agents/skills")
+    monkeypatch.setattr(ps, "MAX_LINKS_ALL", 0)
+    [d] = ps.copy(str(ws), "kimi")
+    assert os.path.isdir(d) and _tree(d) == set() and "the whole folder: more than 0 links" in capfd.readouterr().out
