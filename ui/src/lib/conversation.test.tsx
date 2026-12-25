@@ -694,6 +694,93 @@ describe('a page opened in the middle of an answer', () => {
   });
 });
 
+describe('Stop in a new task before it has its id', () => {
+  const cancel = () => (require('@/lib/chat') as { cancelSession: jest.Mock }).cancelSession;
+  /** a new task's first message, sent, and what its stream does next */
+  function sending() {
+    const on = {} as { h: StreamHandlers; end: (id: string | null) => void; fail: (e: Error) => void };
+    mockChat.stream.mockImplementation((_o: StreamOpts, h: StreamHandlers) => { on.h = h; return new Promise((ok, no) => { on.end = ok; on.fail = no; }); });
+    return on;
+  }
+  async function sent(sid: string | null = null) {
+    const on = sending();
+    cancel().mockReset().mockResolvedValue({ cancelled: true, status: 'cancelled' });
+    await render(<Conv sid={sid} />);
+    await act(async () => { void api.send('go'); });
+    expect(api.busy).toBe(true);
+    return on;
+  }
+
+  test('it reads as stopping, and the task is stopped once as its id comes', async () => {
+    const on = await sent();
+    await act(async () => { api.stop(); });
+    expect(api.stopping).toBe(true);
+    expect(cancel()).not.toHaveBeenCalled();
+    await act(async () => { api.stop(); });
+    let answer: (x: unknown) => void = () => {};
+    cancel().mockImplementationOnce(() => new Promise((ok) => { answer = ok; }));
+    await act(async () => { on.h.onSession!('s-late'); });
+    expect(cancel().mock.calls).toEqual([['s-late']]);
+    expect(api.stopping).toBe(true);
+    await act(async () => { api.stop(); on.h.onSession!('s-late'); });
+    expect(cancel()).toHaveBeenCalledTimes(1);
+    await act(async () => { answer({ cancelled: true, status: 'cancelled' }); });
+    expect([api.busy, api.stopping, (api.msgs[1] as AsstMsg).status]).toEqual([false, false, 'cancelled']);
+  });
+  test('two clicks in one moment are one', async () => {
+    const on = await sent();
+    await act(async () => { api.stop(); api.stop(); });
+    await act(async () => { on.h.onSession!('s-two'); });
+    expect(cancel().mock.calls).toEqual([['s-two']]);
+  });
+  test('without a click nothing is stopped', async () => {
+    const on = await sent();
+    await act(async () => { on.h.onSession!('s-none'); });
+    expect([cancel().mock.calls.length, api.stopping, api.busy]).toEqual([0, false, true]);
+  });
+  test('the server could not stop it: Stop can be clicked again', async () => {
+    const on = await sent();
+    await act(async () => { api.stop(); });
+    cancel().mockResolvedValueOnce({ cancelled: false, status: '' });
+    await act(async () => { on.h.onSession!('s-again'); });
+    expect([api.stopping, api.busy]).toEqual([false, true]);
+    await act(async () => { api.stop(); });
+    expect(cancel().mock.calls).toEqual([['s-again'], ['s-again']]);
+  });
+  test('the start fails: the click is over, and the next task is not stopped by it', async () => {
+    const on = await sent();
+    await act(async () => { api.stop(); });
+    await act(async () => { on.fail(new Error('down')); });
+    expect([api.stopping, api.busy]).toEqual([false, false]);
+    await act(async () => { api.stop(); });                 // nothing runs: nothing to stop
+    expect(api.stopping).toBe(false);
+    await act(async () => { void api.send('go again'); });
+    expect([api.stopping, api.busy]).toEqual([false, true]);
+    await act(async () => { on.h.onSession!('s-next'); });
+    expect(cancel()).not.toHaveBeenCalled();
+  });
+  test('the turn ends by itself first', async () => {
+    const on = await sent();
+    await act(async () => { api.stop(); });
+    await act(async () => { on.h.onDone!('completed', {}); on.end('r1'); });
+    expect([api.stopping, api.busy, (api.msgs[1] as AsstMsg).status]).toEqual([false, false, 'done']);
+    expect(cancel()).not.toHaveBeenCalled();
+  });
+  test('another task is opened meanwhile: it is not stopped and does not read as stopping', async () => {
+    const other = sidNew();
+    C.setConvState(other, { msgs: [{ role: 'user', text: 'x' }, { role: 'assistant', blocks: [], files: [], status: 'running' }], busy: true, loaded: true });
+    mockChat.load.mockResolvedValue(record([turn({ status: 'in_progress', assistant: '' })]));
+    const on = await sent();
+    await act(async () => { api.stop(); });
+    await render(<Conv sid={other} />);
+    expect([api.stopping, api.busy]).toEqual([false, true]);
+    await act(async () => { on.h.onSession!('s-left'); });
+    await tick();
+    expect(cancel().mock.calls).toEqual([['s-left']]);       // the one it was clicked in, by its own id
+    expect([api.stopping, api.busy, lastA(other)?.status]).toEqual([false, true, 'running']);
+  });
+});
+
 describe('a send whose own stream ends before the turn does', () => {
   function streamThatStops(text: string) {
     mockChat.stream.mockImplementation(async (_o: StreamOpts, h: StreamHandlers) => {

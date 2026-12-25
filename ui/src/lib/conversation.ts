@@ -1017,8 +1017,13 @@ export function useConversationTurn({ harnessId, sessionId, target, onRan, onSes
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   // Stop is one-shot: disabled the moment it is clicked so a slow cancel cannot be spammed.
-  const [stopping, setStopping] = useState(false);
-  useEffect(() => { setStopping(false); }, [busy]);
+  // It belongs to the conversation it was clicked in: another one opened here does not read as stopping.
+  const [stoppingIn, setStoppingIn] = useState<string | null>(null);
+  const stopping = stoppingIn === convKey;
+  useEffect(() => { setStoppingIn(null); }, [busy]);
+  // The send that makes a new task, until its task has an id: a Stop clicked before then is kept here, and goes out
+  // once as the id comes.
+  const firstSend = useRef<{ stop: boolean } | null>(null);
 
   // The shape of a task, never its content. No prompt, no file name, no title.
   const taskFacts = () => ({
@@ -1259,6 +1264,8 @@ export function useConversationTurn({ harnessId, sessionId, target, onRan, onSes
     let started = false;                        // the server accepted the turn (its first event arrived)
     let settle: (took: boolean) => void = () => {};
     const accepted = new Promise<boolean>((r) => { settle = r; });
+    const mine = { stop: false };
+    firstSend.current = knownSid ? null : mine;
     const run = async () => {
     try {
       const id = await streamResponse(
@@ -1291,7 +1298,10 @@ export function useConversationTurn({ harnessId, sessionId, target, onRan, onSes
               _busSuppress.add(sid);
               sidRef.current = sid;
               setBoundSid(sid);
+              if (mine.stop) setStoppingIn(sid);
             }
+            if (sid && firstSend.current === mine) firstSend.current = null;
+            if (sid && mine.stop) { mine.stop = false; cancelTask(sid); }
             onSession?.(sid);
           },
           onReasoningDelta: (d) => updateLast((a) => { a.blocks = addReasoning(a.blocks, d); }),
@@ -1366,6 +1376,7 @@ export function useConversationTurn({ harnessId, sessionId, target, onRan, onSes
       }
     } finally {
       sendingRef.current = false;
+      if (firstSend.current === mine) firstSend.current = null;
       const sk = sessionId ?? sidRef.current;
       // If the stream ended (returned, threw, or went silent past its deadline) but no terminal event
       // set the assistant status, the turn may still be live server-side (transport drop OR a clean
@@ -1395,18 +1406,28 @@ export function useConversationTurn({ harnessId, sessionId, target, onRan, onSes
 
   /** Cancel the running turn, settling from the server verdict as well as the bus event. */
   function stop() {
+    if (stopping) return;
     const sid = sessionId ?? sidRef.current;
-    if (!sid || stopping) return;
-    setStopping(true);
+    if (!sid) {
+      // sent, and its task has no id to stop it by yet
+      if (firstSend.current) { firstSend.current.stop = true; setStoppingIn(convKeyRef.current); }
+      return;
+    }
+    setStoppingIn(convKeyRef.current);
+    cancelTask(sid);
+  }
+  function cancelTask(sid: string) {
+    const here = () => (sessionIdRef.current ?? sidRef.current) === sid;   // not another task opened here meanwhile
     void cancelSession(sid).then((r) => {
+      if (!here()) return;
       const terminal = ['cancelled', 'failed', 'error', 'done', 'completed', 'incomplete', 'max_turns', 'timeout'];
       if (r.cancelled || terminal.includes(r.status)) {
         updateLast((a) => { a.status = 'cancelled'; if (a.clock && a.clock.status === 'running') a.clock = finish(a.clock, 'cancelled', Date.now()); });
         setBusy(false);
       } else {
-        setStopping(false);   // cancel did not land, let the user retry
+        setStoppingIn(null);   // cancel did not land, let the user retry
       }
-    }).catch(() => setStopping(false));
+    }).catch(() => { if (here()) setStoppingIn(null); });
   }
 
   /** A recorded run played into this conversation as if it streamed now (start/replay.ts): the
