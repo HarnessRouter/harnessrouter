@@ -183,6 +183,16 @@ def test_an_upload_whose_bytes_are_gone_is_no_empty_file(env, seen):
     assert seen == [] and env["turns"].ran == []
 
 
+def test_an_upload_recorded_as_empty_reaches_the_working_directory(env, seen):
+    hid = _setup(env)
+    fid = "file_" + "e5" * 12
+    meta = {"org": env["who"]["p"]["org"], "filename": "empty.txt", "bytes": 0}
+    asyncio.run(gw._blob_put(f"uploads/{fid}.meta", json.dumps(meta).encode(), kb=gw.RESP_BLOB_KB))
+    r = _post(env, hid, _file(filename="empty.txt", file_id=fid))
+    assert r.status_code == 200, r.text
+    assert [(f["filename"], f["content_b64"]) for files in seen for f in files] == [("empty.txt", "")]
+
+
 def test_an_image_alone_is_a_turn(env, seen):
     hid = _setup(env)
     r = _post(env, hid, [{"role": "user", "content": [{"type": "input_image", "image_url": PNG}]}])

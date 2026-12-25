@@ -15076,7 +15076,8 @@ async def retention_restore(body: RetentionRestoreBody) -> dict:
                 print(f"[memories] {iid}: restored without its memory tools: {type(e).__name__}", flush=True)
     elif kind == "uploads":
         meta = await _upload_meta(iid)
-        if not meta or not meta.get("deleted_at") or await _blob_get(f"uploads/{iid}", kb=RESP_BLOB_KB) is None:
+        if not meta or not meta.get("deleted_at") or (not _upload_is_empty(meta) and
+                                                      await _blob_get(f"uploads/{iid}", kb=RESP_BLOB_KB) is None):
             raise gone
         meta.pop("deleted_at", None)
         await _blob_put(f"uploads/{iid}.meta", json.dumps(meta).encode(), kb=RESP_BLOB_KB)
@@ -17097,25 +17098,34 @@ async def upload_file(request: Request, purpose: str = Form("user_data"), file: 
         buf = bytearray()
         async for chunk in _pipe():
             buf += chunk
-        if not await BACKING.blob.put(RESP_BLOB_KB, f"uploads/{fid}", bytes(buf)):
+        # an empty file is its sidecar alone (_upload_is_empty): this store keeps no empty object
+        if buf and not await BACKING.blob.put(RESP_BLOB_KB, f"uploads/{fid}", bytes(buf)):
             raise HTTPException(502, "durable upload failed")
     # THE OWNER IS RECORDED WITH THE UPLOAD. Files §5: a file_id from another principal must
     # answer 404, never the bytes. The sidecar carried only the name and media type, so a task
     # by any org that named a file_id was handed the file (found 2026-09-20 while answering
     # #198); _resolve_uploads reads the org back and refuses a mismatch.
-    await _blob_put(f"uploads/{fid}.meta", json.dumps(
-        {"filename": file.filename, "media_type": file.content_type or "application/octet-stream",
+    kept = await _blob_put(f"uploads/{fid}.meta", json.dumps(
+        {"filename": file.filename, "media_type": file.content_type or "application/octet-stream", "bytes": nbytes,
          "org": str(principal.get("org") or ""),
          # and its workspace, which a key held to one workspace is held to (_scope_keeps): every
          # workspace of a self-hosted instance shares one organization, so the organization alone
          # kept no workspace's uploads from another's (GHSA-v5g2-v776-6jgm)
          "workspace": str(principal.get("workspace") or "")}).encode(),
         kb=RESP_BLOB_KB)
+    if not kept and not nbytes:
+        raise HTTPException(502, "durable upload failed")
     return {"id": fid, "object": "file", "bytes": nbytes, "created_at": int(time.time()),
             "filename": file.filename, "purpose": purpose}
 
 
 _UPLOAD_ID = re.compile(r"file_[0-9a-f]{32}")
+
+
+def _upload_is_empty(meta: dict) -> bool:
+    """An upload its sidecar records as 0 bytes: complete as it is, no object is looked for. A sidecar without a size (an
+    upload from before sizes were recorded, or one that could not be read) never says so."""
+    return type(meta.get("bytes")) is int and meta["bytes"] == 0
 
 
 async def _upload_meta(fid: str) -> dict | None:
@@ -17173,7 +17183,8 @@ async def _resolve_uploads(files_in: list[dict], org: str, p: dict | None = None
         gone = bool(meta.get("deleted_at"))
         # A key held to one workspace reaches only that workspace's uploads (GHSA-v5g2-v776-6jgm).
         other_ws = p is not None and not _scope_keeps(p, meta.get("workspace"))
-        data = None if (gone or other_ws or (owner and owner != org)) else await _blob_get(f"uploads/{fid}", kb=RESP_BLOB_KB)
+        data = None if (gone or other_ws or (owner and owner != org)) else b"" if _upload_is_empty(meta) \
+            else await _blob_get(f"uploads/{fid}", kb=RESP_BLOB_KB)
         if data is None:
             raise uhp_error(404, "file_not_found", f"No file with id {fid}.", "input")
         f["content_b64"] = base64.b64encode(data).decode()
@@ -27514,7 +27525,7 @@ async def _memory_file_meta(org: str, file_id: str) -> dict | None:
         return None
     if str(meta.get("org") or "") not in ("", org):
         return None
-    data = await _blob_get(f"uploads/{file_id}", kb=RESP_BLOB_KB)
+    data = b"" if _upload_is_empty(meta) else await _blob_get(f"uploads/{file_id}", kb=RESP_BLOB_KB)
     if data is None:
         return None
     return {"name": str(meta.get("filename") or ""), "media_type": str(meta.get("media_type") or "application/octet-stream"),
@@ -27522,7 +27533,10 @@ async def _memory_file_meta(org: str, file_id: str) -> dict | None:
 
 
 async def _memory_file_bytes(org: str, file_id: str) -> bytes | None:
-    return await _blob_get(f"uploads/{file_id}", kb=RESP_BLOB_KB) if await _memory_file_meta(org, file_id) else None
+    meta = await _memory_file_meta(org, file_id)
+    if not meta:
+        return None
+    return await _blob_get(f"uploads/{file_id}", kb=RESP_BLOB_KB) if meta["bytes"] else b""
 
 
 async def _memory_used_by(org: str, caller: dict) -> dict[str, list[dict]]:
