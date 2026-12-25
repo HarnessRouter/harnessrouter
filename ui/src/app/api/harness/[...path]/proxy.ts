@@ -137,6 +137,11 @@ async function proxy(req: NextRequest, ctx: { params: Promise<{ path: string[] }
     // fetch keeps a second copy of the whole body to repeat it after a redirect, which a streamed one can't be anyway.
     // Without that copy, the memory a body takes here doesn't grow with its size.
     init.redirect = 'error';
+  } else {
+    // Next's fetch keeps a second branch of a GET's answer, to answer the same request twice. Nobody reads that one here:
+    // it held all of a download in memory, and kept the gateway sending to a page that was closed. A signal of the
+    // request's own is Next's way out of it.
+    init.signal = new AbortController().signal;
   }
 
   const started = Date.now();
