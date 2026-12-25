@@ -18639,6 +18639,7 @@ async def revoke_key(org: str, kid: str, request: Request) -> dict:
     # this writes a record with no kind, which no lookup accepts and the sweep removes.
     with contextlib.suppress(Exception):
         await BACKING.graph.delete(kid, "HarnessApiKey")
+    _realtime_end_key_calls(kid)
     return {"id": kid, "revoked": True}
 
 
@@ -34341,6 +34342,18 @@ def _realtime_spawn(coro) -> None:
     t = asyncio.get_running_loop().create_task(coro)
     _REALTIME_TASKS.add(t)
     t.add_done_callback(_REALTIME_TASKS.discard)
+
+
+def _realtime_end_key_calls(kid: str) -> None:
+    """End the voice calls an API key placed, beside the revoke that answers at once."""
+    async def run() -> None:
+        try:
+            n = await REALTIME.end_calls_of_key(kid)
+            if n:
+                print(f"[realtime] key revoked: {n} call(s) ended", flush=True)
+        except Exception as e:  # noqa: BLE001 — each call still ends at its limit
+            print(f"[realtime] the revoked key's calls were not ended: {type(e).__name__}", flush=True)
+    _realtime_spawn(run())
 
 
 async def _realtime_caller(request: Request) -> dict:

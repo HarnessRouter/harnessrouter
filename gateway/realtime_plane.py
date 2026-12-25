@@ -2160,6 +2160,11 @@ class Ports:
 WORKSPACE_WAIT_S = 90.0
 
 
+# a revoked key's call that is being marked live just then: asked again this often, this many times
+KEY_END_TRIES, KEY_END_STEP_S = 6, 2.0
+_key_end_wait = asyncio.sleep
+
+
 class Service:
     def __init__(self, provider: Provider, ports: Ports):
         self.provider, self.ports = provider, ports
@@ -2235,6 +2240,8 @@ class Service:
                "rt_open": "1", "rt_provider": str(getattr(self.provider, "name", "")), "rt_relayed": "1" if relayed else "0",
                # the session (task) the call belongs to, and the response its first turn follows
                "session_id": session_id, "rt_prev": prev or "",
+               # the API key that placed it, so revoking that key ends it (end_calls_of_key)
+               **({"rt_key": str(p.get("key_id") or "")[:128]} if p.get("via") == "api_key" and p.get("key_id") else {}),
                **({"rt_max_cost_usd": repr(cap)} if cap is not None else {}),
                **({"rt_brain_model": brain_of(hv)} if live_call else {})}
         # the record first: no call is minted that nothing would meter
@@ -2842,6 +2849,33 @@ class Service:
             return await self._finish({**cur, "id": sid}, _time_up(cur) if past else reason)
         past = clock() >= _f(v.get("rt_deadline"))
         return await self._finish({**v, "id": sid}, _time_up(v) if past else reason)
+
+    async def end_calls_of_key(self, key_id: str) -> int:
+        """End and bill every open call the API key `key_id` placed: called when that key is revoked. All of them at once,
+        so that none waits for another. Then the open calls are read again, for one that was being marked live and one
+        whose record came after the first look: at least twice, until none is left, at most KEY_END_TRIES times."""
+        if not key_id:
+            return 0
+        n = 0
+        for again in range(KEY_END_TRIES):
+            if again:
+                await _key_end_wait(KEY_END_STEP_S)
+            try:
+                due = [v for v in await self.ports.live()
+                       if _SID_RE.match(str(v.get("id") or "")) and str(v.get("rt_key") or "") == key_id
+                       and str(v.get("status")) in (LIVE, "minting")]
+            except Exception:  # noqa: BLE001 — unread is not none: looked at again
+                if again + 1 == KEY_END_TRIES:
+                    raise
+                continue
+            if again and not due:
+                break
+            for out in await asyncio.gather(*(self.settle(str(v["id"]), v, "key_revoked") for v in due), return_exceptions=True):
+                if isinstance(out, dict):
+                    n += 1
+                elif isinstance(out, Exception) and not isinstance(out, HTTPException):
+                    print(f"[realtime] a revoked key's call was not ended: {type(out).__name__}", flush=True)
+        return n
 
     async def sweep(self, open_calls: list[dict] | None = None) -> int:
         """Meter every open call its caller will not end: one past its limit (metered at its limit, the most it
