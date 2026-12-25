@@ -10,6 +10,7 @@ import httpx
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import memory_mem0  # noqa: E402
+import memory_plane  # noqa: E402
 import memory_reme  # noqa: E402
 
 
@@ -112,3 +113,11 @@ def test_reme_observe_reads_back_only_an_episodes_valid_from(monkeypatch):
     assert records[3]["time"]["valid_to"] is None
     saved = [raw for path, raw in files.items() if "/episodes/" in path]
     assert "hr_valid_to" not in "\n".join(saved)
+
+
+def test_fact_times_without_a_zone_compare_as_utc():
+    midnight = memory_plane._instant("2026-01-01T00:00:00Z")
+    assert memory_plane._instant("2026-01-01") == midnight
+    assert memory_plane._instant("2026-01-01T00:00:00") == midnight
+    assert memory_plane._instant("2026-01-01T05:30:00+05:30") == midnight
+    assert memory_plane._instant("0001-01-01") == memory_plane._instant("0001-01-01T00:00:00Z")
