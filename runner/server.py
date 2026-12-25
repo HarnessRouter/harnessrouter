@@ -8067,6 +8067,9 @@ _PICTURE_LINES = {"large": "[An image is not shown here: it is too large for thi
                   "unread": "[An image is not shown here: this model could not read it.]"}
 _PICTURE_NOTES = {"large": "The model of this turn did not see one or more pictures in this conversation: too large for this model.",
                   "unread": "The model of this turn did not see one or more pictures in this conversation: it could not read them."}
+# Said when what is left is not a picture this relay can take out: the provider refuses the conversation's pictures and names
+# none, and the most recent one was not it.
+_PICTURE_STUCK = "This conversation contains an image this model can't use. Start a new task, or switch to another model."
 # Where a provider says a picture sits, in the request's own shape: "messages.4.content.0.tool_result.content.1.image.source"
 # (Anthropic), "input[0].content[1].image_url" (OpenAI), "contents[0].parts[1].inline_data" (Google)
 _PICTURE_AT_RE = re.compile(r"\b(?:messages|input|contents)(?:[.\[\]]+\w+)+", re.A)
@@ -8207,11 +8210,16 @@ def _picture_at(doc, path: str) -> dict | None:
     return None
 
 
+def _picture_word(refused: bytes) -> str:
+    """What a refusal says of one picture: "large", "unread", or "" for a refusal of something else."""
+    return "large" if _PICTURE_LARGE_RE.search(refused or b"") else "unread" if _PICTURE_UNREAD_RE.search(refused or b"") else ""
+
+
 def _picture_refused(refused: bytes, body: bytes, route: tuple[str, ...]) -> tuple[str, set[str], bool] | None:
     """What a refusal of one picture for itself says: "large" or "unread", which picture (_picture_key), and whether the
     provider named it. Named nowhere, it is the most recent one: the one the conversation did not have at its last answer.
     None when the refusal is not of a picture."""
-    kind = "large" if _PICTURE_LARGE_RE.search(refused or b"") else "unread" if _PICTURE_UNREAD_RE.search(refused or b"") else ""
+    kind = _picture_word(refused)
     if not kind:
         return None
     doc = json.loads(body)
@@ -8222,6 +8230,16 @@ def _picture_refused(refused: bytes, body: bytes, route: tuple[str, ...]) -> tup
     last: list[dict] = []
     _pictures_as_lines(body, lambda parts: last.extend(parts[-1:]))
     return (kind, {_picture_key(last[0], route)}, False) if last else None
+
+
+def _pictures_used_up(refused: bytes, body: bytes, route: tuple[str, ...]) -> bool:
+    """Whether a refusal is of the conversation's pictures with nothing left this relay would take out: it is asked of a call
+    that carries none this relay knows, or that already went without the most recent one. A provider that names one now, or
+    how many it takes, is answered by the next call (_PICTURE_STUCK otherwise)."""
+    if not _image_count(body):
+        return bool(_picture_word(refused)) or _images_refused(refused) == 0
+    one = _picture_refused(refused, body, route)
+    return one is not None and not one[2]
 
 
 def _without_refused(body: bytes, refused: dict[str, str], route: tuple[str, ...]) -> tuple[bytes, set[str]]:
@@ -8238,6 +8256,8 @@ def _without_refused(body: bytes, refused: dict[str, str], route: tuple[str, ...
 def _pictures_words(said: set[str]) -> str:
     """What the person reads of the pictures a turn's model was not sent: `said` is how many it takes in one request, when
     that was the reason (the least named), and the kinds of those refused for themselves."""
+    if "stuck" in said:
+        return _PICTURE_STUCK
     caps = [int(x) for x in said if x.isdecimal()]
     n = min(caps) if caps else None
     if n == 0:
@@ -8289,8 +8309,9 @@ def _stream_opens(doc) -> bool:
 
 def _stream_head_says(data: bytes) -> tuple[bool, bytes]:
     """Of the whole lines a streamed answer began with: whether they settle it, and the refusal they carry (b"" for none),
-    in the shape of an error answer, with the use it names. A failure of the provider's own (a 5xx, a rate limit) is no
-    refusal."""
+    in the shape of an error answer, with the use its events named (Anthropic and a chat provider name it before they refuse).
+    A failure of the provider's own (a 5xx, a rate limit) is no refusal."""
+    used: dict = {}
     for line in data[:data.rfind(b"\n") + 1].split(b"\n"):
         event = line[5:].strip() if line.startswith(b"data:") else b""
         if not event:
@@ -8299,12 +8320,12 @@ def _stream_head_says(data: bytes) -> tuple[bool, bytes]:
         if err is not None:
             code = str(err.get("code") or err.get("type") or "").lower()
             ok = int(code) in _IMAGES_REFUSED_STATUS if code.isdecimal() else not code.startswith(_STREAM_NO_REFUSAL)
-            doc = json.loads(event)
-            answer = doc["response"] if isinstance(doc.get("response"), dict) else doc
-            used = {"object": "chat.completion" if answer is doc else "response", "usage": answer["usage"]} if answer.get("usage") else {}
-            return True, json.dumps({"error": err, **used}).encode() if ok else b""
+            used.update(_usage_named(json.loads(event)))
+            return True, json.dumps({"error": err, **({"usage": used} if used else {})}).encode() if ok else b""
         try:
-            opens = _stream_opens(json.loads(event))
+            doc = json.loads(event)
+            used.update(_usage_named(doc))
+            opens = _stream_opens(doc)
         except ValueError:
             opens = False
         if not opens:
@@ -8363,17 +8384,29 @@ def _stream_head(resp) -> tuple[_HeldHead, bytes]:
     return _HeldHead(resp, chunks, waiting), refused
 
 
-def _pictures_note(rec: dict) -> dict | None:
-    """The note a turn's person reads when its model was sent the conversation without some of its pictures, None when it
-    saw all of them: read off the routes the turn registered, for the turn's own model (a helper model's calls are not said).
-    It follows the turn's result: words before it would stand in for an answer that only the result carries."""
+def _pictures_unseen(rec: dict) -> set[str]:
+    """Why a turn's model was sent the conversation without some of its pictures (_pictures_words), nothing when it saw all of
+    them: read off the routes the turn registered, for the turn's own model (a helper model's calls are not said)."""
     model, said = str(rec.get("model") or ""), set()
     for f in rec.get("routes") or []:
         left = f.get("pictures_left_out") if isinstance(f, dict) and not f.get("aux") else None
         for m, why in (left or {}).items():
             if not model or m in (model, f.get("native_model")) or reasoning.bare(m) == reasoning.bare(model):
                 said |= why
+    return said
+
+
+def _pictures_note(rec: dict) -> dict | None:
+    """The note a turn's person reads of the pictures its model did not see (_pictures_unseen), None when it saw them all.
+    It follows the turn's result: words before it would stand in for an answer that only the result carries."""
+    said = _pictures_unseen(rec)
     return {"type": "system", "subtype": "notice", "_ts": time.time(), "text": _pictures_words(said)} if said else None
+
+
+def _pictures_stuck(rec: dict) -> str:
+    """What a failed turn says when its last call was refused for a picture of the conversation and there was nothing left to
+    take out (_pictures_used_up), "" for any other failure. The provider's own words stay in the failure's detail."""
+    return _PICTURE_STUCK if "stuck" in _pictures_unseen(rec) else ""
 
 
 def _image_count(body: bytes) -> int:
@@ -9327,8 +9360,8 @@ def _usage_fields(u) -> dict:
     return {}
 
 
-def _usage_in_doc(doc) -> dict:
-    """The usage a response document or stream event carries, if any. Anthropic's stream puts the
+def _usage_named(doc) -> dict:
+    """The usage object a response document or stream event carries, if any. Anthropic's stream puts the
     input side on message_start (under message.usage) and the output side on message_delta, so a
     call's usage is the union of what its events said, later values replacing earlier ones. The
     Responses API's stream carries it inside the response, on response.completed: read only at the
@@ -9338,10 +9371,14 @@ def _usage_in_doc(doc) -> dict:
     for u in (doc.get("usage"), doc.get("usageMetadata"),
               (doc.get("message") or {}).get("usage") if isinstance(doc.get("message"), dict) else None,
               (doc.get("response") or {}).get("usage") if isinstance(doc.get("response"), dict) else None):
-        got = _usage_fields(u)
-        if got:
-            return got
+        if _usage_fields(u):
+            return u
     return {}
+
+
+def _usage_in_doc(doc) -> dict:
+    """The usage a document or event carries (_usage_named), in the runner's contract (_usage_fields)."""
+    return _usage_fields(_usage_named(doc))
 
 
 _TOOL_ARGS_KEEP = 512
@@ -10055,6 +10092,13 @@ class _HermesRelayHandler(http.server.BaseHTTPRequestHandler):
         def pictures_said(why: set[str]) -> None:
             """What the person reads of the pictures this model was not sent (_pictures_note)."""
             flags.setdefault("pictures_left_out", {}).setdefault(image_model, set()).update(why)
+
+        def pictures_stuck(refused: bytes) -> None:
+            """Of a refusal the call ends on: whether it is of a picture with nothing left to take out (_pictures_used_up)."""
+            if body is not None and (guessed or not _image_count(body)) and _pictures_used_up(refused, body, image_route):
+                pictures_said({"stuck"})
+                print(f"[relay] pictures refused base={flags.get('backend') or '-'} model={image_model}: nothing left to take out", flush=True)
+        (flags.get("pictures_left_out") or {}).get(image_model, set()).discard("stuck")      # of the turn's last call alone
         if body is not None and image_cap != 0:
             body, kinds = _without_refused(body, _pictures_kept(), image_route)      # refused for themselves
             if kinds:
@@ -10153,6 +10197,10 @@ class _HermesRelayHandler(http.server.BaseHTTPRequestHandler):
                     continue
                 if guessed and not refused:
                     pictures_kept_out(guessed)                  # the call went without it: it was the one
+                elif refused:
+                    pictures_stuck(refused)
+                else:
+                    (flags.get("pictures_left_out") or {}).get(image_model, set()).discard("stuck")
                 # Answered: this call's own refusal was repaired (its retry without stream_options,
                 # an unknown field, a level), and a turn that fails later fails for another reason,
                 # which the refusal must not be read as (_relay_refusal_unsaid, #612).
@@ -10181,6 +10229,8 @@ class _HermesRelayHandler(http.server.BaseHTTPRequestHandler):
                 # A refusal of the conversation's images, or of one of them. Any other goes on to the repairs below.
                 if attempt < 2 and not pictures_out and e.code in _IMAGES_REFUSED_STATUS and without_pictures(e.code, data):
                     continue
+                if e.code in _IMAGES_REFUSED_STATUS:
+                    pictures_stuck(data)
                 bare = (_without_chat_cache(body) if body is not None and flags.get("chat_cache")
                         and self.path.endswith("/chat/completions") else None)
                 if (attempt < 2 and e.code in (400, 422) and _cache_control_refused(data)
@@ -22141,7 +22191,7 @@ def _run_turn_proc(turn_id: str, cmd: list[str], env: dict, cwd: str, normalize,
             refusal = "the provider declined the request (finish_reason content_filter)"
         # The relay saw the answer break off itself: no line the CLI printed knows better.
         rec["error"] = (_ANSWER_BROKE_OFF if rec["result"] == _ANSWER_BROKE_OFF
-                        else _failure_reason(refusal, str(ev_err), tail, rc))
+                        else _pictures_stuck(rec) or _failure_reason(refusal, str(ev_err), tail, rc))
         # The harness's own account of the failure, kept whole (#504): the exception and the stack
         # frames it printed, and the tool that failed. rec["error"] stays one line for a person —
         # the spec forbids a stack trace in a message — and this rides the trace's result event.
@@ -22594,6 +22644,8 @@ def _run_codex_appserver_bg(turn_id: str, cwd: str, env: dict, model: str, promp
         diag = "\n".join([*errbuf[-30:], f"codex app-server ended without turn/completed (exit {proc.poll()})"])
         err_txt = _CODEX_LOST
         print(f"[codex] turn {turn_id}: no end from the app-server (exit {proc.poll()})", flush=True)
+    if not ok:
+        err_txt = _pictures_stuck(rec) or err_txt
     # On a genuine failure, lead with the agent's own last words (often the real reason, e.g.
     # "workspace is read-only") and follow with the technical error, so the Result row is never a
     # blank "Failed" with no explanation.
@@ -23065,7 +23117,9 @@ def _run_hermes_proc(turn_id: str, cwd: str, env: dict, model: str, provider: st
     stopped = ok and (budget_spent or bool(max_turns and state.get("steps", 0) >= int(max_turns)))
     refusal = next((str(f.get("last_refusal")) for f in reversed(rec.get("routes") or [])
                     if isinstance(f, dict) and f.get("last_refusal")), "")
-    err_txt = _hermes_error_text(err_buf, rc, time.time() - last_msg, refusal)
+    err_txt = own = _hermes_error_text(err_buf, rc, time.time() - last_msg, refusal)
+    if not ok:
+        err_txt = _pictures_stuck(rec) or own
     if rec.get("startup_timeout"):
         # The generic exit_code/stderr text is useless here (the process was killed by US, not a
         # normal failure) — say what actually happened instead of leaving a cryptic "exit_code=-9".
@@ -23099,7 +23153,7 @@ def _run_hermes_proc(turn_id: str, cwd: str, env: dict, model: str, provider: st
     if not ok and status in ("failed", "timeout"):
         # hermes's own account of the failure, kept whole (#504): the exception and the stack
         # frames it printed, and the tool that failed.
-        detail = _failure_detail(str(rec.get("backend") or ""), rec["events"], err_txt)
+        detail = _failure_detail(str(rec.get("backend") or ""), rec["events"], own if err_txt == _PICTURE_STUCK else err_txt)
         ev["error_detail"] = detail
         rec["error_detail"] = detail
     append(ev)

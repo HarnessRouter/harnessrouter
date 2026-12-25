@@ -336,6 +336,29 @@ def test_a_hermes_turn_ends_with_the_note(monkeypatch, tmp_path):
         monkeypatch, tmp_path, "pictures", rows, ["sh", "-c", "exit 0"])) == AFTER_THE_RESULT
 
 
+@pytest.mark.parametrize("stuck", [True, False])
+@pytest.mark.parametrize("base", ["command", "app-server", "hermes"])
+def test_a_failed_turn_is_told_the_way_on_where_a_picture_is_why(monkeypatch, tmp_path, base, stuck):
+    """Its reason is that sentence; what the harness itself said stays in the failure's detail."""
+    real = server._pictures_stuck
+    left = {"stuck"} if stuck else {"unread"}
+    monkeypatch.setattr(server, "_pictures_stuck", lambda rec: real({**rec, "model": MODEL, "routes": [{"pictures_left_out": {MODEL: left}}]}))
+    if base == "command":
+        rec = server._turns["t-pictures"] = {"events": [], "status": "running", "done": False, "model": MODEL}
+        said = {"type": "result", "subtype": "error", "is_error": True, "result": "API Error: 400"}
+        server._run_turn_proc("t-pictures", [sys.executable, "-c", f"import json; print(json.dumps({said!r}))"],
+                              dict(server.os.environ), str(tmp_path), lambda ev, state: [ev], MODEL)
+        server._turns.pop("t-pictures", None)
+    elif base == "app-server":
+        monkeypatch.setattr(test_codex_command_output, "_FAKE", "raise SystemExit('API Error: 400')")
+        rec = test_codex_command_output._turn(tmp_path, [])
+    else:
+        rec = test_hermes_step_budget._run(monkeypatch, tmp_path, "pictures", [{"role": "user", "content": "go"}],
+                                           ["sh", "-c", "echo 'API Error: 400' >&2; exit 1"])
+    assert rec["status"] == "failed" and (server._PICTURE_STUCK in rec["error"]) == stuck
+    assert not stuck or rec["error"] == server._PICTURE_STUCK
+
+
 def test_a_started_turn_names_its_base_and_its_conversation_on_its_routes():
     token = server._TURN_THINKING.set({"asked": "", "applied": "", "routes": [], "backend": "pi", "session": "s1"})
     try:

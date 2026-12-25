@@ -193,14 +193,14 @@ def test_a_second_picture_is_kept_beside_the_first(world):
 def test_an_unnamed_picture_whose_absence_did_not_help_is_not_kept(world):
     w = world("responses", [(400, "Could not process image")] * 6)
     assert w.call(3)[0] == 400 and w.seen()[0] == "012" and set(w.seen()[1:]) == {"01"}      # once per call, then it goes back
-    assert server._PICTURES_OUT == {} and w.note() is None
+    assert server._PICTURES_OUT == {} and w.note() == server._PICTURE_STUCK
 
 
 def test_an_unnamed_picture_refused_again_inside_a_200_is_not_kept(world):
     failed = {"type": "response.failed", "response": {"error": {"code": "image_parse_error", "message": "Could not process image"}}}
     w = world("responses", [_stream(failed), _stream(failed)])
     assert b"response.failed" in w.call(3, stream=True)[1] and w.seen() == ["012", "01"]
-    assert server._PICTURES_OUT == {} and w.note() is None
+    assert server._PICTURES_OUT == {} and w.note() == server._PICTURE_STUCK
 
 
 def test_a_named_one_is_kept_whatever_the_second_answer(world):
@@ -215,6 +215,63 @@ def test_a_helper_models_picture_is_kept_out_and_not_said_of_the_turn(world):
     for _ in range(2):
         assert w.call(3, model="gpt-5.4-nano")[0] == 200
     assert w.seen() == ["012", "12", "12"] and w.note() is None
+
+
+# ── nothing left to take out: the person is told the way on ──
+
+UNNAMED = "Could not process image"
+
+
+def test_an_older_picture_nobody_names_is_said_with_the_way_on(world):
+    w = world("responses", [(400, UNNAMED)] * 6)
+    assert w.call(3)[0] == 400
+    assert server._pictures_stuck(w.rec) == ("This conversation contains an image this model can't use. "
+                                             "Start a new task, or switch to another model.")
+
+
+@pytest.mark.parametrize("model,sent", [("gpt-6.1-sol", "012"), ("nemotron-3-super", "")])
+def test_another_model_does_go_on_with_that_conversation(world, model, sent):
+    """One that takes pictures is shown them all, one that reads text only gets the lines in their place."""
+    w = world("responses", [(400, UNNAMED)] * 2)
+    w.call(3)
+    w.turn(model=model)
+    assert w.call(3, model=model)[0] == 200 and w.seen()[-1] == sent and server._pictures_stuck(w.rec) == ""
+
+
+@pytest.mark.parametrize("second", [(400, AT["responses"]), (400, MISTRAL_SAYS.replace("8", "1")), (400, "Request contains an invalid argument."),
+                                    (500, UNNAMED), (429, UNNAMED), (401, UNNAMED)])
+def test_a_second_answer_that_leaves_something_to_do_or_is_of_something_else_is_not_that(world, second):
+    w = world("responses", [(400, UNNAMED)] + [second] * 5)
+    assert w.call(3)[0] == second[0] and w.note() is None
+
+
+@pytest.mark.parametrize("message,stuck", [(UNNAMED, True), (NEMOTRON_SAYS, True), ("Request contains an invalid argument.", False)])
+@pytest.mark.parametrize("fmt", list(FORMATS))
+def test_a_call_with_no_picture_this_relay_knows(world, monkeypatch, fmt, message, stuck):
+    w = world(fmt, [(400, message)] * 6)
+    monkeypatch.setattr(server, "_image_count", lambda _body: 0)
+    assert w.call(3)[0] == 400 and bool(server._pictures_stuck(w.rec)) == stuck
+
+
+def test_a_later_call_of_the_turn_that_goes_takes_it_back(world):
+    w = world("responses", [(400, UNNAMED)] * 2)
+    w.call(3)
+    w.call(0, model="gpt-5.4-nano")                 # a helper model's call says nothing of the turn's own
+    assert w.note() == server._PICTURE_STUCK
+    w.call(0)
+    assert w.note() is None
+
+
+def test_a_later_call_that_fails_of_something_else_takes_it_back(world):
+    w = world("responses", [(400, UNNAMED)] * 2 + [(500, "busy")] * 3)
+    w.call(3)
+    w.call(3)
+    assert w.note() is None
+
+
+def test_a_helper_models_is_not_the_turns(world):
+    w = world("responses", [(400, UNNAMED)] * 6)
+    assert w.call(3, model="gpt-5.4-nano")[0] == 400 and w.note() is None
 
 
 # ── beside a limit on how many ──
@@ -341,6 +398,25 @@ def test_a_stream_that_ends_or_breaks_at_its_start_does_so_where_it_did(pieces, 
 
 
 # ── booked and counted as the other refusals ──
+
+@pytest.mark.parametrize("used", [True, False])
+@pytest.mark.parametrize("fmt", list(FORMATS))
+def test_a_refusal_inside_a_200_counts_once_wherever_its_stream_names_the_use(world, fmt, used):
+    """Anthropic names it when the answer opens, a chat provider in each chunk, the other two with the refusal itself."""
+    u = {"responses": {"input_tokens": 1000, "output_tokens": 0}, "chat": {"prompt_tokens": 1000, "completion_tokens": 0},
+         "messages": {"input_tokens": 1000, "output_tokens": 0}, "google": {"promptTokenCount": 1000}}[fmt]
+    chunk = {"id": "c", "object": "chat.completion.chunk", **({"usage": u} if used else {})}
+    w = world(fmt, [_stream(*{
+        "responses": [{"type": "response.failed", "response": {"error": {"code": "image_parse_error", "message": AT[fmt]},
+                                                               **({"usage": u} if used else {})}}],
+        "chat": [{**chunk, "choices": [{"index": 0, "delta": {"role": "assistant", "content": ""}}]},
+                 {**chunk, "choices": [], "error": {"code": 400, "message": AT[fmt]}}],
+        "messages": [{"type": "message_start", "message": {"id": "m", **({"usage": u} if used else {})}},
+                     {"type": "error", "error": {"type": "invalid_request_error", "message": AT[fmt]}}],
+        "google": [{"error": {"code": 400, "message": AT[fmt]}, **({"usageMetadata": u} if used else {})}]}[fmt])])
+    assert w.call(3, stream=True)[0] == 200 and w.seen() == ["012", "12"]
+    assert (w.rec["routes"][0].get("usage") or {}).get("input_tokens") == (1000 if used else None)
+
 
 def test_the_refused_stream_counts_only_where_the_provider_names_a_use(world):
     for usage, booked in ((None, None), ({"input_tokens": 1000, "output_tokens": 0, "total_tokens": 1000}, 1000)):
