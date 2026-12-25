@@ -203,7 +203,7 @@ def test_a_google_turn_runs_the_tool_and_answers_in_claudes_stream_json_with_the
         s = fake.sessions[0]
     assert kinds(events) == ["system/init", "tool_use", "tool_result", "text", "result"]
     assert events[1]["message"]["content"][0]["name"] == "mcp__weather_desk__weather"
-    assert '"celsius": 18' in events[2]["message"]["content"][0]["content"]
+    assert json.loads(events[2]["message"]["content"][0]["content"]) == {"city": "Paris", "sky": "clear", "celsius": 18}
     assert result["subtype"] == "success" and result["result"] == "Paris is clear and 18 degrees."
     # the Live API names no served model, so none is reported; the usage is the provider's, thinking as output
     assert "model" not in result
