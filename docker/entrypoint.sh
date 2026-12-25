@@ -2869,9 +2869,21 @@ starting_down
 #
 # A crash-loop is not silent: the console is the only published port, so a UI that cannot start
 # is immediately visible, and the message below says how many times it has restarted.
+# The console asks its own address (127.0.0.1) whether a session was logged out, and that is never a proxy's to answer:
+# where the console is told to use one (NODE_USE_ENV_PROXY=1), this address stays outside it, beside what is named already.
+console_no_proxy() {
+  local named="${no_proxy:-${NO_PROXY:-}}"
+  case "$named" in
+    "") echo 127.0.0.1 ;;
+    "*") echo "*" ;;             # everything already is, and only when it stands alone
+    *) echo "$named,127.0.0.1" ;;
+  esac
+}
 (
   cd /app/ui
   restarts=0
+  NO_PROXY="$(console_no_proxy)"
+  export NO_PROXY no_proxy="$NO_PROXY"      # Node reads the small one first
   while :; do
     HR_SESSION_KEY="$(hr_session_key)" \
     HR_AUTH_USER="$(hr_stored_user)" \

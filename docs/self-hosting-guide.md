@@ -279,6 +279,9 @@ stops working too, and stays so after a restart. The data volume keeps the list
 (`/data/selfhost-signed-out.json`: a hash of each ended session's cookie, until the cookie would have
 run out by itself, at most a week). A voice call that is already open goes on until it is hung up.
 
+Going back to a version from before this? Change the password: sessions that began before the update and were
+logged out since would work there again until they run out.
+
 Forgot it? There is no reset email to send, so delete `/data/selfhost-auth.json` and restart. The
 instance falls back to `HR_AUTH_USER` / `HR_AUTH_PASSWORD`.
 
