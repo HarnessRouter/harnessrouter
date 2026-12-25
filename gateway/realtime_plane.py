@@ -2400,7 +2400,7 @@ class Service:
             raise _err(503, "server_error", "The call could not be read just now. Try again.") from None
         if (not v or str(v.get("tenant") or "") != str(p.get("org") or "") or str(v.get("status") or "") == "deleted"
                 or not await self.ports.reach(p, v)):
-            raise _err(404, "session_not_found", "No session with that id.", "session_id")
+            raise _err(404, "session_not_found", "This session doesn't exist, or it was deleted.", "session_id")
         return str(v.get("rt_call") or "")
 
     async def live_call(self, session: dict | None) -> dict | None:
@@ -2420,14 +2420,14 @@ class Service:
 
     async def _own(self, p: dict, sid: str) -> dict:
         if not _SID_RE.match(sid or ""):
-            raise _err(404, "session_not_found", "No session with that id.", "session_id")
+            raise _err(404, "session_not_found", "This session doesn't exist, or it was deleted.", "session_id")
         try:
             v = await self.ports.get(sid)
         except Exception:  # noqa: BLE001 — unread is not absent
             raise _err(503, "server_error", "The call could not be read just now. Try again.") from None
         if (not v or str(v.get("kind") or "") != KIND or str(v.get("tenant") or "") != str(p.get("org") or "")
                 or str(v.get("status") or "") == "deleted" or not await self.ports.reach(p, v)):
-            raise _err(404, "session_not_found", "No session with that id.", "session_id")
+            raise _err(404, "session_not_found", "This session doesn't exist, or it was deleted.", "session_id")
         return {**v, "id": sid}
 
     # ── tool calls ──

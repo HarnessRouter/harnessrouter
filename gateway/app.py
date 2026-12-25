@@ -43,8 +43,6 @@ import types
 import pathlib
 import shutil
 import socket
-import signal
-import subprocess
 import tarfile
 import tempfile
 import typing
@@ -7541,7 +7539,7 @@ async def delete_trace(sid: str, request: Request) -> dict:
     org = str(p.get("org") or "")
     v = await _vertex_get(sid)
     if not v or str(v.get("tenant") or "") != org or not _scope_keeps(p, v.get("workspace")):
-        raise uhp_error(404, "session_not_found", "No session with that id.", "session_id")
+        raise uhp_error(404, "session_not_found", "This session doesn't exist, or it was deleted.", "session_id")
     # A tombstoned session may be deleted again. A card of it can outlive the first delete (a
     # follow-up that reached the tombstone rewrote the card as "?", 2026-09-07), and this button
     # is the only way a person has to remove it; refusing the second delete with 404 left the
@@ -9860,7 +9858,7 @@ async def _input_response_accept(org: str, prev_id: str, prev_rec: dict | None, 
     answers = _answer_check(rid_q, spec, item)
     taken = await _input_request_settle(org, prev_id, prev_rec, "answered", claim=True)
     if taken is None:                    # deleted while the answer was taken: what the same request is told after the delete
-        raise uhp_error(404, "session_not_found", "No session with that id.")
+        raise uhp_error(404, "session_not_found", "This session doesn't exist, or it was deleted.")
     if not taken:
         raise uhp_error(409, "input_not_pending", "That input request was already answered.",
                         "input.input_request_id", {"input_request_id": rid_q, "state": "answered"})
@@ -13681,7 +13679,7 @@ async def _branch_source(rid: str, org: str, harness_id: str, caller: dict) -> d
     if (not rec or rec.get("_deleted") or rec.get("_org") != org or not vertex or vertex.get("tenant") != org
             or vertex.get("status") == "deleted" or not _scope_keeps(caller, vertex.get("workspace"))
             or str(vertex.get("harness_id") or "") != harness_id):
-        raise uhp_error(404, "session_not_found", "No session with that id.")
+        raise uhp_error(404, "session_not_found", "This session doesn't exist, or it was deleted.")
     try:
         point = await _branch_point_of(rid, rec, strict=True)
     except Exception as error:
@@ -13976,14 +13974,14 @@ async def _resp_resolve_session(org: str, member: str, prev: str | None, backend
         if v and str(v.get("tenant") or "") == org and str(v.get("status") or "") != "deleted":
             if caller is not None and not _scope_keeps(caller, v.get("workspace")):
                 # another workspace's conversation: the same answer as an id that does not exist
-                raise uhp_error(404, "session_not_found", "No session with that id.")
+                raise uhp_error(404, "session_not_found", "This session doesn't exist, or it was deleted.")
             return await _continue(sid, v)
         if v:
             # a leaked/stored id of another org's session must not let a caller continue it; nor a
             # deleted one of this org's: a tombstone is final, and a follow-up that reached one ran,
             # billed, and rewrote the task's card as if it were live (2026-09-07)
-            raise uhp_error(404, "session_not_found", "No session with that id.")
-        raise uhp_error(404, "session_not_found", "No session with that id.")
+            raise uhp_error(404, "session_not_found", "This session doesn't exist, or it was deleted.")
+        raise uhp_error(404, "session_not_found", "This session doesn't exist, or it was deleted.")
     sid = new_sid or "hsess" + uuid.uuid4().hex
     created = time.time()
     inv = _inv_ts(created)
@@ -15584,7 +15582,7 @@ async def create_response(body: CreateResponseBody, request: Request):
         raise uhp_error(404, "response_not_found", "No response with that id.", "previous_response_id")
     if _cal and not branching and str(meta.get("session_id") or "") and not await _calibration_holds_session(
             _calibration_inner(principal), str(meta.get("session_id") or "")):
-        raise uhp_error(404, "session_not_found", "No session with that id.", "metadata.session_id")
+        raise uhp_error(404, "session_not_found", "This session doesn't exist, or it was deleted.", "metadata.session_id")
     # Request idempotency: the durable control store is the SINGLE authority (create_item = atomic
     # reservation). No in-process/blob/Redis fallback — a keyed request without the store fails
     # closed (503), never runs a divergent degraded path. idem_sha_v/idem_rhash are computed here
@@ -16858,7 +16856,7 @@ async def set_session_share(sid: str, request: Request, body: ShareBody | None =
     p = await _principal(request)
     v = await _vertex_get(sid)
     if not v or str(v.get("tenant") or "") != p.get("org") or not _scope_keeps(p, v.get("workspace")):
-        raise uhp_error(404, "session_not_found", "No session with that id.", "session_id")
+        raise uhp_error(404, "session_not_found", "This session doesn't exist, or it was deleted.", "session_id")
     if body is None or body.enabled:
         token = str(v.get("share_token") or "") or ("shr" + uuid.uuid4().hex)
         await _vertex_upsert(sid, {"share_token": token, "shared": "1",
@@ -16878,7 +16876,7 @@ async def revoke_session_share(sid: str, request: Request) -> dict:
     p = await _principal(request)
     v = await _vertex_get(sid)
     if not v or str(v.get("tenant") or "") != p.get("org") or not _scope_keeps(p, v.get("workspace")):
-        raise uhp_error(404, "session_not_found", "No session with that id.", "session_id")
+        raise uhp_error(404, "session_not_found", "This session doesn't exist, or it was deleted.", "session_id")
     await _vertex_upsert(sid, {"shared": "0"})
     _SHARE_TOKEN_CACHE.clear()
     return _share_out(False, str(v.get("share_token") or "")) | {"deleted": True}
@@ -16889,7 +16887,7 @@ async def get_session_share(sid: str, request: Request) -> dict:
     p = await _principal(request)
     v = await _vertex_get(sid)
     if not v or str(v.get("tenant") or "") != p.get("org") or not _scope_keeps(p, v.get("workspace")):
-        raise uhp_error(404, "session_not_found", "No session with that id.", "session_id")
+        raise uhp_error(404, "session_not_found", "This session doesn't exist, or it was deleted.", "session_id")
     return _share_out(str(v.get("shared") or "") == "1", str(v.get("share_token") or ""))
 
 
@@ -23311,7 +23309,7 @@ async def _media_route(hid: str, sid: str, eid: str, request: Request,
     if sid:
         _o, sv = await _owned_session(request, sid)
         if str(sv.get("harness_id") or "") != hid:
-            raise uhp_error(404, "session_not_found", "No session with that id.", "session_id")
+            raise uhp_error(404, "session_not_found", "This session doesn't exist, or it was deleted.", "session_id")
     return org, entry, sv
 
 

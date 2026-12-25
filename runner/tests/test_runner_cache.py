@@ -6,7 +6,6 @@ the filling steps as whoever runs the suite, and check what the runner can check
 a turn is handed. Real omp and real npm runs are skipped unless HR_TEST_OMP_BIN or HR_TEST_NPX=1 is given."""
 from __future__ import annotations
 
-import json
 import os
 import pathlib
 import stat
