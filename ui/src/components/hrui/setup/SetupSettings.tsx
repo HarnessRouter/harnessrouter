@@ -59,6 +59,7 @@ import {
   DeleteSetupSheet, EnvPickSheet, PackageSheet, DuplicateSheet,
 } from './settingsSheets';
 import { Markup } from '../Markup';
+import { countAction } from '@/lib/usage-data';
 
 type Skill = CustomHarness['skills'][number];
 const isOwn = isOwnSkill;
@@ -207,6 +208,7 @@ export function SetupSettings({ r, onSaved, layer, cap, onLayer, onDirty, onNewT
     setBusy('apply');
     try {
       setIncluded(await setHarnessPlugs(id, next));
+      if (next.length > plugs.length) countAction('add_plugin');
       // including plugins adds or removes the binding on the record: read it again
       const h = await getCustom(id);
       if (h) setRec(h);
@@ -295,6 +297,7 @@ export function SetupSettings({ r, onSaved, layer, cap, onLayer, onDirty, onNewT
         : [...list.filter((x) => !(x.name === nm && !isOwn(x))), { id: newSkillId(), name: nm, enabled: true, files }] };
     }, 'The skill was not saved. Check SKILL.md and try again.');
     if (!s) return;
+    if (!e.id) countAction('add_skill');
     setPop(null);
     toast(e.id ? 'Skill saved.' : 'Skill created.');
   }
@@ -804,6 +807,7 @@ export function SetupSettings({ r, onSaved, layer, cap, onLayer, onDirty, onNewT
             const m: McpServer = { ...(mcpEdit || { transport: 'http', enabled: true }), id, name: v.name, url: v.url };
             if (auth) m.auth = auth; else delete m.auth;
             set('mcp', pop.i != null ? c.mcp.map((x, k) => (k === pop.i ? m : x)) : [...c.mcp, m]);
+            if (pop.i == null) countAction('add_tool_server');
             setPop(null);
             return '';
           }}

@@ -16,6 +16,7 @@ import { SkillEditor } from '../skills/SkillEditor';
 import { AddToSheet, type AddResult, type AddTarget } from './AddToSheet';
 import { skillDraft, skillFiles, skillSlug, splitSkillMd, type SkillDraft, type SkillFile } from '../skills/skillMd';
 import { Markup } from '../Markup';
+import { countAction } from '@/lib/usage-data';
 
 type Skill = CustomHarness['skills'][number];
 const isOwn = (s: Skill) => Boolean((s.files && s.files.length) || (s as { content?: string }).content || s.blob);
@@ -103,7 +104,7 @@ export function SkillsTab({ setups, reload, failed = false, retry }: {
     const r: AddResult = { done: [], failed: [] };
     if (!e) return r;
     for (const id of ids) {
-      try { const err = await write(id, e, nm); if (err) r.failed.push({ id, why: err }); else r.done.push(id); }
+      try { const err = await write(id, e, nm); if (err) r.failed.push({ id, why: err }); else { r.done.push(id); countAction('add_skill'); } }
       catch { r.failed.push({ id, why: '' }); }
     }
     await reload();

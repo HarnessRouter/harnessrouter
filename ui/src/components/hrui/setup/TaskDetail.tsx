@@ -13,6 +13,7 @@ import { ConfirmSheet, Sheet, SheetTop } from '../Sheet';
 import { toast } from '../toast';
 import { cutWords, liveStateOf, preview } from './fmt';
 import { BACK_IC } from './parts';
+import { countAction } from '@/lib/usage-data';
 
 
 const LINK = <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth={1.9} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M10 14a4.5 4.5 0 0 0 6.4 0l3-3a4.5 4.5 0 0 0-6.4-6.4l-1 1" /><path d="M14 10a4.5 4.5 0 0 0-6.4 0l-3 3a4.5 4.5 0 0 0 6.4 6.4l1-1" /></svg>;
@@ -51,7 +52,7 @@ function ShareSheet({ sid, state, onState, onClose }: {
       const d = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(String(r.status));
       onState({ enabled: Boolean(d.enabled), token: String(d.token || '') });
-      if (!want) toast('Link turned off');
+      if (want) countAction('share_task'); else toast('Link turned off');
     } catch { toast('Sharing could not be changed. Try again.'); }
     setBusy(false);
   };

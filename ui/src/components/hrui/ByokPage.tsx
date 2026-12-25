@@ -35,6 +35,7 @@ import {
   type CatalogEntry, type Doc, type Integration, type MediaChain, type MediaCandidate, type PutBody,
 } from './byok/doc';
 import { KeyForm } from './byok/KeyForm';
+import { countStep } from '@/lib/usage-data';
 
 const GROUPS: { key: Provider['group']; title: string }[] = [
   { key: 'direct', title: 'Direct provider' }, { key: 'cloud', title: 'Your cloud' }, { key: 'gateway', title: 'Model gateway' }, { key: 'custom', title: 'Custom endpoint' }];
@@ -206,13 +207,14 @@ export function ByokPage() {
   async function submit(meta: CatalogEntry, entry: Integration, editing?: string, said?: string) {
     const doc = docRef.current;
     if (!doc) return { ok: false as const, detail: '' };
+    if (!editing) countStep('connect_provider', 'key_submitted');
     setBusy(true);
     try {
       const integrations = editing ? doc.integrations.map((i) => (i.name === editing ? entry : i)) : [...doc.integrations, entry];
       const claims = editing ? {} : claimsFor(doc, meta.id, entry.name, entry.models.map((m) => m.canonical));
       const res = await putDoc({ integrations, model_map: mapFor(doc, integrations, claims) });
       if (res.ok) {
-        track('byok_key_added', { provider: meta.id });
+        if (!editing) track('byok_key_added', { provider: meta.id });
         setForm(null);
         const moved = Object.keys(claims).length;
         // what the server tried before it saved: a key that answered is said as tested; a model its vendor refused for
@@ -370,7 +372,7 @@ export function ByokPage() {
         <span className="pv-act">
           {meta.id === HOSTED ? <button type="button" className="btn small line" disabled={busy || handoff?.state === 'waiting'} onClick={() => void getKey()}>Get a key</button> : null}
           {!f || f.editing ? (
-            <button type="button" className="btn small line" disabled={busy} onClick={() => setForm({ provider: meta.id })}>{mine.length ? 'Add another' : meta.id === 'custom' ? 'Add endpoint' : 'Add key'}</button>
+            <button type="button" className="btn small line" disabled={busy} onClick={() => { countStep('connect_provider', 'form_opened'); setForm({ provider: meta.id }); }}>{mine.length ? 'Add another' : meta.id === 'custom' ? 'Add endpoint' : 'Add key'}</button>
           ) : null}
         </span>
         {meta.id === HOSTED && handoff ? (

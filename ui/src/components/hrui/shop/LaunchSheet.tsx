@@ -12,6 +12,7 @@ import { Sheet, SheetTop } from '../Sheet';
 import { toast } from '../toast';
 import { ENGINE_EXAMPLE, ENGINE_LABEL, launchError, launchKit, type Base, type Kit, type Launched } from './kits';
 import { HLogo } from './parts';
+import { countAction, countStep } from '@/lib/usage-data';
 
 const CHECK = <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={3} aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>;
 
@@ -77,8 +78,11 @@ export function LaunchSheet({ kit, bases, basesFailed = false, onRetryBases, mod
       else { const [b, ...rest] = sel.split('/'); base = b; model = rest.join('/'); }
     }
     setBusy(true);
+    if (!reconnect) { countAction('start_kit'); countStep('starter_kit', 'start_pressed'); }
     try {
       const r = await launchKit(kit.id, { base, model, database: kit.database ? db : undefined });
+      if (!reconnect) countStep('starter_kit', 'set_up');
+      if (r.created) countStep('first_setup', 'harness_created');
       onDone(r);
     } catch (e) {
       setBusy(false);

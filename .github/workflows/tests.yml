@@ -96,6 +96,8 @@ jobs:
       - name: What ships stays under permissive licences
         run: python scripts/check-licenses.py --python
       - run: python -m pytest gateway/tests -q
+      # what takes the daily usage summaries, held to the gateway's own field list
+      - run: python -m pytest usage-receiver/tests -q
       # the benchmark suite's rules are pinned by its tests; they read the gateway's vendor tables
       # from source (scripts/support-matrix/samemodel.py) and need nothing the gateway job lacks
       - run: python -m pytest scripts/benchmark -q

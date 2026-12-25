@@ -12,6 +12,7 @@ import { ago } from '../setups';
 import { Sheet, SheetTop } from '../Sheet';
 import { toast } from '../toast';
 import { plain } from './settingsModel';
+import { countAction } from '@/lib/usage-data';
 
 const ADD = '__add__';
 
@@ -63,6 +64,7 @@ export function CloudUploadSheet({ id, name, status, onClose, onDone }: {
     try {
       const r = await uploadOne(id, choice);
       if (!r.ok) { toast(plain(new Error(r.error || ''), `${name} could not be deployed. Try again.`)); return; }
+      countAction('upload_to_cloud');
       toast(r.action === 'create' ? `${name} is deployed to that workspace.` : `${name}’s copy in that workspace is replaced.`);
       onDone();
       onClose();

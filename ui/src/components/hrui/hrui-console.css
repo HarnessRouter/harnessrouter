@@ -1412,3 +1412,14 @@
 /* a step's title stays beside its number and wraps on a phone: "Create an API key and paste it into your coding
    agent" ran off the sheet's edge at 390 (review of #421, 12-06); wide, every title fits on its line as before */
 @media (max-width:600px){#hrui .hx-s .hx-t b{white-space:normal;flex:1 1 0;min-width:0}}
+
+/* Usage data: the notice and the sheet in the account menu (UsageData.tsx) */
+#hrui .ud-sheet{width:min(520px,100%)}
+#hrui .ud-sheet .set-f{margin:0 0 16px}
+#hrui .ud-sheet .set-f .lbl{display:block;font-size:13px;font-weight:600;margin-bottom:6px}
+#hrui .ud-sheet .ud-row{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;margin-bottom:16px}
+#hrui .ud-sheet .ud-row .set-help{margin:4px 0 0}
+#hrui .ud-sheet .ud-row .tog{flex:none}
+#hrui .ud-sheet .keyrow{flex-wrap:nowrap}
+#hrui .ud-sheet .keyrow .keyname{flex:1 1 auto;min-width:0}
+#hrui .ud-pre{margin:8px 0 0;padding:12px 14px;max-height:220px;overflow:auto;border:1px solid var(--line);border-radius:10px;font:12px/1.55 var(--mono,ui-monospace,monospace);white-space:pre-wrap;overflow-wrap:anywhere}

@@ -80,6 +80,8 @@ import memory_mem0
 import memory_reme
 import memory_relay      # memory vendors' servers call the model relay with a service credential
 import memory_choice     # which memory engine an agent gets, from what it is for
+import usage_data            # the daily usage summary: counts only, after the console's notice was answered
+import usage_schema          # every field that summary can hold
 import control_store  # durable transactional control state (idempotency / lease / monotonic cancel)
 from harness_tag import routes as harness_tag_routes   # Harness Tag: a harness as its own bot in a chat app
 import setup_compose         # New setup: the rules every built configuration is held to
@@ -13024,6 +13026,8 @@ async def _resp_put(rid: str, stored: dict, org: str, sid: str, prev: str | None
             gone = {k: was[k] for k in ("_deleted", "_deleted_at") if was.get(k)}
         if gone:
             stored = {**stored, **gone, "_branch_point": None}
+        if status not in _TURN_LIVE:
+            _usage_turn_ended(rid, stored, status)
         for attempt in (1, 2):
             try:
                 if await _resp_write(rid, stored):
@@ -15998,6 +16002,7 @@ async def create_response(body: CreateResponseBody, request: Request):
         _ignored = _ignored_request_fields(body)
         tr = _RespTranslator(resp_id, model_req or body.model or backend, body.previous_response_id, body.store, created_at, sid=sid, ignored=_ignored)
         tr.live = True
+        _usage_turn_started(resp_id, principal, hv)
         # Only the response that branched says where it came from (Sessions §1.1). The session
         # keeps the origin for the rest of its life (its detail, and the trace the transcript
         # fallback in _resp_execute reads), but a later turn in it is a continuation like any
@@ -34210,6 +34215,8 @@ async def _realtime_turns_kept(sid: str, rec: dict, responses: list[dict]) -> No
                                    and had.get("_completed_at") else time.time())
         if not await _resp_write(rid, stored):
             raise RuntimeError("a turn's record was refused")
+        if had is None and not unread:
+            _usage_turn_ended(rid, stored, status)
         await _vg_upsert("HarnessResponse", rid, {"org": org, "session_id": session_id, "previous_response_id": prev or "",
                                                   "status": status, "created_at": str(at), "store": "1"}, raise_on_fail=True)
         if not end.get("_turn_end_due"):
@@ -34494,6 +34501,126 @@ async def realtime_upstream(request: Request) -> dict:
     if not sid:
         raise uhp_error(401, "invalid_credential", "The credential is not valid for a call.")
     return await REALTIME.upstream(sid)
+
+
+# ── usage data (docs/usage-data.md) ───────────────────────────────────────────────────────────
+async def _usage_facts() -> dict:
+    """What an install has, for the summary's buckets: provider ids and three counts, nothing named. Raises when one
+    could not be read, so a count is never sent as zero because its store did not answer."""
+    raw = await _vault_get(GLOBAL_TENANT, _INTEGRATIONS_KEY)
+    rows = {k: await _vg_list_by_org_strict(k, _SELFHOST_ORG) for k in ("Harness", "HarnessApiKey", "Workspace")}
+    gone = {"Harness": "deleted", "HarnessApiKey": "revoked", "Workspace": "deleted"}
+    n = {k: sum(str(r.get(gone[k])) not in ("1", "true", "True") for r in v) for k, v in rows.items()}
+    return {"providers": [{"azure": "azure-foundry"}.get(p, p) for p in
+                          (str(i.get("provider") or "").lower() for i in (json.loads(raw) if raw else []))],
+            "harnesses": n["Harness"], "api_keys": n["HarnessApiKey"], "workspaces": max(1, n["Workspace"])}
+
+
+_usage = usage_data.UsageData(os.path.join(os.environ.get("HR_DATA_DIR", ".hr-data"), "usage-data.json"), _usage_facts)
+_USAGE_TURNS: collections.OrderedDict = collections.OrderedDict()     # running turns: (from an API key, features)
+
+
+def _usage_turn_started(rid: str, principal: dict, hv: dict | None) -> None:
+    if not _usage.on:
+        return
+    with contextlib.suppress(Exception):       # usage data is never a reason for a turn to fail
+        servers = _mcp_list(hv or {})
+        has = {"memories": any(_is_memories_entry(s) for s in servers),
+               "mcp": any(not _is_memories_entry(s) for s in servers),
+               "skills": str((hv or {}).get("skills") or "[]").strip() not in ("[]", ""),
+               "starter_kits": bool((hv or {}).get("kit"))}
+        _USAGE_TURNS[rid] = (principal.get("via") == "api_key", [k for k, v in has.items() if v])
+        while len(_USAGE_TURNS) > 2000:
+            _USAGE_TURNS.popitem(last=False)
+        _usage.task_started()
+
+
+def _usage_turn_ended(rid: str, rec: dict, status: str) -> None:
+    api, features = _USAGE_TURNS.pop(rid, (False, []))
+    if not _usage.on:
+        return
+    with contextlib.suppress(Exception):
+        base = str(rec.get("_backend") or "")
+        model = str(rec.get("model") or "")
+        if model in ("", base):                # nobody named one: the base's own default ran
+            model = str((_MODEL_CATALOG.get(base) or {}).get("default") or "")
+        began, ended = float(rec.get("_created_ms") or 0) / 1000, float(rec.get("_completed_at") or 0)
+        voice = base == realtime_plane.KIND
+        _usage.task_ended(rid, status, harness=base, model=model, seconds=ended - began if began and ended and not voice else None,
+                          tokens=int((rec.get("usage") or {}).get("total_tokens") or 0), api=api,
+                          features=[*features, *(["realtime"] if voice else [])])
+
+
+def _usage_admin(request: Request) -> None:
+    """The signed-in console, and nothing else: the internal key as the console's proxy sends it, for the one operator
+    this edition has. An API key, an agent or a tool of one never holds it."""
+    _internal_only(request, request.headers.get("x-harness-internal", ""))
+    if request.headers.get("x-harness-org") != _SELFHOST_ORG:
+        raise HTTPException(401, "sign in to the console")
+
+
+@app.get("/v1/usage-data", include_in_schema=False)
+async def usage_data_get(request: Request) -> dict:
+    _usage_admin(request)
+    return await _usage.view()
+
+
+@app.put("/v1/usage-data", include_in_schema=False)
+async def usage_data_put(request: Request) -> dict:
+    _usage_admin(request)
+    try:
+        on = json.loads(await request.body()).get("on")
+    except Exception:  # noqa: BLE001
+        on = None
+    if not isinstance(on, bool):
+        raise uhp_error(400, "invalid_request", "Say whether usage data is on: true or false.", "on")
+    try:
+        await _usage.answer(on)
+    except usage_data.Refused:
+        raise uhp_error(409, "set_by_variable", f"{_usage.controlled_by} decides this on this install.") from None
+    except Exception as e:  # noqa: BLE001
+        print(f"[usage] the answer could not be kept ({type(e).__name__})", flush=True)
+        raise uhp_error(503, "not_saved", "Your choice could not be saved. Try again.") from None
+    return await _usage.view()
+
+
+_USAGE_COUNTS_PATH = "/v1/usage-data/counts"
+
+
+@app.post(_USAGE_COUNTS_PATH, status_code=204, include_in_schema=False)
+async def usage_data_counts(request: Request) -> Response:
+    """The console's page and button counts, bundled about once a minute. No single click arrives here."""
+    _usage_admin(request)
+    raw = await request.body()
+    try:
+        if len(raw) > usage_schema.MAX_BYTES:
+            raise ValueError("size")
+        _usage.report(json.loads(raw))
+    except ValueError:
+        raise uhp_error(400, "invalid_request", "These counts can't be taken.") from None
+    return Response(status_code=204)
+
+
+class _UsageCountsAccessFilter(logging.Filter):
+    """Leaves the console's count reports out of the access log, so an install keeps no trail of when a page was used."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        a = record.args
+        return not (isinstance(a, tuple) and len(a) >= 3 and str(a[2]).split("?", 1)[0] == _USAGE_COUNTS_PATH)
+
+
+logging.getLogger("uvicorn.access").addFilter(_UsageCountsAccessFilter())
+
+
+@app.on_event("startup")
+async def _start_usage_data() -> None:
+    asyncio.create_task(_usage.run())
+
+
+@app.on_event("shutdown")
+async def _keep_usage_counts() -> None:
+    with contextlib.suppress(Exception):
+        await asyncio.wait_for(_usage.flush(), 5)
 
 
 @app.on_event("startup")
