@@ -313,6 +313,28 @@ def test_the_console_counts_the_listed_names_and_each_of_them_somewhere():
     assert set(re.findall(r"countStep\('(\w+)', '(\w+)'\)", code)) == {(f, s) for f, steps in flows.items() for s in steps}
 
 
+@pytest.mark.parametrize("again", ["the person presses again", "the background loop"])
+def test_an_off_that_was_not_saved_is_written_later_and_holds_after_a_restart(install, monkeypatch, again):
+    install.run(install.u.answer(True))
+    assert install.make().on
+    write, fail = install.u._write, [True]
+
+    def full(*a):
+        if fail:
+            raise OSError("full")
+        write(*a)
+    monkeypatch.setattr(install.u, "_write", full)
+    with pytest.raises(OSError):
+        install.run(install.u.answer(False))
+    assert not install.u.on and install.make().on             # the file still says on
+    with pytest.raises(OSError):
+        install.run(install.u.answer(False) if "person" in again else install.u.flush())
+    fail.clear()
+    install.run(install.u.answer(False) if "person" in again else install.u.flush())
+    after = install.make()
+    assert not after.on and install.run(after.view())["state"] == "off" and install.run(after.view())["install_id"] == ""
+
+
 # ── in the gateway ───────────────────────────────────────────────────────────────────────────
 SIGNED_IN = {"x-harness-internal": "test-internal-key", "x-harness-org": "local", "x-harness-member": "local"}
 

@@ -22,7 +22,6 @@ export function UsageNotice() {
   const [see, setSee] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
-  const ok = useRef<HTMLButtonElement | null>(null);
   if (v?.state !== 'ask' || closed) return null;
   const answer = async (on: boolean) => {
     if (busy) return;
@@ -30,7 +29,7 @@ export function UsageNotice() {
     try { await answerUsage(on); } catch { setErr(NOT_SAVED); } finally { setBusy(false); }
   };
   return (
-    <Sheet onClose={() => setClosed(true)} labelledBy="udnh" describedBy="udnp" className="small-sheet ud-sheet" busy={busy} initialFocus={ok}>
+    <Sheet onClose={() => setClosed(true)} labelledBy="udnh" describedBy="udnp" className="small-sheet ud-sheet" busy={busy} initialFocus="dialog">
       <SheetTop id="udnh" title="Help improve HarnessRouter" onClose={() => setClosed(true)} />
       <p className="del-p" id="udnp">This install sends one summary a day, with no names and no content: version, task counts, which harnesses,
         providers and public models were used, and how often Console pages and main buttons were used. It never includes prompts,
@@ -40,7 +39,7 @@ export function UsageNotice() {
       {err ? <p className="kb-why" role="alert">{err}</p> : null}
       <div className="del-act">
         <button type="button" className="btn" disabled={busy} onClick={() => void answer(false)}>Turn off</button>
-        <button ref={ok} type="button" className="btn primary" disabled={busy} onClick={() => void answer(true)}>OK</button>
+        <button type="button" className="btn primary" disabled={busy} onClick={() => void answer(true)}>OK</button>
       </div>
     </Sheet>
   );

@@ -29,6 +29,8 @@ afterEach(async () => { await act(async () => root.unmount()); });
 test('the notice asks, shows the summary, and closing it answers nothing', async () => {
   await show('UsageNotice', {});
   expect(document.querySelector('[role=dialog]')!.textContent).toContain('no names and no content');
+  await act(async () => { await new Promise((r) => setTimeout(r, 40)); });       // the sheet takes the focus in the next frame
+  expect(document.activeElement).toBe(document.querySelector('[role=dialog]'));        // a stray Enter answers nothing
   await click(byText('See exactly what is sent'));
   expect(document.querySelector('.ud-pre')!.textContent).toContain('"completed": 3');
   await click(document.querySelector('[aria-label=Close]')!);

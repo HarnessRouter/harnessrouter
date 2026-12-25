@@ -90,6 +90,7 @@ class UsageData:
         elif self.mode != "off":
             self._s = self._read()
         self.on = self._s["choice"] == "on"
+        self._off_unsaved = False
 
     # ── the file ─────────────────────────────────────────────────────────────────────────────
     def _read(self) -> dict:
@@ -138,13 +139,13 @@ class UsageData:
         if self.mode:
             raise Refused(self.controlled_by)
         async with self._answering:
-            if on == self.on and self._s["choice"]:
+            if on == self.on and self._s["choice"] and not self._off_unsaved:
                 return
             if not on:
                 self.on = False
                 self._s = {"choice": "off", "days": {}}
-                await self._save()
-                self.unreadable = False
+                self._off_unsaved = True               # the file may still say on: owed until it is written
+                await self._save_off()
                 return
             have = await self._facts()
             # an install that was set up before it was asked never goes through these again
@@ -157,7 +158,11 @@ class UsageData:
             except Exception:
                 self._s = was
                 raise
-            self.on, self.unreadable = True, False
+            self.on, self.unreadable, self._off_unsaved = True, False, False
+
+    async def _save_off(self) -> None:
+        await self._save()
+        self.unreadable = self._off_unsaved = False
 
     # ── counting ─────────────────────────────────────────────────────────────────────────────
     def _today(self) -> dict:
@@ -305,6 +310,9 @@ class UsageData:
         await self._save()
 
     async def flush(self) -> None:
+        async with self._answering:
+            if self._off_unsaved:
+                await self._save_off()
         if self._dirty and self.on:
             await self._save()
 

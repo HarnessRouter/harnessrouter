@@ -7,6 +7,9 @@ Console gets in people's way.
 Nothing is counted or sent until a signed-in admin has answered the notice in the Console. The first
 summary leaves at least 24 hours after that, and you can turn it off at any time.
 
+If you switched the Console's sign-in off (`HR_AUTH_DISABLED=1`), anyone who can reach the Console can answer the
+notice and use the switch, including a program inside the container. Set `DO_NOT_TRACK=1` there if you want it to stay off.
+
 ## See it, or turn it off
 
 Open the account menu in the Console and choose **Usage data**. It shows whether usage data is on, the next
