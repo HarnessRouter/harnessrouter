@@ -15735,7 +15735,7 @@ async def create_response(body: CreateResponseBody, request: Request):
     # uploads referenced by file_id (POST /v1/files) become inline bytes, this org's only
     await _resolve_uploads(files_in, org, principal)
     files_in = [{"filename": f["filename"], "content_b64": f["content_b64"]}
-                for f in files_in if f.get("content_b64") and f.get("filename")]
+                for f in files_in if f.get("content_b64") is not None and f.get("filename")]
     if body.instructions:
         prompt = f"{body.instructions}\n\n---\n\n{prompt}"
     if not prompt and not files_in and answer is None and resume_item is None:

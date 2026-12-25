@@ -155,6 +155,34 @@ def test_a_screenshot_sent_as_input_image_is_in_the_agents_working_directory(env
     assert ran["user_text"] == "What is in this screenshot?"
 
 
+def test_an_empty_attachment_reaches_the_working_directory_too(env, seen):
+    hid = _setup(env)
+    r = _post(env, hid, _file(filename="empty.txt", file_data="data:text/plain;base64,"))
+    assert r.status_code == 200, r.text
+    assert [(f["filename"], f["content_b64"]) for files in seen for f in files] == [("empty.txt", "")]
+    assert env["turns"].ran[0]["prompt"].startswith("[Attached files saved in your working directory: empty.txt]")
+
+
+@pytest.mark.parametrize("part", [{}, {"file_data": ""}, {"file_data": None}, {"file_data": "data:text/plain;base64,@@@@"},
+                                  {"file_data": "data:text/plain;base64,aGVsb"}, {"file_data": "data:text/plain,hello"},
+                                  {"file_data": "not base64"}])
+def test_a_file_without_data_or_with_data_that_cannot_be_read_is_no_empty_file(env, seen, part):
+    hid = _setup(env)
+    r = _post(env, hid, _file(filename="notes.txt", **part))
+    assert r.status_code == 400, r.text
+    assert seen == [] and env["turns"].ran == []
+
+
+def test_an_upload_whose_bytes_are_gone_is_no_empty_file(env, seen):
+    hid = _setup(env)
+    fid = "file_" + "c3" * 12
+    meta = {"org": env["who"]["p"]["org"], "filename": "notes.txt"}
+    asyncio.run(gw._blob_put(f"uploads/{fid}.meta", json.dumps(meta).encode(), kb=gw.RESP_BLOB_KB))
+    r = _post(env, hid, _file(filename="notes.txt", file_id=fid))
+    assert r.status_code == 404, r.text
+    assert seen == [] and env["turns"].ran == []
+
+
 def test_an_image_alone_is_a_turn(env, seen):
     hid = _setup(env)
     r = _post(env, hid, [{"role": "user", "content": [{"type": "input_image", "image_url": PNG}]}])
