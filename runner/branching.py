@@ -26,7 +26,8 @@ class BranchUnavailable(ValueError):
 
 
 class BranchIncomplete(BranchUnavailable):
-    """The point's commit says it lacks a folder of the task's: a repository without a commit (LEFT_OUT)."""
+    """The point's commit lacks the files of a folder of the task's that is a repository of its own. Without a commit it
+    is left out by name (LEFT_OUT); with one, git records only which commit it stood at."""
 
 
 # On a checkpoint's commit that left folders out, each a repository without a commit: how many (server._git_keep).
@@ -180,7 +181,7 @@ def restore(source: Path, target: Path, selected: str, latest: str, spool: Path,
             tree = _git(verified, "ls-tree", "-r", "-z", selected).stdout
             for row in tree.split(b"\0"):
                 if row and row.split(b" ", 1)[0] == b"160000":
-                    raise BranchUnavailable("submodule worktrees are not checkpointed user files")
+                    raise BranchIncomplete("a repository of its own: its files are not in this commit")
             # Export committed bytes, not .gitattributes' export-ignore/export-subst projection.
             (verified / "info").mkdir(exist_ok=True)
             (verified / "info/attributes").write_text("* -export-ignore -export-subst\n")

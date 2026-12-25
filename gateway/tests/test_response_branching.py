@@ -689,8 +689,8 @@ def test_a_restore_that_ran_out_of_time_or_disk_is_not_resent(env, monkeypatch):
 
 
 @pytest.mark.parametrize("said,words", [
-    ("branch_incomplete", "This point can't be branched: a folder in it is a repository without a commit. "
-                          "Make a first commit there, then branch from a later response."),
+    ("branch_incomplete", "This point can't be branched: a folder in it is a Git repository of its own. "
+                          "Branch from a response before that folder was made."),
     ("branch_unavailable", "The committed files cannot be restored.")])
 def test_a_refused_point_says_why_and_is_asked_once(env, monkeypatch, said, words):
     attempts = []
