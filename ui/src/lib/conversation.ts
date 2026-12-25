@@ -76,13 +76,13 @@ export interface ChatTarget { name: string; backend: string | null; model?: stri
  *  this reply can't be branched (an older reply, one whose files weren't kept, one that was deleted). Sending again
  *  won't change that, so it says where to go instead. A 404 is the task it goes on from, out of reach now. */
 export const BRANCH_REFUSED = "This reply can't be branched. Branch from another reply, or carry on in the original task.";
-/** The one refusal the person can do something about: the server names a folder that has no commit yet. */
-export const BRANCH_NEEDS_COMMIT = "This reply can't be branched: a folder in its files is a Git repository without a commit. "
-  + 'Make a first commit there, then branch from the next reply.';
+/** The one refusal the person can do something about: the server names a folder that is a repository. */
+export const BRANCH_OWN_REPOSITORY = "This reply can't be branched: a folder in its files is a Git repository of its own. "
+  + 'Branch from a reply before that folder was made.';
 export const BRANCH_SOURCE_GONE = "The task this goes on from can't be opened any more, so it can't be branched.";
 /** What a reply that can't be branched is said as, from the server's own `message`. */
 export function branchRefused(message: string): string {
-  return message.includes('a repository without a commit') ? BRANCH_NEEDS_COMMIT : BRANCH_REFUSED;
+  return message.includes('a Git repository of its own') ? BRANCH_OWN_REPOSITORY : BRANCH_REFUSED;
 }
 export function branchRefusal(branchFrom: string | undefined, status: unknown, code: string, message = ''): string {
   if (!branchFrom) return '';

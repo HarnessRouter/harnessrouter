@@ -18,7 +18,7 @@ from fastapi.testclient import TestClient
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import server
 import branching
-from branching import BranchRestoreFailed, BranchUnavailable, restore
+from branching import BranchRestoreFailed, BranchIncomplete, BranchUnavailable, restore
 
 
 def git(where, *args):
@@ -104,7 +104,7 @@ def test_a_gitlink_is_not_silently_dropped(history, tmp_path):
     git(source, "update-index", "--add", "--cacheinfo", f"160000,{first},submodule")
     git(source, "commit", "-qm", "gitlink")
     current = git(source, "rev-parse", "HEAD")
-    with pytest.raises(BranchUnavailable):
+    with pytest.raises(BranchIncomplete):
         restore(checkpoint(source, tmp_path / "checkpoint.tgz"), tmp_path / "branch", current, current, tmp_path)
 
 

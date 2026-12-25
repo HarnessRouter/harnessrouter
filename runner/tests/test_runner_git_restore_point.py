@@ -259,6 +259,10 @@ def test_a_branch_from_a_point_that_left_a_folder_out_is_refused_and_from_the_ne
     assert r.json()["detail"] == "branch_incomplete"
     assert not os.path.exists(os.path.join(server.WORKSPACE_ROOT, "b1"))
     assert branch("b2", whole).json()["branched"] is True              # the point before it
+    git(app, "add", "-A")
+    git(app, "commit", "-qm", "first")
+    r = branch("b4", task.checkpoint())                                # a commit there doesn't bring its files in
+    assert (r.status_code, r.json()["detail"]) == (409, "branch_incomplete")
     for p in app.rglob("*"):
         p.chmod(0o700)
     server.shutil.rmtree(app)

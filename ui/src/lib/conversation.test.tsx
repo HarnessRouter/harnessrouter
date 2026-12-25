@@ -174,13 +174,13 @@ describe('a branch the server would not make', () => {
     expect(lastText()).not.toMatch(/checkpoint|response/i);
     expect((api.msgs[api.msgs.length - 1] as AsstMsg).status).toBe('failed');
   });
-  test('a folder without a commit is named, with what to do, never to try the same reply again', async () => {
+  test('a folder that is a repository is named, with what to do, never to try the same reply again', async () => {
     // the sentence as gateway/app.py has it (_BRANCH_INCOMPLETE)
-    refuse(409, 'branch_unavailable', "This point can't be branched: a folder in it is a repository without a commit. "
-      + 'Make a first commit there, then branch from a later response.');
+    refuse(409, 'branch_unavailable', "This point can't be branched: a folder in it is a Git repository of its own. "
+      + 'Branch from a response before that folder was made.');
     await render(<Conv sid={null} />);
     await act(async () => { await api.send('Try another way', [], { branchFrom: 'r2' }); });
-    expect(lastText()).toContain(C.BRANCH_NEEDS_COMMIT);
+    expect(lastText()).toContain(C.BRANCH_OWN_REPOSITORY);
     expect(lastText()).not.toMatch(/point|response|try again/i);
   });
   test('the task it goes on from out of reach (404) says so', async () => {
