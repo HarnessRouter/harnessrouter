@@ -713,6 +713,20 @@ describe('a page opened in the middle of an answer', () => {
         await ended(sid, 4, 9);
       });
     });
+    test('the first turn of an empty task, its count begun without response.created: each word once, and the record’s answer once it has ended', async () => {
+      const sid = sidNew();
+      mockChat.load.mockResolvedValue(record([]));
+      await render(<><Bus harness="h1" /><Conv sid={sid} /></>);
+      expect(lastA(sid)).toBeUndefined();
+      await send(sid, { type: 'harness.turn.started', user_text: 'first' });
+      const evs = count('m1', 1, 5);
+      for (const [i, e] of evs.entries()) { await send(sid, e); expect(words(sid)).toEqual(upTo(Math.max(0, i - 1))); }
+      mockChat.load.mockResolvedValue(whole(7));              // 6 and 7 did not reach this page
+      await end(sid, 9);
+      await tick(2500);
+      expect(words(sid)).toEqual(upTo(7));
+      expect(C.getConvState(sid).msgs.filter((m) => m.role === 'assistant')).toHaveLength(1);
+    });
     test('the page is opened after it, and the feed has the new count alone', async () => {
       const { sid, give } = await open();
       await give(running(8));
