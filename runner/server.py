@@ -2841,7 +2841,9 @@ def _git_keep(ws: str, message: str) -> str:
     """Commit the workspace as it stands: the commit's id, or "" when git could not take everything in, because the commit
     then on HEAD lacks what is new. A repository without a commit is left out by its path; it is recorded once it has one.
     Never raises: a checkpoint keeps the files whatever git says."""
-    step, said = "add", ""
+    from branching import LEFT_OUT
+
+    step, said, note = "add", "", []
     try:
         r = _git(ws, *_GIT_ADD_ALL, raw=True)
         if r.returncode:
@@ -2849,10 +2851,11 @@ def _git_keep(ws: str, message: str) -> str:
             if left:
                 print(f"[git] {len(left)} folder(s) left out, each a repository without a commit "
                       f"({_git_keep_counted('left out', len(left))} since the start)", flush=True)
+                note = ["-m", f"{LEFT_OUT}: {len(left)}"]      # on the commit itself, for a branch from it
                 paths = [*(a.encode() for a in _GIT_ADD_ALL[3:]), *(b":(exclude,top,literal)" + p for p in left)]
                 r = _git(ws, "add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul", stdin=b"\0".join(paths), raw=True)
         if not r.returncode:
-            step, r = "commit", _git(ws, "commit", "-q", "-m", message, "--allow-empty", raw=True)
+            step, r = "commit", _git(ws, "commit", "-q", "-m", message, *note, "--allow-empty", raw=True)
         if not r.returncode:
             step = "rev-parse"
             r = _git(ws, "rev-parse", "HEAD")
@@ -22862,7 +22865,7 @@ async def _hydrate_branch(request: Request, identifier: str) -> dict:
     under HR_SANDBOX_PER_SESSION, holds whatever the last session left there, and refusing it
     refused every branch on such a sandbox. A failure empties the target again and removes it only
     where it is a per-session folder: the workspace root is never removed."""
-    from branching import BranchRestoreFailed, BranchUnavailable, restore
+    from branching import BranchIncomplete, BranchRestoreFailed, BranchUnavailable, restore
 
     selected = request.query_params.get("branch_commit", "")
     latest = request.query_params.get("branch_head", "")
@@ -22943,6 +22946,8 @@ async def _hydrate_branch(request: Request, identifier: str) -> dict:
             json.dump({"commit": selected, "head": latest, "sha": branch_sha}, output)
         complete = True
         return {"ok": True, "restored": True, "branched": True}
+    except BranchIncomplete as error:
+        raise HTTPException(409, "branch_incomplete") from error
     except BranchUnavailable as error:
         raise HTTPException(409, "branch_unavailable") from error
     except BranchRestoreFailed as error:

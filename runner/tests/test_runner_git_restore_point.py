@@ -245,3 +245,21 @@ def test_a_folder_another_user_really_owns_has_restore_points(task):
     for p in (task.ws, *task.ws.rglob("*")):
         os.chown(p, 0, 0, follow_symlinks=False)                       # for this file's own look at the commit
     assert task.held(commit)["new.txt"] == "100644"
+
+
+def test_a_branch_from_a_point_that_left_a_folder_out_is_refused_and_from_the_next_whole_one_made(task):
+    def branch(name: str, commit: str):
+        archive = task.client.get(f"/checkpoint?identifier={SID}&commit=0").content
+        return task.client.post(f"/hydrate?identifier={name}&branch_commit={commit}&branch_head=", content=archive)
+    whole = task.checkpoint()
+    app = nested(task.ws / "app")
+    lacking = task.checkpoint()
+    r = branch("b1", lacking)
+    assert r.status_code == 409, r.text
+    assert r.json()["detail"] == "branch_incomplete"
+    assert not os.path.exists(os.path.join(server.WORKSPACE_ROOT, "b1"))
+    assert branch("b2", whole).json()["branched"] is True              # the point before it
+    for p in app.rglob("*"):
+        p.chmod(0o700)
+    server.shutil.rmtree(app)
+    assert branch("b3", task.checkpoint()).json()["branched"] is True  # and the one after

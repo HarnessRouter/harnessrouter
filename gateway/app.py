@@ -13747,6 +13747,11 @@ async def _branch_prepare(info: dict, target: str, org: str, member: str, backen
         raise uhp_error(503, "server_error", "The branch could not be prepared. Try again.") from error
 
 
+# A point whose commit lacks a folder of the task's, a repository without a commit (the runner's branch_incomplete).
+_BRANCH_INCOMPLETE = ("This point can't be branched: a folder in it is a repository without a commit. "
+                      "Make a first commit there, then try again.")
+
+
 def _runner_said(response: httpx.Response, key: str):
     try:
         body = response.json()
@@ -13808,7 +13813,8 @@ async def _branch_prepare_inner(info: dict, target: str, org: str, member: str, 
             try:
                 response = await _hydrate_relay(target, params, source_sid=source_sid)
                 if response.status_code == 409:
-                    raise uhp_error(409, "branch_unavailable", "The committed files cannot be restored.")
+                    raise uhp_error(409, "branch_unavailable", _BRANCH_INCOMPLETE if _runner_said(response, "detail")
+                                    == "branch_incomplete" else "The committed files cannot be restored.")
                 if response.status_code < 400:
                     break
                 if _runner_said(response, "detail") == "branch_restore_failed":
