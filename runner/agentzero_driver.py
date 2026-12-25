@@ -648,7 +648,9 @@ def bound_pictures(history, images) -> None:
                 if not why:
                     continue
                 to_model, to_person = PICTURES_OUT[why]
-                message.set_summary(to_model.format(n=max_embeds))
+                # what a tool wrote beside its picture stays: only the picture is taken out of the message
+                beside = [str(p.get("text") or "") for p in message.content["raw_content"] if isinstance(p, dict) and p.get("type") == "text"]
+                message.set_summary("\n\n".join([*filter(str.strip, beside), to_model.format(n=max_embeds)]))
                 removed += len(urls)
                 if why not in told:
                     told.add(why)

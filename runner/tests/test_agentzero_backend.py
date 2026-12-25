@@ -541,6 +541,22 @@ def test_five_pictures_of_ten_mb_keep_the_newest_two_and_both_sides_are_told(tmp
     assert _notices(capsys) == [to_person]                            # said once a turn, not at every call
 
 
+@pytest.mark.parametrize("why", ["count", "size", "refused", "none"])
+def test_text_beside_a_picture_stays_when_the_picture_goes(tmp_path, capsys, out, why):
+    """One of Agent Zero's own tools (computer_use_remote) writes its answer and its screenshot into one message, and there
+    only; a picture that vision_load or an MCP tool adds has a message of its own, and what a person wrote is never beside one."""
+    h, (picture, newer) = _bounded(tmp_path, *([20 * MB] * 2 if why == "size" else [10] * 2))
+    pic = picture.content["raw_content"][0]
+    picture.content["raw_content"] = [{"type": "text", "text": "Clicked Save."}, pic, {"type": "text", "text": ""},
+                                      {"type": "text", "text": "The dialog closed."}]
+    if why == "refused":
+        h.remove_all_embeds()
+    else:
+        h.trim_embeds({"count": 1, "size": 10, "none": 0}[why])
+    assert picture.summary == "Clicked Save.\n\nThe dialog closed.\n\n" + _said(why, 1 if why == "count" else 10)[0]
+    assert newer.summary == ("" if why in ("count", "size") else _said(why)[0])
+
+
 def test_what_goes_out_fits_a_model_call_with_room_for_the_text(tmp_path, capsys, out):
     import server
     assert drv.PICTURES_MAX + 4 * MB <= server._RELAY_MAX_BODY
