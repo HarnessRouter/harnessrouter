@@ -88,7 +88,7 @@ test.each(['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'])('the rel
   await signOut(c, one);
   gateway.mockClear();
   const res = await call();
-  expect([res.status, method === 'HEAD' ? '' : await res.text()]).toEqual([401, method === 'HEAD' ? '' : '{"detail":"sign in to continue"}']);
+  expect([res.status, method === 'HEAD' ? '' : await res.text()]).toEqual([401, method === 'HEAD' ? '' : '{"detail":"Sign in to continue."}']);
   expect(gateway).not.toHaveBeenCalled();
 });
 
