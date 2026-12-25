@@ -2791,13 +2791,11 @@ class Service:
         None when there was nothing to meter, or 409 while the call's mint commit holds its claim. `v` may be
         the session's record rather than the call's: the call it names is the one settled."""
         if v and reason == "deleted":
-            # the session, or a call on it, being placed now: ended as soon as it is named, or, live since `v` was read,
-            # read again and ended below
+            # a call is being placed on the session now: ended as soon as it is named, or, live since `v` was read, read again
+            # and ended below (a call deleted by its own id is settled under its own claim, below)
             kept = True
             if str(v.get("kind")) != KIND and str(v.get("backend")) == KIND:
                 kept = await self.hang_up_placing(sid)
-            elif str(v.get("kind")) == KIND and str(v.get("status")) == "minting":
-                kept = await self.hang_up_placing(str(v.get("session_id") or sid))
             if not kept:
                 try:
                     v = await self.ports.get(sid) or v
