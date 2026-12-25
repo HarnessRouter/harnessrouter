@@ -330,10 +330,11 @@ def test_the_fake_refuses_what_cloud_refuses():
     assert c.handle(httpx.Request("GET", f"{HOSTED}/v1/models")).status_code == 401
 
 
-def test_every_field_a_deploy_sends_is_one_cloud_takes(api, cloud):
+def test_every_field_a_deploy_sends_is_one_cloud_takes(api, cloud, monkeypatch):
     """A setup with something in every field the deploy sends: Cloud's own body rule takes all of it.
     Cloud refuses a field it does not have (422 unknown_field), so a field added to the deploy body
     without Cloud having it first fails here."""
+    monkeypatch.setattr("socket.gethostname", lambda: "a-machine-of-mine")
     target = _destination(api, cloud)
     r = api.post("/v1/harnesses", json={
         "name": "Full", "base": "claude-code", "default_model": "claude-sonnet-5.5", "system_prompt": "Do the work.",
@@ -347,6 +348,7 @@ def test_every_field_a_deploy_sends_is_one_cloud_takes(api, cloud):
     sent = cloud.harnesses[up.json()["remote_id"]]
     assert sent["max_step"] == 40 and sent["timeout_seconds"] == 600 and sent["reasoning_effort"] == "high"
     assert sent["skills"][0]["files"][0]["path"] == "SKILL.md" and sent["source"] == "selfhost"
+    assert sent.get("source_instance") is None and "a-machine-of-mine" not in json.dumps(sent)      # the copy never names the machine
 
 
 def test_a_model_cloud_does_not_offer_on_the_base_is_named_with_what_it_does(api, cloud):
