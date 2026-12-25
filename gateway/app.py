@@ -12367,6 +12367,61 @@ _BARE_MODELS = {"", "claude", "codex", "anthropic", "bedrock", "openai", "hermes
 #   OpenRouter -> 404 "No endpoints found that support image input"
 # The same request without the image answered on both.
 _TEXT_ONLY_INPUT = {"qwen3.7-max", "glm-5.3", "nemotron-3.5-lightning", "nemotron-3-super"}
+# The models that take pictures, each with the page of its maker (or of the host that serves it) that says so: read from
+# the providers' own model lists. A model that is not here is not known to take one. Read by agentzero, which hands a
+# picture to the model only on a yes (vision_load); the other bases keep _TEXT_ONLY_INPUT above. A new model's row comes
+# with its page: {m} is its id and {v} its id after the first hyphen, dots as hyphens, as the pages spell them.
+_TAKES_PICTURES = {m: page.format(m=m, v=m.partition("-")[2].replace(".", "-")) for page, models in (
+    ("https://platform.claude.com/docs/en/models/{v}/overview",
+     ("claude-fable-5.2", "claude-fable-5.1", "claude-fable-5", "claude-opus-5.6", "claude-opus-5.5", "claude-opus-5",
+      "claude-opus-4.8", "claude-opus-4.7", "claude-sonnet-5.6", "claude-sonnet-5.5", "claude-sonnet-5",
+      "claude-sonnet-4.6", "claude-haiku-5.5", "claude-haiku-4.5",
+      # and as the maker spells them
+      "claude-fable-5-2", "claude-fable-5-1", "claude-opus-5-6", "claude-opus-5-5", "claude-opus-4-8", "claude-opus-4-7",
+      "claude-sonnet-5-6", "claude-sonnet-5-5", "claude-sonnet-4-6", "claude-haiku-5-5", "claude-haiku-4-5")),
+    ("https://developers.openai.com/api/docs/models/{m}",
+     ("gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-astra", "gpt-6-sol",
+      "gpt-6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5", "gpt-5.4", "gpt-5.4-mini",
+      "gpt-5.3-codex", "gpt-5.2")),
+    ("https://aistudio.google.com/docs/models/{m}",
+     ("gemini-4-carbon", "gemini-4-hydrogen", "gemini-4-neon", "gemini-helium", "gemini-3.8-flash", "gemini-3.7-flash",
+      "gemini-3.6-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.1-pro-preview", "gemini-3.1-flash-lite",
+      "gemini-3-flash-preview")),
+    ("https://docs.grok.com/developers/models/{m}", ("grok-4.7", "grok-4.6", "grok-4.5", "grok-4.3", "grok-4.20")),
+    ("https://dev.meta.ai/docs/models",
+     ("muse-wonder-1.0", "muse-spark-1.3", "muse-spark-1.2", "muse-spark-1.1", "muse-ember-1.1", "muse-ember-1.0",
+      "muse-glimmer-1.5")),
+    ("https://huggingface.co/meta-models/Muse-Glimmer-30B", ("muse-glimmer-30b",)),
+    ("https://huggingface.co/meta-llama/Llama-4-Maverick-17B-128E-Instruct", ("llama-4-maverick",)),
+    ("https://api-docs.deepseek.com/updates", ("deepseek-v4.1-flash-1214", "deepseek-v4.1-flash")),
+    ("https://platform.kimi.ai/docs/guide/use-kimi-vision-model", ("kimi-k3.1-pro", "kimi-k3")),
+    ("https://huggingface.co/moonshotai/Kimi-K2.7-Code", ("kimi-k2.7-code",)),
+    ("https://docs.z.ai/guides/llm/glm-5.4", ("glm-5.4",)),
+    ("https://docs.z.ai/guides/vlm/glm-5.3-flash", ("glm-5.3-flash", "glm-5.3-flashx")),
+    ("https://www.alibabacloud.com/help/en/model-studio/{m}", ("qwen4-max", "qwen4-35b-a3b")),
+    ("https://www.alibabacloud.com/help/en/model-studio/qwen3-8-max", ("qwen3.8-max",)),
+    ("https://www.alibabacloud.com/help/en/model-studio/qwen3-8-flash", ("qwen3.8-flash",)),
+    ("https://www.alibabacloud.com/help/en/model-studio/qwen3-8-omni-flash", ("qwen3.8-omni-flash",)),
+    ("https://www.alibabacloud.com/help/en/model-studio/qwen3-7-plus", ("qwen3.7-plus",)),
+    ("https://huggingface.co/Qwen/Qwen3.8-27B", ("qwen3.8-27b",)),
+    ("https://mistral.ai/news/mistral-large-4/", ("mistral-large-4",)),
+    ("https://mistral.ai/news/mistral-5/", ("mistral-5-flash", "mistral-5-nano")),
+    ("https://docs.mistral.ai/models/model-cards/mistral-medium-3-5-26-04", ("mistral-medium-3.5",)),
+    ("https://docs.byteplus.com/en/docs/modelark/model-list", ("seed-2.1-turbo", "seed-2.0-lite", "seed-2.0-mini")),
+    ("https://platform.stepfun.ai/docs/en/guides/models/{m}", ("step-5", "step-5-preview", "step-3.7-flash")),
+    ("https://huggingface.co/tencent/Hy4", ("hunyuan-4",)),
+    ("https://huggingface.co/tencent/Hy4-flash", ("hunyuan-4-flash",)),
+    ("https://mimo.mi.com/docs/en-US/quick-start/usage-guide/multimodal-understanding/image-understanding",
+     ("mimo-v2.6-pro", "mimo-v2.6-flash")),
+) for m in models}
+
+
+def _sees_pictures(backend: str, model: str) -> bool:
+    """Whether a turn's harness may put a picture before its model: the runner's `vision`."""
+    model = model.strip().lower()
+    return model in _TAKES_PICTURES if backend == "agentzero" else model not in _TEXT_ONLY_INPUT
+
+
 # Union of BOTH tables' values — a dict merge would drop the bedrock ids (shared keys, anthropic
 # values win), silently rejecting the us.anthropic.* ids this set exists to allow.
 _PROVIDER_CLAUDE_IDS = {v.lower() for v in [*_BEDROCK_CLAUDE.values(), *_ANTHROPIC_CLAUDE.values()]}
@@ -14282,8 +14337,8 @@ async def _resp_execute(translator: _RespTranslator, *, org: str, member: str, s
                 "idempotency_key": f"{translator.resp_id}:{name}",
                 # token-level streaming (claude): runner adds --include-partial-messages + emits deltas
                 "partial_messages": bool(partial_messages),
-                # pi, dsh, omp, fast-agent: whether this model's channel takes image input (see _TEXT_ONLY_INPUT)
-                "vision": model_req.strip().lower() not in _TEXT_ONLY_INPUT,
+                # pi, dsh, omp, fast-agent, agentzero: whether this model takes image input (_sees_pictures)
+                "vision": _sees_pictures(conn.get("backend", backend), model_req),
                 # hermes: which integration answers its image questions (vision_analyze, browser
                 # tools), resolved across the instance like image generation, so the capability
                 # does not depend on the model chosen to write with. See _vision_auth.
