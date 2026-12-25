@@ -32,7 +32,7 @@ function fmtBytes(n?: number): string {
 }
 
 export default function SharePage() {
-  const params = useParams<{ token: string }>();
+  const params = useParams<{ token: string }>()!;
   const token = params.token || '';
   const [meta, setMeta] = useState<ShareMeta | null>(null);
   const [turns, setTurns] = useState<ShareTurn[] | null>(null);

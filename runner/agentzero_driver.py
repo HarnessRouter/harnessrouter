@@ -189,14 +189,17 @@ def mcp_config(servers: list[dict] | None, tools_disabled: list[str] | None = No
 PROVIDER_TIMEOUT = int(os.environ.get("HR_AGENTZERO_TIMEOUT", "300") or 300)
 
 
-def presets(model: str, base_url: str, timeout: int | None = None) -> list[dict]:
+def presets(model: str, base_url: str, timeout: int | None = None, vision: bool = False) -> list[dict]:
     """The one preset every turn runs on: main and utility model both the turn's model, through the
     relay. Provider `other` is Agent Zero's "Other OpenAI compatible" (litellm's openai provider with
     an api_base), so the id reaches the provider as written. The embedding slot names Agent Zero's
     default and is never called: its only consumer, the memory plugin, is off.
 
     Written on every turn, so a model switch is a new file and not a frozen agent: Agent Zero
-    resolves the model from this file at call time (_model_config), and the chat stores no model."""
+    resolves the model from this file at call time (_model_config), and the chat stores no model.
+
+    `vision` is whether the turn's model takes pictures, as the gateway knows it. Off, Agent Zero takes every picture out of
+    what it sends, an earlier turn's too, so a conversation that has one goes on with a model that takes none."""
     timeout = timeout or PROVIDER_TIMEOUT
     slot = {"provider": "other", "name": model, "api_base": base_url,
             "kwargs": {"timeout": timeout, "stream_timeout": timeout,
@@ -206,7 +209,7 @@ def presets(model: str, base_url: str, timeout: int | None = None) -> list[dict]
                        # timeout against an endpoint that never answers: 110 s before the reason.
                        "max_retries": 0, "a0_retry_attempts": 1}}
     return [{"name": "Default",
-             "chat": {**slot, "ctx_length": 128000, "ctx_history": 0.7, "vision": False},
+             "chat": {**slot, "ctx_length": 128000, "ctx_history": 0.7, "vision": vision},
              "utility": {**slot, "ctx_length": 128000, "ctx_input": 0.7},
              "embedding": {"provider": "huggingface",
                            "name": "sentence-transformers/all-MiniLM-L6-v2",
@@ -298,7 +301,8 @@ def write_config(base: pathlib.Path, job: dict, src: pathlib.Path) -> None:
     # JSON is YAML, and Agent Zero reads this file with its YAML loader; written as JSON so this
     # module needs nothing beyond the standard library outside Agent Zero's venv.
     write_atomic(plug / "_model_config" / "presets.yaml",
-        json.dumps(presets(job["model"], job["base_url"], job.get("provider_timeout")), indent=1))
+        json.dumps(presets(job["model"], job["base_url"], job.get("provider_timeout"),
+                           vision=job.get("vision") is True), indent=1))
     for p in DISABLED_PLUGINS:
         (plug / p).mkdir(parents=True, exist_ok=True)
         write_atomic(plug / p / ".toggle-0", "")
@@ -559,11 +563,145 @@ def _mcp_down() -> list[dict]:
         return []
 
 
+NO_PICTURES = ("No picture was loaded: the model of this turn takes no pictures. Work from what a program can read out of the "
+               "file, and say that you have not seen it.")
+
+
+def withhold_vision_load(agent_class, response_class) -> None:
+    """vision_load says what is so where the model takes no pictures. Its prompt isn't offered there and Agent Zero sends no
+    picture, but a model that calls the tool all the same was told "Loaded images" and answered as if it had seen them.
+    The tool policy can't withhold it (helpers/tool_policy.py, NON_CONFIGURABLE_TOOLS); every way to a tool, a subordinate's
+    and `parallel`'s too, is get_tool."""
+    get_tool = agent_class.get_tool
+
+    async def execute(**_kwargs):
+        return response_class(message=NO_PICTURES, break_loop=False)
+
+    def get(self, name, *args, **kwargs):
+        tool = get_tool(self, name, *args, **kwargs)
+        if name == "vision_load":
+            tool.images_dict, tool.execute = {}, execute      # images_dict: what after_execution would attach
+        return tool
+
+    agent_class.get_tool = get
+
+
+# Agent Zero sends every picture of its history with every call, as base64. All of them together stay within this, the
+# newest kept, so that they and the conversation's text fit the 32 MB the runner's relay takes (server._RELAY_MAX_BODY).
+PICTURES_MAX = 28 * 1024 * 1024
+# why a picture is taken out -> what the model reads in its place, and what the person is told once a turn
+PICTURES_OUT = {
+    "count": ("Pictures from this point are not shown any more: a request carries the newest {n}. Load the one you need again "
+              "with vision_load.",
+              "The model no longer sees some earlier pictures of this conversation: a request carries the newest {n}."),
+    "size": ("Pictures from this point are not shown: together with the newer ones they are too large for one request. Load what "
+             "you need again with vision_load, fewer at a time or as smaller copies.",
+             "The model does not see some pictures of this conversation: together they are too large for one request."),
+    "refused": ("Pictures from this point are not shown: the model's provider refused the request that carried them. You have not "
+                "seen them unless you described them before; say so if the task needs them, or load a smaller copy.",
+                "The model's provider refused a request that carried this conversation's pictures, so the reply was written "
+                "without them."),
+    "none": ("Pictures from this point are not shown: the model of this turn takes no pictures.",
+             "The model of this turn takes no pictures, so it does not see the ones from earlier in this conversation."),
+}
+
+
+def bound_pictures(history, images) -> None:
+    """Which of a conversation's pictures the next call carries, and a sentence wherever one is taken out. Agent Zero's own
+    count (max_embeds) leaves only "embedded data removed" to the model and nothing to the person, and it knows no size: ten
+    large pictures were refused for theirs, all of them taken out, and the turn answered as if it had seen them. It counts
+    from History.output (max_embeds, 0 for a model that takes no pictures) and, after a refusal, remove_all_embeds."""
+    told: set[str] = set()
+
+    def pictures(message) -> list[str]:
+        content = message.content
+        parts = content.get("raw_content") if isinstance(content, dict) and not message.summary else None
+        return [str((p.get("image_url") or {}).get("url") or "") if isinstance(p.get("image_url"), dict) else str(p.get("image_url") or "")
+                for p in parts if isinstance(p, dict) and p.get("type") == "image_url"] if isinstance(parts, list) else []
+
+    def newest_first(record):
+        inner = getattr(record, "messages", None) or getattr(record, "records", None)
+        if inner is None:
+            yield record
+        elif not record.summary:                        # a summarized stretch sends its summary alone
+            for r in reversed(inner):
+                yield from newest_first(r)
+
+    def sent_size(url: str) -> int:
+        if url.startswith("data:"):
+            return len(url)
+        try:
+            return (images.resolve_ref(url).stat().st_size + 2) // 3 * 4
+        except OSError:
+            return 0
+
+    def trim(self, max_embeds: int, refused: bool = False) -> int:
+        count = size = removed = 0
+        for record in reversed(self.bulks + self.topics + [self.current]):
+            for message in newest_first(record):
+                urls = pictures(message)
+                if not urls:
+                    continue
+                count, size = count + len(urls), size + sum(map(sent_size, urls))
+                why = ("refused" if refused else "none" if max_embeds == 0 else
+                       "count" if 0 < max_embeds < count else "size" if size > PICTURES_MAX else "")
+                if not why:
+                    continue
+                to_model, to_person = PICTURES_OUT[why]
+                # what a tool wrote beside its picture stays: only the picture is taken out of the message
+                beside = [str(p.get("text") or "") for p in message.content["raw_content"] if isinstance(p, dict) and p.get("type") == "text"]
+                message.set_summary("\n\n".join([*filter(str.strip, beside), to_model.format(n=max_embeds)]))
+                removed += len(urls)
+                if why not in told:
+                    told.add(why)
+                    _emit("notice", {"text": to_person.format(n=max_embeds)})
+        return removed
+
+    history.History.trim_embeds = trim
+    history.History.remove_all_embeds = lambda self: trim(self, 0, refused=True)
+
+
+def say_what_was_not_loaded(agent_class, too_large) -> None:
+    """vision_load passes over a file above Agent Zero's own size for one picture and answers "No images processed"; it names
+    the file and the size here."""
+    get_tool = agent_class.get_tool
+
+    def get(self, name, *args, **kwargs):
+        tool = get_tool(self, name, *args, **kwargs)
+        if name == "vision_load":
+            store, execute, over = tool._store_local_image, tool.execute, []
+
+            def keep(path, **kw):
+                try:
+                    return store(path, **kw)
+                except too_large as e:
+                    over.append(f"{path} ({e.size / 1048576:.0f} MB, at most {e.limit // 1048576} MB)")
+                    raise
+
+            async def run(**kw):
+                over.clear()
+                response = await execute(**kw)
+                if over:
+                    response.message += "\n\nNot loaded, too large: " + ", ".join(over) + ". Save a smaller copy and load that."
+                return response
+            tool._store_local_image, tool.execute = keep, run
+        return tool
+
+    agent_class.get_tool = get
+
+
 async def _run(job: dict) -> int:
     import initialize
-    from agent import AgentContext, AgentContextType, UserMessage
-    from helpers import persist_chat
+    from agent import Agent, AgentContext, AgentContextType, UserMessage
+    from helpers import history, images, persist_chat
 
+    bound_pictures(history, images)
+    if job.get("vision") is not True:
+        from helpers.tool import Response
+        withhold_vision_load(Agent, Response)
+    else:
+        from helpers.media_artifacts import ArtifactTooLarge
+        say_what_was_not_loaded(Agent, ArtifactTooLarge)
     initialize.initialize_migration()
     from helpers import settings as a0_settings
     from helpers.mcp_handler import initialize_mcp

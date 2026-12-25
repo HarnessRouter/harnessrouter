@@ -79,6 +79,7 @@ import struct
 import collections
 import threading
 import time
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -2682,7 +2683,8 @@ CHECKPOINT_EXCLUDE = [*(f"./{c}" for c in _REBUILT_CACHES),
                       "./.harness/home/.grok/bundled",
                       "./.harness/home/.grok/downloads"]
 _GIT_ENV = {"GIT_AUTHOR_NAME": "harness", "GIT_AUTHOR_EMAIL": "harness@agentstudio.local",
-            "GIT_COMMITTER_NAME": "harness", "GIT_COMMITTER_EMAIL": "harness@agentstudio.local"}
+            "GIT_COMMITTER_NAME": "harness", "GIT_COMMITTER_EMAIL": "harness@agentstudio.local",
+            "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"}
 CLAUDE_DEFAULT_MODEL = os.environ.get("CLAUDE_DEFAULT_MODEL", "claude-sonnet-5.5")
 CODEX_DEFAULT_MODEL = os.environ.get("CODEX_DEFAULT_MODEL", "gpt-6.1-sol")
 # Hermes default (the gateway maps friendly names to provider ids before the /turn call).
@@ -2748,27 +2750,127 @@ def _ver(cmd: list[str]) -> str:
 # (or a process of the agent's still running, reading /proc/<git>/environ) had the internal key, and with it
 # every session and every key on the box (2026-11-02).
 # safe.bareRepository=explicit: the runner's git reads a repository only where it expects one, in the workspace's .git.
-_GIT_SAFE = ("-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "safe.bareRepository=explicit")
+# The runner's git goes by the repository's own settings: no user or system configuration (_GIT_ENV), no attributes file
+# beside the tree's .gitattributes, and no GIT_* variable the runner was started with (_git).
+_GIT_SAFE = ("-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "core.attributesFile=/dev/null",
+             "-c", "safe.bareRepository=explicit")
+
+
+# What a call answers when the repository's settings could not be read clean: git isn't started, and every caller reads it as
+# a git that failed. The files are kept all the same (the checkpoint's archive is tar's), and the produced list's cursor stays.
+_GIT_NOT_RUN = "git was not run: the repository's settings could not be read clean."
+_GIT_NOT_RUN_COUNT = 0
+
+
+def _git_plain(ws: str) -> bool:
+    """_sanitize_workspace_git, and whether it could: when it could not, no git runs in this workspace."""
+    global _GIT_NOT_RUN_COUNT
+    try:
+        _sanitize_workspace_git(ws)
+        return True
+    except OSError as e:
+        with _GIT_RUNNING_LOCK:
+            _GIT_NOT_RUN_COUNT += 1
+            n = _GIT_NOT_RUN_COUNT
+        print(f"[git] not run, the repository's settings could not be read clean: {type(e).__name__} ({n} since the start)",
+              flush=True)
+        return False
 
 
 def _git(ws: str, *args: str, check: bool = False, env: dict | None = None,
          stdin: str | None = None, raw: bool = False) -> subprocess.CompletedProcess:
     # The repository's settings are plain before each of the runner's own git calls (_sanitize_workspace_git).
-    try:
-        _sanitize_workspace_git(ws)
-    except OSError as e:
-        print(f"[git] the repository could not be read clean before git ran: {type(e).__name__}", flush=True)
-    genv = {**_child_env(), **_GIT_ENV, **(env or {})}
+    if not _git_plain(ws):
+        done = subprocess.CompletedProcess(["git", *args], 128, b"" if raw else "", _GIT_NOT_RUN.encode() if raw else _GIT_NOT_RUN)
+        if check:
+            done.check_returncode()
+        return done
+    genv = {k: v for k, v in _child_env().items() if not k.upper().startswith("GIT_")}
+    genv = {**genv, **_GIT_ENV, **(env or {})}
+    # Without a user per session the folder can be another user's (a mounted volume), which git refuses to read unless
+    # told of it: of this one folder, since no user configuration is read. With one, the folder is the session's own.
+    own = () if _SESSION_UIDS else ("-c", f"safe.directory={os.path.realpath(ws)}")
     with _GIT_RUNNING_LOCK:
         _GIT_RUNNING[ws] += 1
     try:
-        return subprocess.run(_in_session(["git", "-C", ws, *_GIT_SAFE, *args], ws, genv), capture_output=True,
+        return subprocess.run(_in_session(["git", "-C", ws, *_GIT_SAFE, *own, *args], ws, genv), capture_output=True,
                               text=not raw, env=genv, check=check, input=stdin)
     finally:
         with _GIT_RUNNING_LOCK:
             _GIT_RUNNING[ws] -= 1
             if not _GIT_RUNNING[ws]:
                 del _GIT_RUNNING[ws]
+
+
+# Everything of the workspace into its repository, but what its .gitignore leaves out (_git_ensure).
+_GIT_ADD_ALL = ("add", "-A", "--", ".")
+
+# Runs of _git_keep that kept nothing, and folders left out of one, since the runner started: the log's counts.
+_GIT_KEEP_COUNT = {"failed": 0, "left out": 0}
+_GIT_KEEP_WHY = (("dubious ownership", "the folder belongs to another user"), ("index.lock", "another git holds the index"),
+                 ("No space left", "the disk is full"), ("Permission denied", "a file can't be read or written"),
+                 ("was not run", "git was not run"),
+                 ("too many repositories", "too many folders are repositories"))
+
+
+# The most folders one checkpoint asks git about; each is a git of its own (_git_without_commit).
+_GIT_NESTED_MAX = 200
+
+
+def _git_keep_counted(what: str, n: int = 1) -> int:
+    with _GIT_RUNNING_LOCK:
+        _GIT_KEEP_COUNT[what] += n
+        return _GIT_KEEP_COUNT[what]
+
+
+def _git_without_commit(ws: str) -> list[bytes]:
+    """The folders of the workspace that are repositories without a commit. Git has nothing to record for one, and one is
+    enough for `add` to take in nothing at all. A folder with files the task's repository already has is none of them. Past
+    _GIT_NESTED_MAX folders none is asked about, and nothing is committed."""
+    r = _git(ws, "ls-files", "--others", "--exclude-standard", "-z", raw=True)
+    if r.returncode:
+        return []
+    found = [p for p in r.stdout.split(b"\0") if p.endswith(b"/")]
+    if len(found) > _GIT_NESTED_MAX:
+        raise RuntimeError("too many repositories in the workspace")
+    return [p.rstrip(b"/") for p in found
+            if _git(ws, "--literal-pathspecs", "add", "--dry-run", "--pathspec-from-file=-", "--pathspec-file-nul",
+                    stdin=p + b"\0", raw=True).returncode]
+
+
+def _git_keep(ws: str, message: str) -> str:
+    """Commit the workspace as it stands: the commit's id, or "" when git could not take everything in, because the commit
+    then on HEAD lacks what is new. A repository without a commit is left out by its path; it is recorded once it has one.
+    Never raises: a checkpoint keeps the files whatever git says."""
+    from branching import LEFT_OUT
+
+    step, said, note = "add", "", []
+    try:
+        r = _git(ws, *_GIT_ADD_ALL, raw=True)
+        if r.returncode:
+            left = _git_without_commit(ws)
+            if left:
+                print(f"[git] {len(left)} folder(s) left out, each a repository without a commit "
+                      f"({_git_keep_counted('left out', len(left))} since the start)", flush=True)
+                note = ["-m", f"{LEFT_OUT}: {len(left)}"]      # on the commit itself, for a branch from it
+                paths = [*(a.encode() for a in _GIT_ADD_ALL[3:]), *(b":(exclude,top,literal)" + p for p in left)]
+                r = _git(ws, "add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul", stdin=b"\0".join(paths), raw=True)
+        if not r.returncode:
+            step, r = "commit", _git(ws, "commit", "-q", "-m", message, *note, "--allow-empty", raw=True)
+        if not r.returncode:
+            step = "rev-parse"
+            r = _git(ws, "rev-parse", "HEAD")
+            head = r.stdout.strip()
+            if not r.returncode and re.fullmatch(r"[0-9a-f]{40}", head):
+                return head
+        said = r.stderr if isinstance(r.stderr, str) else r.stderr.decode(errors="replace")
+    except Exception as e:  # noqa: BLE001 (the files are kept without it)
+        said = f"{type(e).__name__}: {e}"
+    # git's words can name the workspace's files: only their kind is logged
+    why = next((w for k, w in _GIT_KEEP_WHY if k in said), "other")
+    print(f"[git] the workspace was not committed: {step} failed, {why} ({_git_keep_counted('failed')} since the start)",
+          flush=True)
+    return ""
 
 
 # Config the runner rewrites every turn and that can carry MCP credentials (see CHECKPOINT_EXCLUDE).
@@ -2809,7 +2911,8 @@ def _git_ensure(ws: str) -> None:
         _write_gitignore(gi)
     # Before the check below, and so at every hydrate: a restored .git that is not a directory is removed here and made
     # again (_sanitize_workspace_git).
-    _sanitize_workspace_git(ws)
+    if not _git_plain(ws):
+        return
     if not (p / ".git").exists():
         _git(ws, "init", "-q")
         _git(ws, "config", "user.email", _GIT_ENV["GIT_AUTHOR_EMAIL"])
@@ -3093,29 +3196,68 @@ def _adopt_into(ws: str, sub: str) -> None:
             pass
 
 
-def _write_input_files(cwd: str, files: list[dict] | None) -> list[str]:
-    """Write caller-attached input files (base64) into the workspace so the agent can read them."""
+# An attachment that is not put in the workspace (_write_input_files): the turn goes on without it, the person reads the
+# first of these in the reply, the agent the second before the message, whose own line names every file as saved.
+ATTACHMENT_NOT_PLACED_WORDS = "Not every attached file could be put in place in this task's files. The agent works without: "
+ATTACHMENT_NOT_PLACED_FOR_AGENT = "Attached, but not saved in your working directory, whatever the line after this one says: "
+
+
+def _attachment_names(names: list[str]) -> str:
+    """The files' names as a sentence can carry them: each on one line, as code, without characters that show as nothing."""
+    out = []
+    for n in names:
+        shown = "".join(c for c in " ".join(n.split()) if unicodedata.category(c)[0] != "C").replace("`", "'").strip()
+        out.append(f"`{shown}`" if shown else "a file without a name")
+    return ", ".join(dict.fromkeys(out))
+
+
+def _in_repository_folder(cwd: str, name: str, dest: pathlib.Path) -> bool:
+    """Whether an attachment's first path part is .git, in any case of letters: as it is spelled, or where it leads."""
+    spelled = os.path.normpath(name.lstrip("/")).split("/")[0]
+    return ".git" in (spelled.lower(), *(p.lower() for p in dest.relative_to(pathlib.Path(cwd).resolve()).parts[:1]))
+
+
+def _write_input_files(cwd: str, files: list[dict] | None,
+                       not_placed: list[str] | None = None) -> list[str]:
+    """Write caller-attached input files (base64) into the workspace so the agent can read them. `not_placed` is
+    given the name of each file that was left out."""
     written: list[str] = []
+    kinds: dict[str, int] = {}
+
+    def left_out(name, why: str) -> None:
+        kinds[why] = kinds.get(why, 0) + 1
+        if not_placed is not None:
+            not_placed.append(str(name or ""))
+
     for f in (files or []):
         name = (f or {}).get("filename")
         b64 = (f or {}).get("content_b64")
         if not name or b64 is None:
-            continue
-        dest = _safe_join(cwd, name)
-        if dest is None:
-            continue
-        # Never into the runner's own folder, however it is spelled (the path is resolved, so a link
-        # to it is caught too): the bases keep their sessions there, and the realtime base replays
-        # .harness/realtime/<session>/items.json as the conversation. An attachment is a workspace
-        # file, not the agent's machinery.
-        if dest.relative_to(pathlib.Path(cwd).resolve()).parts[:1] == (".harness",):
+            left_out(name, "incomplete")
             continue
         try:
+            dest = _safe_join(cwd, name)
+            if dest is None:
+                left_out(name, "outside")
+                continue
+            if _in_repository_folder(cwd, name, dest):    # the task's own repository is not a place for an attachment
+                left_out(name, "repository")
+                continue
+            # Never into the runner's own folder, however it is spelled (the path is resolved, so a link
+            # to it is caught too): the bases keep their sessions there, and the realtime base replays
+            # .harness/realtime/<session>/items.json as the conversation. An attachment is a workspace
+            # file, not the agent's machinery.
+            if dest.relative_to(pathlib.Path(cwd).resolve()).parts[:1] == (".harness",):
+                left_out(name, "runner")
+                continue
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_bytes(base64.b64decode(b64))
             written.append(name)
-        except Exception:  # noqa: BLE001
-            continue
+        except Exception as e:  # noqa: BLE001 — left out, said (not_placed) and counted; the turn goes on
+            left_out(name, type(e).__name__)
+    if kinds:
+        print(f"[attachments] {sum(kinds.values())} attached file(s) not put in the workspace: "
+              + " ".join(f"{k}={n}" for k, n in sorted(kinds.items())), flush=True)
     return written
 
 
@@ -17303,7 +17445,7 @@ _AGENTZERO_SESSION = "harness"
 def _build_agentzero(provider: str, auth: Auth, model: str, prompt: str, cwd: str, env: dict,
                      resume_session_id: str | None = None, mcp_servers: list[dict] | None = None,
                      tools_disabled: list[str] | None = None,
-                     max_turns: int | None = None) -> list[str]:
+                     max_turns: int | None = None, vision: bool = False) -> list[str]:
     """Agent Zero v2.13, one turn: the job rides the environment as JSON (HR_AGENTZERO_JOB), the
     driver emits NDJSON. Not argv: /proc/<pid>/cmdline is readable by every session's uid in the
     container, and the job names the relay route and each MCP server's credentials.
@@ -17322,7 +17464,7 @@ def _build_agentzero(provider: str, auth: Auth, model: str, prompt: str, cwd: st
     if not auth.base_url:
         raise HTTPException(400, "agentzero needs a base_url (none configured)")
     if auth.api_key:
-        relay_base, relay_tok = _hermes_relay_route(auth.base_url, auth.api_key)
+        relay_base, relay_tok = _hermes_relay_route(auth.base_url, auth.api_key, image_media_types=True)
         auth = auth.model_copy(update={"base_url": relay_base, "api_key": relay_tok})
     env["OTHER_API_KEY"] = auth.api_key or ""
     # The driver links the base's tmp/ to <cwd>/tmp/agentzero. It is scratch, and starts empty on every turn; anything but a
@@ -17344,6 +17486,8 @@ def _build_agentzero(provider: str, auth: Auth, model: str, prompt: str, cwd: st
                            if isinstance(s, dict) and (s.get("url") or s.get("command"))],
            # Agent Zero's loop has no step budget of its own; the driver counts model calls.
            "max_turns": max_turns,
+           # whether the turn's model takes pictures: vision_load hands it them, or says that it can't
+           "vision": bool(vision),
            "agent_doc_name": "AGENTS.md"}
     env["HR_AGENTZERO_JOB"] = json.dumps(job)
     return [AGENTZERO_PYTHON, AGENTZERO_DRIVER]
@@ -17407,6 +17551,8 @@ def _agentzero_to_claude(obj: dict, state: dict) -> list[dict]:
              "content": out if isinstance(out, str) else json.dumps(out, default=str)}]}}]
     if m == "mcp_unavailable":
         return [{"type": "system", "subtype": "mcp_unavailable", "servers": p.get("servers") or []}]
+    if m == "notice":                       # something the person should know of how the turn went (the driver's words)
+        return [{"type": "system", "subtype": "notice", "text": str(p.get("text") or "")}]
     if m == "warning":
         state.setdefault("_a0_warnings", []).append(str(p.get("text") or ""))
         return []
@@ -22763,7 +22909,7 @@ async def _hydrate_branch(request: Request, identifier: str) -> dict:
     under HR_SANDBOX_PER_SESSION, holds whatever the last session left there, and refusing it
     refused every branch on such a sandbox. A failure empties the target again and removes it only
     where it is a per-session folder: the workspace root is never removed."""
-    from branching import BranchRestoreFailed, BranchUnavailable, restore
+    from branching import BranchIncomplete, BranchRestoreFailed, BranchUnavailable, restore
 
     selected = request.query_params.get("branch_commit", "")
     latest = request.query_params.get("branch_head", "")
@@ -22824,6 +22970,7 @@ async def _hydrate_branch(request: Request, identifier: str) -> dict:
             # a folder already emptied.
             await asyncio.wait([work])
             raise
+        _sanitize_workspace_git(ws)           # as /hydrate: held only once its repository is clean
         _git_ensure(ws)
         if request.query_params.get("branch_backend") == "nanobot":
             with _fs_as(_session_uid(ws)):
@@ -22843,6 +22990,8 @@ async def _hydrate_branch(request: Request, identifier: str) -> dict:
             json.dump({"commit": selected, "head": latest, "sha": branch_sha}, output)
         complete = True
         return {"ok": True, "restored": True, "branched": True}
+    except BranchIncomplete as error:
+        raise HTTPException(409, "branch_incomplete") from error
     except BranchUnavailable as error:
         raise HTTPException(409, "branch_unavailable") from error
     except BranchRestoreFailed as error:
@@ -22892,6 +23041,7 @@ def _hydrate_restore(identifier: str, ws: str, spool_path: str, nbytes: int, sha
         if proc.returncode != 0:
             raise HTTPException(500, f"untar failed: {proc.stderr.decode(errors='replace')[:300]}")
         restored = True
+    _sanitize_workspace_git(ws)         # a restored repository that can't be read clean is no restore
     _ws_marker_set(identifier, sha if nbytes else "")
     _git_ensure(ws)
     n = sum(1 for p in ws_path.rglob("*") if ".git" not in p.parts)
@@ -23022,19 +23172,15 @@ def checkpoint(background_tasks: BackgroundTasks, identifier: str = "", commit: 
         # Not an empty archive: the gateway would keep it in place of the last good checkpoint.
         raise HTTPException(404, "This task has no folder here.")
     _git_ensure(ws)
-    if commit != "0":
-        _git(ws, "add", "-A")
-        _git(ws, "commit", "-q", "-m", f"checkpoint {int(time.time())}", "--allow-empty")
+    kept = _git_keep(ws, f"checkpoint {int(time.time())}") if commit != "0" else ""
     # Both identities are read before archiving; Git metadata that can't be read must not lose the
     # workspace. The full commit is the turn's branch point (the gateway's _branch_point_put), so it
     # is sent only for a checkpoint that committed: a mid-turn tarball is not the HEAD commit's tree.
+    # One that could not commit everything names no commit at all: HEAD is then an earlier state.
     head = full_commit = ""
     try:
-        if commit != "0":
-            full_commit = _git(ws, "rev-parse", "HEAD").stdout.strip()
-            if not re.fullmatch(r"[0-9a-f]{40}", full_commit):
-                full_commit = ""
-        head = _git(ws, "rev-parse", "--short", "HEAD").stdout.strip()
+        if kept or commit == "0":
+            full_commit, head = kept, _git(ws, "rev-parse", "--short", "HEAD").stdout.strip()
     except Exception:
         head = full_commit = ""
     excl = [f"--exclude={p}" for p in CHECKPOINT_EXCLUDE]
@@ -23214,10 +23360,8 @@ def _produced_ack(ws: str) -> str:
     ONLY after it has captured the listed files, which is the one thing that makes 'collected'
     mean collected."""
     _git_ensure(ws)
-    _git(ws, "add", "-A")
-    _git(ws, "commit", "-q", "-m", f"collected {int(time.time())}", "--allow-empty")
-    head = _git_oid(_git(ws, "rev-parse", "HEAD").stdout)
-    if head:
+    head = _git_keep(ws, f"collected {int(time.time())}")
+    if head:                    # else the cursor stays, and the files are listed again
         _git(ws, "update-ref", _COLLECTED_REF, head)
     return head
 
@@ -23832,7 +23976,7 @@ class TurnReq(BaseModel):
     metadata: dict | None = None           # systemone: {"systemone": {"script": [...]}} selects a scripted provider (a probe)
     idempotency_key: str = ""              # dedup a retried /turn: same key -> same turn, no re-exec
     partial_messages: bool = False         # claude: stream token-level deltas (--include-partial-messages)
-    vision: bool = True                    # pi, dsh, omp, fast-agent: whether the model's channel accepts image input
+    vision: bool = True                    # pi, dsh, omp, fast-agent, agentzero: whether the model's channel accepts image input
     vision_auth: dict | None = None        # hermes: {provider, model, base_url, api_key} for its image questions
     codex_appserver: bool = False          # codex: run via app-server (streams item/agentMessage/delta)
     environment: dict | None = None        # {id, slug, entry}: the project layer at /env/<slug>, read-only (environments.py)
@@ -23954,7 +24098,10 @@ def _start_turn(req: TurnReq, identifier: str = "") -> dict:
     fs_uid = _session_uid(cwd)
     with _fs_as(fs_uid):
         _remove_stale_sa_file(cwd, _ws(identifier))
-        input_files = _write_input_files(cwd, req.files)   # land caller-attached files in the workspace pre-run
+        files_not_placed: list[str] = []
+        input_files = _write_input_files(cwd, req.files, files_not_placed)   # land caller-attached files in the workspace pre-run
+        if files_not_placed:
+            req.prompt = f"[{ATTACHMENT_NOT_PLACED_FOR_AGENT}{_attachment_names(files_not_placed)}]\n\n{req.prompt or ''}"
         try:
             _collected_at_turn_start(_ws(identifier))
         except Exception as e:  # noqa: BLE001 — the cursor is collection's; a turn never waits on it
@@ -24264,7 +24411,9 @@ def _start_turn(req: TurnReq, identifier: str = "") -> dict:
             cmd = _build_agentzero(req.provider, auth, model, req.prompt, cwd, env,
                                    resume_session_id=req.resume_session_id,
                                    mcp_servers=req.mcp_servers,
-                                   tools_disabled=req.tools_disabled, max_turns=req.max_turns)
+                                   tools_disabled=req.tools_disabled, max_turns=req.max_turns,
+                                   # only where the gateway says so: a request without the field says nothing about the model
+                                   vision=req.vision and "vision" in req.model_fields_set)
         elif backend == "qoder":
             model = model or QODER_DEFAULT_MODEL
             # The agent doc becomes the remote Agent's system prompt; the skill folders _write_skills
@@ -24485,6 +24634,9 @@ def _start_turn(req: TurnReq, identifier: str = "") -> dict:
         if own_doc.get("note"):
             _turns[turn_id]["events"].append({"type": "system", "subtype": "notice", "_ts": time.time(),
                                               "text": own_doc["note"]})
+        if files_not_placed:   # an attachment was left out (_write_input_files): said, and the turn goes on
+            _turns[turn_id]["events"].append({"type": "system", "subtype": "notice", "_ts": time.time(),
+                                              "text": ATTACHMENT_NOT_PLACED_WORDS + _attachment_names(files_not_placed)})
         if key:
             _turn_by_key[dk] = turn_id
     if use_appserver:

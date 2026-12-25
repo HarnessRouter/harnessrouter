@@ -12367,6 +12367,61 @@ _BARE_MODELS = {"", "claude", "codex", "anthropic", "bedrock", "openai", "hermes
 #   OpenRouter -> 404 "No endpoints found that support image input"
 # The same request without the image answered on both.
 _TEXT_ONLY_INPUT = {"qwen3.7-max", "glm-5.3", "nemotron-3.5-lightning", "nemotron-3-super"}
+# The models that take pictures, each with the page of its maker (or of the host that serves it) that says so: read from
+# the providers' own model lists. A model that is not here is not known to take one. Read by agentzero, which hands a
+# picture to the model only on a yes (vision_load); the other bases keep _TEXT_ONLY_INPUT above. A new model's row comes
+# with its page: {m} is its id and {v} its id after the first hyphen, dots as hyphens, as the pages spell them.
+_TAKES_PICTURES = {m: page.format(m=m, v=m.partition("-")[2].replace(".", "-")) for page, models in (
+    ("https://platform.claude.com/docs/en/models/{v}/overview",
+     ("claude-fable-5.2", "claude-fable-5.1", "claude-fable-5", "claude-opus-5.6", "claude-opus-5.5", "claude-opus-5",
+      "claude-opus-4.8", "claude-opus-4.7", "claude-sonnet-5.6", "claude-sonnet-5.5", "claude-sonnet-5",
+      "claude-sonnet-4.6", "claude-haiku-5.5", "claude-haiku-4.5",
+      # and as the maker spells them
+      "claude-fable-5-2", "claude-fable-5-1", "claude-opus-5-6", "claude-opus-5-5", "claude-opus-4-8", "claude-opus-4-7",
+      "claude-sonnet-5-6", "claude-sonnet-5-5", "claude-sonnet-4-6", "claude-haiku-5-5", "claude-haiku-4-5")),
+    ("https://developers.openai.com/api/docs/models/{m}",
+     ("gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-astra", "gpt-6-sol",
+      "gpt-6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5", "gpt-5.4", "gpt-5.4-mini",
+      "gpt-5.3-codex", "gpt-5.2")),
+    ("https://aistudio.google.com/docs/models/{m}",
+     ("gemini-4-carbon", "gemini-4-hydrogen", "gemini-4-neon", "gemini-helium", "gemini-3.8-flash", "gemini-3.7-flash",
+      "gemini-3.6-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.1-pro-preview", "gemini-3.1-flash-lite",
+      "gemini-3-flash-preview")),
+    ("https://docs.grok.com/developers/models/{m}", ("grok-4.7", "grok-4.6", "grok-4.5", "grok-4.3", "grok-4.20")),
+    ("https://dev.meta.ai/docs/models",
+     ("muse-wonder-1.0", "muse-spark-1.3", "muse-spark-1.2", "muse-spark-1.1", "muse-ember-1.1", "muse-ember-1.0",
+      "muse-glimmer-1.5")),
+    ("https://huggingface.co/meta-models/Muse-Glimmer-30B", ("muse-glimmer-30b",)),
+    ("https://huggingface.co/meta-llama/Llama-4-Maverick-17B-128E-Instruct", ("llama-4-maverick",)),
+    ("https://api-docs.deepseek.com/updates", ("deepseek-v4.1-flash-1214", "deepseek-v4.1-flash")),
+    ("https://platform.kimi.ai/docs/guide/use-kimi-vision-model", ("kimi-k3.1-pro", "kimi-k3")),
+    ("https://huggingface.co/moonshotai/Kimi-K2.7-Code", ("kimi-k2.7-code",)),
+    ("https://docs.z.ai/guides/llm/glm-5.4", ("glm-5.4",)),
+    ("https://docs.z.ai/guides/vlm/glm-5.3-flash", ("glm-5.3-flash", "glm-5.3-flashx")),
+    ("https://www.alibabacloud.com/help/en/model-studio/{m}", ("qwen4-max", "qwen4-35b-a3b")),
+    ("https://www.alibabacloud.com/help/en/model-studio/qwen3-8-max", ("qwen3.8-max",)),
+    ("https://www.alibabacloud.com/help/en/model-studio/qwen3-8-flash", ("qwen3.8-flash",)),
+    ("https://www.alibabacloud.com/help/en/model-studio/qwen3-8-omni-flash", ("qwen3.8-omni-flash",)),
+    ("https://www.alibabacloud.com/help/en/model-studio/qwen3-7-plus", ("qwen3.7-plus",)),
+    ("https://huggingface.co/Qwen/Qwen3.8-27B", ("qwen3.8-27b",)),
+    ("https://mistral.ai/news/mistral-large-4/", ("mistral-large-4",)),
+    ("https://mistral.ai/news/mistral-5/", ("mistral-5-flash", "mistral-5-nano")),
+    ("https://docs.mistral.ai/models/model-cards/mistral-medium-3-5-26-04", ("mistral-medium-3.5",)),
+    ("https://docs.byteplus.com/en/docs/modelark/model-list", ("seed-2.1-turbo", "seed-2.0-lite", "seed-2.0-mini")),
+    ("https://platform.stepfun.ai/docs/en/guides/models/{m}", ("step-5", "step-5-preview", "step-3.7-flash")),
+    ("https://huggingface.co/tencent/Hy4", ("hunyuan-4",)),
+    ("https://huggingface.co/tencent/Hy4-flash", ("hunyuan-4-flash",)),
+    ("https://mimo.mi.com/docs/en-US/quick-start/usage-guide/multimodal-understanding/image-understanding",
+     ("mimo-v2.6-pro", "mimo-v2.6-flash")),
+) for m in models}
+
+
+def _sees_pictures(backend: str, model: str) -> bool:
+    """Whether a turn's harness may put a picture before its model: the runner's `vision`."""
+    model = model.strip().lower()
+    return model in _TAKES_PICTURES if backend == "agentzero" else model not in _TEXT_ONLY_INPUT
+
+
 # Union of BOTH tables' values — a dict merge would drop the bedrock ids (shared keys, anthropic
 # values win), silently rejecting the us.anthropic.* ids this set exists to allow.
 _PROVIDER_CLAUDE_IDS = {v.lower() for v in [*_BEDROCK_CLAUDE.values(), *_ANTHROPIC_CLAUDE.values()]}
@@ -13747,6 +13802,12 @@ async def _branch_prepare(info: dict, target: str, org: str, member: str, backen
         raise uhp_error(503, "server_error", "The branch could not be prepared. Try again.") from error
 
 
+# A point whose commit lacks a folder of the task's, a repository without a commit (the runner's branch_incomplete).
+# The point stays as it is, so the same response is refused again: a later one has the folder once it has a commit.
+_BRANCH_INCOMPLETE = ("This point can't be branched: a folder in it is a repository without a commit. "
+                      "Make a first commit there, then branch from a later response.")
+
+
 def _runner_said(response: httpx.Response, key: str):
     try:
         body = response.json()
@@ -13808,7 +13869,8 @@ async def _branch_prepare_inner(info: dict, target: str, org: str, member: str, 
             try:
                 response = await _hydrate_relay(target, params, source_sid=source_sid)
                 if response.status_code == 409:
-                    raise uhp_error(409, "branch_unavailable", "The committed files cannot be restored.")
+                    raise uhp_error(409, "branch_unavailable", _BRANCH_INCOMPLETE if _runner_said(response, "detail")
+                                    == "branch_incomplete" else "The committed files cannot be restored.")
                 if response.status_code < 400:
                     break
                 if _runner_said(response, "detail") == "branch_restore_failed":
@@ -14276,8 +14338,8 @@ async def _resp_execute(translator: _RespTranslator, *, org: str, member: str, s
                 "idempotency_key": f"{translator.resp_id}:{name}",
                 # token-level streaming (claude): runner adds --include-partial-messages + emits deltas
                 "partial_messages": bool(partial_messages),
-                # pi, dsh, omp, fast-agent: whether this model's channel takes image input (see _TEXT_ONLY_INPUT)
-                "vision": model_req.strip().lower() not in _TEXT_ONLY_INPUT,
+                # pi, dsh, omp, fast-agent, agentzero: whether this model takes image input (_sees_pictures)
+                "vision": _sees_pictures(conn.get("backend", backend), model_req),
                 # hermes: which integration answers its image questions (vision_analyze, browser
                 # tools), resolved across the instance like image generation, so the capability
                 # does not depend on the model chosen to write with. See _vision_auth.
@@ -15070,7 +15132,8 @@ async def retention_restore(body: RetentionRestoreBody) -> dict:
                 print(f"[memories] {iid}: restored without its memory tools: {type(e).__name__}", flush=True)
     elif kind == "uploads":
         meta = await _upload_meta(iid)
-        if not meta or not meta.get("deleted_at") or await _blob_get(f"uploads/{iid}", kb=RESP_BLOB_KB) is None:
+        if not meta or not meta.get("deleted_at") or (not _upload_is_empty(meta) and
+                                                      await _blob_get(f"uploads/{iid}", kb=RESP_BLOB_KB) is None):
             raise gone
         meta.pop("deleted_at", None)
         await _blob_put(f"uploads/{iid}.meta", json.dumps(meta).encode(), kb=RESP_BLOB_KB)
@@ -15729,7 +15792,7 @@ async def create_response(body: CreateResponseBody, request: Request):
     # uploads referenced by file_id (POST /v1/files) become inline bytes, this org's only
     await _resolve_uploads(files_in, org, principal)
     files_in = [{"filename": f["filename"], "content_b64": f["content_b64"]}
-                for f in files_in if f.get("content_b64") and f.get("filename")]
+                for f in files_in if f.get("content_b64") is not None and f.get("filename")]
     if body.instructions:
         prompt = f"{body.instructions}\n\n---\n\n{prompt}"
     if not prompt and not files_in and answer is None and resume_item is None:
@@ -17091,25 +17154,34 @@ async def upload_file(request: Request, purpose: str = Form("user_data"), file: 
         buf = bytearray()
         async for chunk in _pipe():
             buf += chunk
-        if not await BACKING.blob.put(RESP_BLOB_KB, f"uploads/{fid}", bytes(buf)):
+        # an empty file is its sidecar alone (_upload_is_empty): this store keeps no empty object
+        if buf and not await BACKING.blob.put(RESP_BLOB_KB, f"uploads/{fid}", bytes(buf)):
             raise HTTPException(502, "durable upload failed")
     # THE OWNER IS RECORDED WITH THE UPLOAD. Files §5: a file_id from another principal must
     # answer 404, never the bytes. The sidecar carried only the name and media type, so a task
     # by any org that named a file_id was handed the file (found 2026-09-20 while answering
     # #198); _resolve_uploads reads the org back and refuses a mismatch.
-    await _blob_put(f"uploads/{fid}.meta", json.dumps(
-        {"filename": file.filename, "media_type": file.content_type or "application/octet-stream",
+    kept = await _blob_put(f"uploads/{fid}.meta", json.dumps(
+        {"filename": file.filename, "media_type": file.content_type or "application/octet-stream", "bytes": nbytes,
          "org": str(principal.get("org") or ""),
          # and its workspace, which a key held to one workspace is held to (_scope_keeps): every
          # workspace of a self-hosted instance shares one organization, so the organization alone
          # kept no workspace's uploads from another's (GHSA-v5g2-v776-6jgm)
          "workspace": str(principal.get("workspace") or "")}).encode(),
         kb=RESP_BLOB_KB)
+    if not kept and not nbytes:
+        raise HTTPException(502, "durable upload failed")
     return {"id": fid, "object": "file", "bytes": nbytes, "created_at": int(time.time()),
             "filename": file.filename, "purpose": purpose}
 
 
 _UPLOAD_ID = re.compile(r"file_[0-9a-f]{32}")
+
+
+def _upload_is_empty(meta: dict) -> bool:
+    """An upload its sidecar records as 0 bytes: complete as it is, no object is looked for. A sidecar without a size (an
+    upload from before sizes were recorded, or one that could not be read) never says so."""
+    return type(meta.get("bytes")) is int and meta["bytes"] == 0
 
 
 async def _upload_meta(fid: str) -> dict | None:
@@ -17167,7 +17239,8 @@ async def _resolve_uploads(files_in: list[dict], org: str, p: dict | None = None
         gone = bool(meta.get("deleted_at"))
         # A key held to one workspace reaches only that workspace's uploads (GHSA-v5g2-v776-6jgm).
         other_ws = p is not None and not _scope_keeps(p, meta.get("workspace"))
-        data = None if (gone or other_ws or (owner and owner != org)) else await _blob_get(f"uploads/{fid}", kb=RESP_BLOB_KB)
+        data = None if (gone or other_ws or (owner and owner != org)) else b"" if _upload_is_empty(meta) \
+            else await _blob_get(f"uploads/{fid}", kb=RESP_BLOB_KB)
         if data is None:
             raise uhp_error(404, "file_not_found", f"No file with id {fid}.", "input")
         f["content_b64"] = base64.b64encode(data).decode()
@@ -23197,7 +23270,7 @@ async def media_agent_upload(request: Request) -> dict:
             "media_upload_bytes": str(int(float(sv.get("media_upload_bytes") or 0)) + int(rec["bytes"]))},
             raise_on_fail=True)
     return {"media_id": rec["media_id"], "kind": rec["kind"], "mime": rec["mime"],
-            "bytes": rec["bytes"], "width": rec["width"], "height": rec["height"]}
+            "bytes": rec["bytes"], "width": rec["width"] or None, "height": rec["height"] or None}
 
 
 # ── the app's data plane ──────────────────────────────────────────────────────────────────────
@@ -23468,7 +23541,7 @@ async def post_media_import(hid: str, eid: str, sid: str, request: Request) -> d
             raise uhp_error(503, "server_error", _MEDIA_SCENE_UNREADABLE) from e
 
     return {"media_id": rec["media_id"], "kind": rec["kind"], "mime": rec["mime"],
-            "bytes": rec["bytes"], "width": rec["width"], "height": rec["height"],
+            "bytes": rec["bytes"], "width": rec["width"] or None, "height": rec["height"] or None,
             "seconds": rec["seconds"], "element_id": element_id or None}
 
 
@@ -27508,7 +27581,7 @@ async def _memory_file_meta(org: str, file_id: str) -> dict | None:
         return None
     if str(meta.get("org") or "") not in ("", org):
         return None
-    data = await _blob_get(f"uploads/{file_id}", kb=RESP_BLOB_KB)
+    data = b"" if _upload_is_empty(meta) else await _blob_get(f"uploads/{file_id}", kb=RESP_BLOB_KB)
     if data is None:
         return None
     return {"name": str(meta.get("filename") or ""), "media_type": str(meta.get("media_type") or "application/octet-stream"),
@@ -27516,7 +27589,10 @@ async def _memory_file_meta(org: str, file_id: str) -> dict | None:
 
 
 async def _memory_file_bytes(org: str, file_id: str) -> bytes | None:
-    return await _blob_get(f"uploads/{file_id}", kb=RESP_BLOB_KB) if await _memory_file_meta(org, file_id) else None
+    meta = await _memory_file_meta(org, file_id)
+    if not meta:
+        return None
+    return await _blob_get(f"uploads/{file_id}", kb=RESP_BLOB_KB) if meta["bytes"] else b""
 
 
 async def _memory_used_by(org: str, caller: dict) -> dict[str, list[dict]]:

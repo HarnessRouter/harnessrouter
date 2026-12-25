@@ -170,7 +170,7 @@ jobs:
           "$vm/python" -c "import importlib.util as u; assert not u.find_spec('chardet'), 'chardet is in the venv'"
           "$vm/python" runner/vimax_driver.py --check
           "$vm/pip" install -q --disable-pip-version-check pytest
-          "$vm/python" -m pytest runner/tests/test_vimax_driver.py runner/tests/test_vimax_media.py runner/tests/test_vimax_tools.py runner/tests/test_vimax_revision.py runner/tests/test_vimax_skills.py -q -rs -p no:cacheprovider
+          "$vm/python" -m pytest runner/tests/test_vimax_driver.py runner/tests/test_vimax_media.py runner/tests/test_vimax_tools.py runner/tests/test_vimax_revision.py runner/tests/test_vimax_skills.py runner/tests/test_vimax_turn_record.py runner/tests/test_vimax_join_real.py -q -rs -p no:cacheprovider
 
   # The runner tests that start the real dsh, dcode, zcode, opencode, kilo, mimo, claude, qwen, gemini and hermes. The runner suite skips them where the
   # program isn't installed; the script installs each at the version pinned here, and a skipped test fails the job.

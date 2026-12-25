@@ -11,9 +11,13 @@ What was measured against the pinned v2.13 (2026-09-26/27) and is pinned here:
   the terminal is spawned with start_new_session=True — out of the group the runner kills.
 """
 import json
+import os
 import pathlib
+import subprocess
 import sys
 import tempfile
+
+import pytest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 import agentzero_driver as drv  # noqa: E402
@@ -389,6 +393,252 @@ def test_the_relay_token_rides_the_environment_and_the_key_never_does():
     assert len(cmd) == 2 and env["OTHER_API_KEY"] not in json.dumps(cmd)
     assert job["model"] == "openai/gpt-5.4" and job["base_url"].startswith("http://127.0.0.1:")
     assert job["tools_disabled"] == ["text_editor"] and job["max_turns"] == 7
+
+
+def _started(tmp_path, monkeypatch, base="https://up.example/v1", **turn):
+    """The environment and job of a turn as the runner starts it from the gateway's request."""
+    import server
+    got = {}
+    monkeypatch.setattr(server, "_SESSION_UIDS", False)
+    monkeypatch.setattr(server, "_run_turn_bg", lambda _id, cmd, env, *a, **k: got.update(env))
+    started = server._start_turn(server.TurnReq(backend="agentzero", provider="openai-api", model="m", prompt="hi", cwd=str(tmp_path / "ws"),
+                                                auth=Auth(api_key="sk-real", base_url=base), **turn), "s1")
+    server._turns.pop(started["turn_id"], None)
+    return got, json.loads(got["HR_AGENTZERO_JOB"])
+
+
+def test_a_turn_takes_pictures_where_the_gateway_says_its_model_does_and_nowhere_else(tmp_path, monkeypatch):
+    for said, vision in (({"vision": True}, True), ({"vision": False}, False), ({}, False)):
+        _, job = _started(tmp_path, monkeypatch, **said)
+        assert job["vision"] is vision, said
+        base = tmp_path / f"base{len(said)}{vision}"
+        drv.write_config(base, job, _fake_src(tmp_path / f"s{len(said)}{vision}"))
+        preset = json.loads((base / "usr/plugins/_model_config/presets.yaml").read_text())[0]
+        assert preset["chat"]["vision"] is vision and "vision" not in preset["utility"], said
+
+
+def _vision_load_says(tmp_path, vision, path="a.png"):
+    """What vision_load answers and would attach, asked where the driver has made Agent Zero ready: a stand-in with the real
+    one's names, whose own tool says that it loaded the picture."""
+    src = _fake_src(tmp_path)
+    for name, text in {
+            "helpers/__init__.py": "", "helpers/files.py": "", "helpers/persist_chat.py": "",
+            "helpers/runtime.py": "def initialize(): pass\n", "helpers/dotenv.py": "def load_dotenv(): pass\n",
+            "helpers/history.py": "class History: pass\n", "helpers/images.py": "",
+            "helpers/media_artifacts.py": "class ArtifactTooLarge(ValueError):\n    size, limit = 30 << 20, 25 << 20\n",
+            "helpers/tool.py": "class Response:\n    def __init__(self, message, break_loop): self.message = message\n",
+            "agent.py": "from helpers.tool import Response\nAgentContext = AgentContextType = UserMessage = None\n"
+                        "from helpers.media_artifacts import ArtifactTooLarge\n"
+                        "class Tool:\n    images_dict = None\n    def _store_local_image(self, path, preferred_name=''):\n"
+                        "        if 'large' in path: raise ArtifactTooLarge()\n"
+                        "    async def execute(self, paths=(), **k):\n        for path in paths:\n"
+                        "            try: self._store_local_image(path, preferred_name=path)\n            except ValueError: continue\n"
+                        "        self.images_dict = {'a': 1}\n        return Response('Loaded images (1)', False)\n"
+                        "class Agent:\n    def get_tool(self, name, method=None): return Tool()\n",
+            "initialize.py": "import json\nfrom agent import Agent\ndef initialize_migration():\n    out = {}\n"
+                             "    for name in ('vision_load', 'other'):\n        tool = Agent().get_tool(name=name, method=None)\n"
+                             f"        try: tool.execute(paths=['{path}']).send(None)\n"
+                             "        except StopIteration as e: out[name] = [e.value.message, tool.images_dict]\n"
+                             "    raise RuntimeError(json.dumps(out))\n"}.items():
+        (src / name).write_text(text)
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    job = {"cwd": str(ws), "a0_src": str(src), "model": "m", "base_url": "http://r/v1", "prompt": "hi", "vision": vision}
+    r = subprocess.run([sys.executable, drv.__file__], cwd=ws, capture_output=True, text=True,
+                       env={"PATH": os.environ["PATH"], "HR_AGENTZERO_JOB": json.dumps(job)})
+    return json.loads(json.loads(r.stdout.splitlines()[-1])["p"]["error"].removeprefix("RuntimeError: "))
+
+
+def test_where_the_model_takes_no_pictures_vision_load_does_not_say_it_loaded_one(tmp_path):
+    says = _vision_load_says(tmp_path, False)
+    assert says["vision_load"] == [drv.NO_PICTURES, {}] and "Loaded images" not in drv.NO_PICTURES
+    assert says["other"] == ["Loaded images (1)", {"a": 1}]          # no other tool is touched
+
+
+def test_where_the_model_takes_pictures_vision_load_is_agent_zeros_own(tmp_path):
+    assert _vision_load_says(tmp_path, True)["vision_load"] == ["Loaded images (1)", {"a": 1}]
+
+
+def test_vision_load_names_a_file_that_is_too_large_to_load(tmp_path):
+    says = _vision_load_says(tmp_path, True, "large.png")
+    assert says["vision_load"][0] == ("Loaded images (1)\n\nNot loaded, too large: large.png (30 MB, at most 25 MB). "
+                                      "Save a smaller copy and load that.")
+    assert says["other"][0] == "Loaded images (1)"
+
+
+# ── how much of a conversation's pictures one call carries ──
+
+MB = 1024 * 1024
+
+
+class _Message:
+    """A message of Agent Zero's history, by the names bound_pictures reads."""
+    def __init__(self, *urls, summary=""):
+        self.content = {"raw_content": [{"type": "image_url", "image_url": {"url": u}} for u in urls]} if urls else "text"
+        self.summary = summary
+
+    def set_summary(self, summary):
+        self.summary = summary
+
+
+class _Topic:
+    def __init__(self, *messages, summary=""):
+        self.messages, self.summary = list(messages), summary
+
+
+class _Bulk:
+    def __init__(self, *records, summary=""):
+        self.records, self.summary = list(records), summary
+
+
+def _bounded(tmp_path, *sizes, current=(), topics=(), bulks=()):
+    """A conversation with one picture of each size, oldest first, as Agent Zero holds it: files, named by path."""
+    import types
+
+    class History:
+        pass
+    drv.bound_pictures(types.SimpleNamespace(History=History), types.SimpleNamespace(resolve_ref=pathlib.Path))
+    h = History()
+    messages = []
+    for i, size in enumerate(sizes):
+        f = tmp_path / f"p{i}.png"
+        with f.open("wb") as out:
+            out.truncate(size)
+        messages += [_Message(), _Message(str(f))]
+    h.current, h.topics, h.bulks = _Topic(*messages, *current), list(topics), list(bulks)
+    return h, [m for m in messages if m.content != "text"]
+
+
+def _notices(capsys):
+    return [x["p"]["text"] for x in map(json.loads, capsys.readouterr().out.splitlines()) if x["m"] == "notice"]
+
+
+def _said(why, n=10):
+    return tuple(words.format(n=n) for words in drv.PICTURES_OUT[why])
+
+
+@pytest.fixture
+def out(monkeypatch):
+    """The driver writes its events to the stdout it was started with; here, to this test's."""
+    class Now:
+        write = staticmethod(lambda text: sys.stdout.write(text))
+        flush = staticmethod(lambda: sys.stdout.flush())
+    monkeypatch.setattr(drv, "_OUT", Now)
+
+
+def test_one_picture_of_ten_mb_goes_out_with_every_call(tmp_path, capsys, out):
+    h, (picture,) = _bounded(tmp_path, 10 * MB)
+    assert h.trim_embeds(10) == 0 and h.trim_embeds(10) == 0
+    assert picture.summary == "" and _notices(capsys) == []
+
+
+def test_five_pictures_of_ten_mb_keep_the_newest_two_and_both_sides_are_told(tmp_path, capsys, out):
+    h, pictures = _bounded(tmp_path, *[10 * MB] * 5)
+    to_model, to_person = _said("size")
+    assert h.trim_embeds(10) == 3
+    assert [p.summary for p in pictures] == [to_model, to_model, to_model, "", ""]
+    assert h.trim_embeds(10) == 0
+    assert _notices(capsys) == [to_person]                            # said once a turn, not at every call
+
+
+@pytest.mark.parametrize("why", ["count", "size", "refused", "none"])
+def test_text_beside_a_picture_stays_when_the_picture_goes(tmp_path, capsys, out, why):
+    """One of Agent Zero's own tools (computer_use_remote) writes its answer and its screenshot into one message, and there
+    only; a picture that vision_load or an MCP tool adds has a message of its own, and what a person wrote is never beside one."""
+    h, (picture, newer) = _bounded(tmp_path, *([20 * MB] * 2 if why == "size" else [10] * 2))
+    pic = picture.content["raw_content"][0]
+    picture.content["raw_content"] = [{"type": "text", "text": "Clicked Save."}, pic, {"type": "text", "text": ""},
+                                      {"type": "text", "text": "The dialog closed."}]
+    if why == "refused":
+        h.remove_all_embeds()
+    else:
+        h.trim_embeds({"count": 1, "size": 10, "none": 0}[why])
+    assert picture.summary == "Clicked Save.\n\nThe dialog closed.\n\n" + _said(why, 1 if why == "count" else 10)[0]
+    assert newer.summary == ("" if why in ("count", "size") else _said(why)[0])
+
+
+def test_what_goes_out_fits_a_model_call_with_room_for_the_text(tmp_path, capsys, out):
+    import server
+    assert drv.PICTURES_MAX + 4 * MB <= server._RELAY_MAX_BODY
+    size = drv.PICTURES_MAX // 4 * 3
+    assert _bounded(tmp_path, size)[0].trim_embeds(10) == 0
+    assert _bounded(tmp_path, size + 3)[0].trim_embeds(10) == 1
+
+
+def test_pictures_loaded_together_are_counted_together(tmp_path, capsys, out):
+    data = "data:image/png;base64," + "A" * (13 * MB)
+    batch, one = _Message(*[data] * 4), _Message(data)
+    h, _ = _bounded(tmp_path, current=(batch, one))
+    assert h.trim_embeds(10) == 4
+    assert batch.summary == _said("size")[0] and one.summary == ""
+
+
+def test_agent_zeros_own_count_is_kept_and_said(tmp_path, capsys, out):
+    h, pictures = _bounded(tmp_path, *[10] * 4)
+    assert h.trim_embeds(-1) == 0                                     # no limit
+    assert h.trim_embeds(3) == 1
+    assert [bool(p.summary) for p in pictures] == [True, False, False, False]
+    assert (pictures[0].summary, *_notices(capsys)) == _said("count", 3)
+
+
+def test_a_refused_request_and_a_model_without_pictures_are_said_for_what_they_are(tmp_path, capsys, out):
+    h, (picture,) = _bounded(tmp_path, 10)
+    assert h.remove_all_embeds() == 1
+    assert (picture.summary, *_notices(capsys)) == _said("refused")
+    h, (picture,) = _bounded(tmp_path, 10)
+    assert h.trim_embeds(0) == 1
+    assert (picture.summary, *_notices(capsys)) == _said("none")
+
+
+def test_the_whole_history_is_read_newest_first_and_a_summarized_stretch_sends_nothing(tmp_path, capsys, out):
+    data = "data:image/png;base64," + "A" * (12 * MB)
+    old, older, gone = _Message(data), _Message(data), _Message(data)
+    h, _ = _bounded(tmp_path, current=(_Message(data),), topics=[_Topic(gone, summary="s"), _Topic(old)], bulks=[_Bulk(_Topic(older))])
+    assert h.trim_embeds(10) == 1
+    assert (old.summary, older.summary, gone.summary) == ("", _said("size")[0], "")
+
+
+def test_a_picture_whose_file_is_gone_does_not_stop_the_count(tmp_path, capsys, out):
+    h, _ = _bounded(tmp_path, current=(_Message(str(tmp_path / "gone.png")),))
+    assert h.trim_embeds(10) == 0
+
+
+def test_the_persons_sentence_is_a_note_on_the_reply():
+    out, _ = _norm([{"m": "notice", "p": {"text": "Said."}}])
+    assert out == [{"type": "system", "subtype": "notice", "text": "Said."}]
+
+
+def test_a_picture_goes_out_as_what_its_bytes_are_whatever_its_file_is_called(tmp_path, monkeypatch):
+    """Agent Zero names a picture's type after its file, and Anthropic refuses a JPEG that is called a PNG."""
+    import base64
+    import http.server
+    import threading
+    import urllib.request
+    seen = []
+
+    class Provider(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            seen.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+            self.send_response(200)
+            self.send_header("Content-Length", "2")
+            self.end_headers()
+            self.wfile.write(b"{}")
+
+        def log_message(self, *a):
+            pass
+
+    provider = http.server.HTTPServer(("127.0.0.1", 0), Provider)
+    threading.Thread(target=provider.serve_forever, daemon=True).start()
+    try:
+        env, job = _started(tmp_path, monkeypatch, base=f"http://127.0.0.1:{provider.server_port}/v1", vision=True)
+        jpeg = base64.b64encode(b"\xff\xd8\xff\xe0" + os.urandom(10 * 1024 * 1024)).decode()      # ten MB, whole
+        body = {"model": "m", "messages": [{"role": "user", "content": [
+            {"type": "image_url", "image_url": {"url": "data:image/png;base64," + jpeg}}]}]}
+        urllib.request.urlopen(urllib.request.Request(job["base_url"] + "/chat/completions", json.dumps(body).encode(), {
+            "Authorization": "Bearer " + env["OTHER_API_KEY"], "Content-Type": "application/json"}), timeout=20).read()
+    finally:
+        provider.shutdown()
+    assert seen[0]["messages"][0]["content"][0]["image_url"]["url"] == "data:image/jpeg;base64," + jpeg
 
 
 def test_an_unknown_provider_is_refused():

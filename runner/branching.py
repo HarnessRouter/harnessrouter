@@ -25,6 +25,14 @@ class BranchUnavailable(ValueError):
     restorable as files. Final: the same checkpoint gives the same answer."""
 
 
+class BranchIncomplete(BranchUnavailable):
+    """The point's commit says it lacks a folder of the task's: a repository without a commit (LEFT_OUT)."""
+
+
+# On a checkpoint's commit that left folders out, each a repository without a commit: how many (server._git_keep).
+LEFT_OUT = "Harness-Left-Out"
+
+
 class BranchRestoreFailed(RuntimeError):
     """The restore could not finish: a Git command ran past GIT_TIMEOUT_SECONDS, or the disk
     refused a write (full, out of descriptors). Not `BranchUnavailable`, since the point may be
@@ -166,6 +174,9 @@ def restore(source: Path, target: Path, selected: str, latest: str, spool: Path,
             # Integrity: the chosen commit and its whole tree, present and well-formed, and
             # nothing else read from the imported store from here on.
             verified = _verified_copy(repository, selected, stage)
+            said = _git(verified, "cat-file", "commit", selected).stdout.partition(b"\n\n")[2]
+            if any(line.startswith(LEFT_OUT.encode() + b": ") for line in said.splitlines()):
+                raise BranchIncomplete("a repository without a commit was left out")
             tree = _git(verified, "ls-tree", "-r", "-z", selected).stdout
             for row in tree.split(b"\0"):
                 if row and row.split(b" ", 1)[0] == b"160000":

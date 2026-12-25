@@ -13,7 +13,7 @@ import { NextRequest } from 'next/server';
 process.env.HARNESS_INTERNAL_KEY = 'internal-test-key';
 process.env.HARNESS_GATEWAY_URL = 'http://gateway.test:8080';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- read after the environment above is set
-const { GET, POST } = require('./route') as typeof import('./route');
+const { GET, POST } = require('./proxy') as typeof import('./proxy');
 
 type Sent = { url: string; method: string; headers: Record<string, string>; body: Uint8Array | null };
 let sent: Sent[] = [];

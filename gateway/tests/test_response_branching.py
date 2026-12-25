@@ -688,6 +688,26 @@ def test_a_restore_that_ran_out_of_time_or_disk_is_not_resent(env, monkeypatch):
     assert deleted == attempts
 
 
+@pytest.mark.parametrize("said,words", [
+    ("branch_incomplete", "This point can't be branched: a folder in it is a repository without a commit. "
+                          "Make a first commit there, then branch from a later response."),
+    ("branch_unavailable", "The committed files cannot be restored.")])
+def test_a_refused_point_says_why_and_is_asked_once(env, monkeypatch, said, words):
+    attempts = []
+
+    async def refusing(target, params, *, source_sid=None):
+        attempts.append(target)
+        return httpx.Response(409, json={"detail": said})
+
+    deleted = _purge_recorder(monkeypatch)
+    monkeypatch.setattr(gw, "_hydrate_relay", refusing)
+    monkeypatch.setattr(gw, "_HYDRATE_PAUSES", (0, 0, None))
+    response = post(env)
+    assert response.status_code == 409, response.text
+    assert (response.json()["error"]["code"], response.json()["error"]["message"]) == ("branch_unavailable", words)
+    assert len(attempts) == 1 and deleted == attempts
+
+
 def test_branch_preparation_has_one_deadline(env, monkeypatch):
     """A restore that never answers (or resends that never end) is cut at the deadline: 503, and
     the target is removed, before anything is acknowledged."""

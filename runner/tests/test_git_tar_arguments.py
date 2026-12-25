@@ -19,7 +19,7 @@ HOSTILE = ["--upload-pack=touch /tmp/pwned", "-n", "--exec=x", f"{OID}\n--x", ""
 def _fake_git(monkeypatch, out_for):
     calls: list[tuple] = []
 
-    def fake(ws, *args, check=False, env=None):
+    def fake(ws, *args, check=False, env=None, **kw):
         calls.append(args)
         rc, out = out_for(args)
         return subprocess.CompletedProcess(["git", *args], rc, out, "")
