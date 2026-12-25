@@ -400,6 +400,16 @@ describe('a page opened in the middle of an answer', () => {
     expect(words(sid)).toEqual(upTo(10));
   });
 
+  test('an earlier piece that comes a second time is not drawn again', async () => {
+    const { sid, give } = await open();
+    await give(running(4));
+    await again(sid, 6);
+    await tick(50);
+    await send(sid, word(4));
+    await send(sid, word(7));
+    expect(words(sid)).toEqual(upTo(7));
+  });
+
   test('the feed connected again without the turn’s start: what this page followed already goes on', async () => {
     const { sid, give } = await open();
     await give(running(4));
@@ -473,6 +483,201 @@ describe('a page opened in the middle of an answer', () => {
     expect(C.getConvState(sid).busy).toBe(false);
     expect(lastA(sid)?.status).toBe('done');
     expect(words(sid)).toEqual(upTo(10));
+  });
+
+  describe('another server takes the turn over in the middle', () => {
+    // It counts its events from 0 again, for the same answer, without a response.created, and opens items of its own.
+    const item = (n: number, id: string, oi = 0) => ({ type: 'response.output_item.added', sequence_number: n, output_index: oi, item: { type: 'message', id } });
+    const part = (n: number, id: string, oi = 0) => ({ type: 'response.content_part.added', sequence_number: n, output_index: oi, item_id: id });
+    const says = (n: number, id: string, delta: string, oi = 0) => ({ type: 'response.output_text.delta', sequence_number: n, output_index: oi, item_id: id, delta });
+    /** the new count, from word `a` to word `b` */
+    const count = (id: string, a: number, b: number) =>
+      [item(0, id), part(1, id), ...Array.from({ length: b - a + 1 }, (_, i) => says(i + 2, id, `word${a + i} `))];
+    const steps = (sid: string) => lastA(sid)?.blocks.flatMap((b) => (b.kind === 'tools' ? b.steps : [])) ?? [];
+    async function followed(to: number) {
+      const { sid, give } = await open();
+      await give(running(Math.min(4, to)));
+      await again(sid, to);
+      await tick(50);
+      expect(words(sid)).toEqual(upTo(to));
+      return sid;
+    }
+    const all = async (sid: string, evs: object[], replay = false) => { for (const e of evs) await send(sid, e, replay); };
+
+    test('it goes on: each piece is drawn as it comes', async () => {
+      const sid = await followed(6);
+      await all(sid, count('m2', 7, 7));
+      expect(words(sid)).toEqual(upTo(7));
+      await send(sid, says(3, 'm2', 'word8 '));
+      expect(words(sid)).toEqual(upTo(8));
+      await send(sid, says(4, 'm2', 'word9 '));             // past the old count's numbers too
+      await send(sid, says(5, 'm2', 'word10 '));
+      await send(sid, says(6, 'm2', 'word11 '));
+      await send(sid, says(7, 'm2', 'word12 '));
+      await send(sid, says(8, 'm2', 'word13 '));
+      expect(words(sid)).toEqual(upTo(13));
+    });
+    test('it says the last words once more: they are there once', async () => {
+      const sid = await followed(6);
+      await all(sid, count('m2', 5, 6));
+      expect(words(sid)).toEqual(upTo(6));
+      await send(sid, says(4, 'm2', 'word7 '));
+      expect(words(sid)).toEqual(upTo(7));
+      expect(textOf(lastA(sid))).toBe(said(1, 7));
+    });
+    test('it says all of it once more', async () => {
+      const sid = await followed(6);
+      await all(sid, count('m2', 1, 8));
+      expect(textOf(lastA(sid))).toBe(said(1, 8));
+    });
+    test('a new piece that only begins like the last one is whole', async () => {
+      const sid = await followed(3);
+      await send(sid, { type: 'response.output_text.delta', sequence_number: 5, output_index: 0, delta: 'a' });
+      await all(sid, [item(0, 'm2'), part(1, 'm2'), says(2, 'm2', 'and')]);
+      expect(textOf(lastA(sid))).toBe(said(1, 3) + 'aand');
+    });
+    test('its first events hold what the old ones held: it is known all the same', async () => {
+      const { sid, give } = await open();
+      await give(running(0));
+      await send(sid, { type: 'harness.turn.started' }, true);
+      const first = { type: 'response.created', sequence_number: 0 };
+      const word1 = { type: 'response.output_text.delta', sequence_number: 1, output_index: 0, delta: 'word1 ' };
+      await all(sid, [first, word1], true);
+      await tick(50);
+      await all(sid, [first, word1, says(2, 'm2', 'word2 ')]);
+      expect(words(sid)).toEqual([1, 2]);
+      mockChat.load.mockResolvedValue(whole(3));
+      await end(sid, 3);
+      await tick(2500);
+      expect(words(sid)).toEqual([1, 2, 3]);
+    });
+    test('number 0 once more is another count, even when it holds the same and the next ones are lost', async () => {
+      const { sid, give } = await open();
+      await give(running(0));
+      await again(sid, 1);
+      await tick(50);
+      await all(sid, [{ type: 'response.created', sequence_number: 0 }, says(5, 'm2', 'word1 '), says(6, 'm2', 'word2 ')]);
+      expect(words(sid)).toEqual([1, 2]);
+    });
+    test('its first events did not arrive: the pieces after them are drawn', async () => {
+      const sid = await followed(6);
+      await send(sid, says(3, 'm2', 'word7 '));
+      await send(sid, says(4, 'm2', 'word8 '));
+      expect(words(sid)).toEqual(upTo(8));
+    });
+    test('and a third takes over from it', async () => {
+      const sid = await followed(6);
+      await all(sid, count('m2', 6, 8));
+      await all(sid, count('m3', 8, 10));
+      expect(words(sid)).toEqual(upTo(10));
+      await send(sid, says(4, 'm3', 'word10 '));            // the same piece on its way twice
+      await send(sid, says(5, 'm3', 'word11 '));
+      expect(words(sid)).toEqual(upTo(11));
+    });
+    test('what was said between the two is there once it has ended', async () => {
+      const sid = await followed(6);
+      await all(sid, count('m2', 8, 9));
+      expect(words(sid)).toEqual([1, 2, 3, 4, 5, 6, 8, 9]);
+      mockChat.load.mockResolvedValue(whole(9));
+      await end(sid, 4);
+      await tick(2500);
+      expect(words(sid)).toEqual(upTo(9));
+    });
+    test('stopped after it: the record’s answer, and it reads as stopped', async () => {
+      const sid = await followed(6);
+      await all(sid, count('m2', 8, 9));
+      mockChat.load.mockResolvedValue(record([turn({ status: 'cancelled', assistant: said(1, 9), elapsed: 9 })]));
+      await send(sid, { type: 'response.failed', reason: 'cancelled', response: { status: 'cancelled' } });   // without a number
+      expect(lastA(sid)?.status).toBe('cancelled');
+      await tick(2500);
+      expect(words(sid)).toEqual(upTo(9));
+      expect(lastA(sid)?.status).toBe('cancelled');
+    });
+    test('the page is opened after it: both counts come from the feed', async () => {
+      const { sid, give } = await open();
+      await give(running(4));
+      await again(sid, 6);
+      await all(sid, count('m2', 6, 8), true);
+      await tick(50);
+      expect(words(sid)).toEqual(upTo(8));
+      await send(sid, says(5, 'm2', 'word9 '));
+      expect(words(sid)).toEqual(upTo(9));
+    });
+    test('the page is opened after two of them, before the record comes', async () => {
+      const { sid, give } = await open();
+      await again(sid, 4);
+      await all(sid, count('m2', 5, 6), true);
+      await all(sid, count('m3', 7, 8), true);
+      await give(running(2));
+      expect(words(sid)).toEqual(upTo(8));
+    });
+    test('a piece lost on the way comes with the feed’s next connection', async () => {
+      const sid = await followed(6);
+      await all(sid, [item(0, 'm2'), part(1, 'm2'), says(3, 'm2', 'word8 ')]);
+      expect(words(sid)).toEqual([1, 2, 3, 4, 5, 6, 8]);
+      mockChat.load.mockResolvedValue(running(6));
+      await again(sid, 6);
+      await all(sid, count('m2', 7, 9), true);
+      await tick(50);
+      expect(words(sid)).toEqual(upTo(9));
+    });
+    // after it, a server that has only the new count sends that again from its 0
+    test('the feed connects again with the new count alone: new words at once, and the start stays', async () => {
+      const sid = await followed(6);
+      await all(sid, count('m2', 7, 8));
+      mockChat.load.mockResolvedValue(running(8));
+      await all(sid, [says(0, 'm2', 'word7 '), says(1, 'm2', 'word8 '), says(2, 'm2', 'word9 ')], true);
+      await tick(50);
+      expect(words(sid)).toEqual(upTo(9));
+      await send(sid, says(3, 'm2', 'word10 '));
+      expect(words(sid)).toEqual(upTo(10));
+    });
+    test('the same, sent with the turn’s start before it', async () => {
+      const sid = await followed(6);
+      await all(sid, count('m2', 7, 8));
+      mockChat.load.mockResolvedValue(running(8));
+      await send(sid, { type: 'harness.turn.started' }, true);
+      await all(sid, [says(0, 'm2', 'word7 '), says(1, 'm2', 'word8 ')], true);
+      await tick(50);
+      expect(words(sid)).toEqual(upTo(8));
+      await send(sid, says(2, 'm2', 'word9 '));
+      expect(words(sid)).toEqual(upTo(9));
+    });
+    test('the feed connects again after it', async () => {
+      const sid = await followed(6);
+      await all(sid, count('m2', 7, 8));
+      mockChat.load.mockResolvedValue(running(8));
+      await again(sid, 6);
+      await all(sid, count('m2', 7, 10), true);             // 9 and 10 were said while the feed was down
+      await tick(50);
+      expect(words(sid)).toEqual(upTo(10));
+      await send(sid, says(6, 'm2', 'word11 '));
+      expect(words(sid)).toEqual(upTo(11));
+    });
+    test('the record comes late and knows more than the feed gave: it goes on from the record', async () => {
+      const { sid, give } = await open();
+      await again(sid, 3);
+      await all(sid, count('m2', 7, 8));                    // 4 to 6 reached the record, not this page
+      await give(running(7));
+      expect(words(sid)).toEqual(upTo(8));
+      await send(sid, says(4, 'm2', 'word9 '));
+      expect(words(sid)).toEqual(upTo(9));
+    });
+    test('a step that began before it gets its result, and one sent again is there once', async () => {
+      const sid = await followed(2);
+      const call = (n: number, id: string, oi: number) => [
+        { type: 'response.output_item.added', sequence_number: n, output_index: oi, item: { type: 'function_call', id, name: 'bash', call_id: 'c1', arguments: '' } },
+        { type: 'response.function_call_arguments.done', sequence_number: n + 1, output_index: oi, item_id: id, arguments: '{"x":1}' }];
+      const result = (n: number, oi: number) => ({ type: 'response.output_item.added', sequence_number: n, output_index: oi, item: { type: 'function_call_output', id: `o${n}`, call_id: 'c1', output: 'ok' } });
+      await all(sid, call(4, 'f1', 1));
+      expect(steps(sid)).toHaveLength(1);
+      await send(sid, result(0, 0));
+      expect(steps(sid)).toHaveLength(1);
+      expect(steps(sid)[0]).toMatchObject({ name: 'bash', result: 'ok' });
+      await all(sid, [...call(0, 'f2', 0), result(2, 1), item(3, 'm3', 2), says(4, 'm3', 'word3 ', 2)]);
+      expect(steps(sid)).toHaveLength(1);
+      expect(words(sid)).toEqual(upTo(3));
+    });
   });
 
   test('the next turn is not mixed with the one before', async () => {

@@ -437,31 +437,116 @@ function busAppend(sid: string, fn: (a: AsstMsg) => void) {
 // the turn's earlier events again, all of them from its start and numbered: followed without a hole, they are the
 // whole turn, and what is drawn is drawn from them. With a hole (the server no longer has the start) nothing is known
 // to be whole, the record's text stays with the live events after it, and the settled read puts the rest in place.
-interface Joined { rid: string; next: number; a: AsstMsg }
+//
+// A server that takes over a running turn counts its events from the start again, for the same answer, and may say once
+// more what was said last. Then `before` is the answer up to there and `a` what the new count has brought; the turn is no
+// longer known whole, so the record's answer takes its place once it has ended (_gapped).
+interface Joined {
+  rid: string;
+  next: number;
+  /** what each number of this count was */
+  taken: string[];
+  a: AsstMsg;
+  /** where each piece of `a`'s text ends, in characters that are not space */
+  ends: number[];
+  before: AsstMsg | null;
+  /** the turn's start came once more: the feed sends the turn again from the start, if number 0 follows */
+  again: boolean;
+}
 const _joined = new Map<string, Joined>();
 const _joinedSoon = new Set<string>();
-/** Takes one event of a joined turn, each number once. False: this turn is not known whole. */
+const emptyAnswer = (): AsstMsg => ({ role: 'assistant', blocks: [], files: [], status: 'running' });
+const freshJoined = (rid: string): Joined => ({ rid, next: 0, taken: [], a: emptyAnswer(), ends: [], before: null, again: false });
+/** What an event is, to know it again when it comes a second time. */
+const sameAs = (ev: Record<string, unknown>) =>
+  [ev.type, ev.output_index, ev.item_id ?? (ev.item as { id?: unknown } | undefined)?.id, ev.delta ?? ev.arguments].join('|');
+/** Takes one event of a joined turn, each once. False: this turn is not followed. */
 function followJoined(sid: string, rid: string, ev: Record<string, unknown>, replay: boolean): boolean {
-  const j = _joined.get(sid);
+  let j = _joined.get(sid);
   if (ev.type === 'harness.turn.started') {
-    if (j && j.rid === rid) return true;                    // the same turn's start again, after a reconnect
-    if (replay && rid) _joined.set(sid, { rid, next: 0, a: { role: 'assistant', blocks: [], files: [], status: 'running' } });
+    if (j && j.rid === rid) { j.again = replay; return true; }        // the same turn's start again, after a reconnect
+    if (replay && rid) _joined.set(sid, freshJoined(rid));
     else _joined.delete(sid);
     return false;
   }
   if (!j || j.rid !== rid) return false;
   const n = ev.sequence_number;
-  if (typeof n !== 'number' || n < j.next) return true;     // a state notice, or a piece taken already
-  if (n > j.next || (n === 0 && ev.type !== 'response.created')) { _joined.delete(sid); return false; }
-  j.next = n + 1;
+  if (typeof n === 'number') {
+    if (n === 0 && j.again) _joined.set(sid, j = freshJoined(rid));   // all of it again, from the start
+    else if (n < j.next) {
+      if (n > 0 && j.taken[n] === sameAs(ev)) return true;            // a piece taken already
+      j = { ...freshJoined(rid), next: n, before: wholeJoined(j) };   // another count has begun
+      _joined.set(sid, j);
+      _gapped.add(sid);
+    }
+    j.again = false;
+    if (!j.before && (n > j.next || (n === 0 && ev.type !== 'response.created'))) { _joined.delete(sid); return false; }
+    j.next = n + 1;
+    j.taken[n] = sameAs(ev);
+  }
   foldPiece(sid, j.a, ev);
+  const item = ev.item as { type?: string; call_id?: string; output?: unknown } | undefined;
+  // the result of a step that began before the new count
+  if (j.before && ev.type === 'response.output_item.added' && item?.type === 'function_call_output')
+    j.before = { ...j.before, blocks: addResult(j.before.blocks, item.call_id || '', String(item.output ?? '')) };
+  if (ev.type === 'response.output_text.delta') j.ends.push((j.ends[j.ends.length - 1] ?? 0) + bare(ev.delta as string).length);
   return true;
+}
+const bare = (t: string) => t.replace(/\s+/g, '');
+const saidIn = (a: AsstMsg) => a.blocks.map((b) => (b.kind === 'text' && !b.error ? b.text : '')).join('');
+const reasonedIn = (a: AsstMsg) => a.blocks.map((b) => (b.kind === 'tools' ? b.reasoning : '')).join('');
+/** How much of `now` is in `had` already, in characters that are not space: all of it while it may still be a repeat of
+ *  something said, then the pieces `had` ends with. */
+function repeated(had: string, now: string, ends: number[]): number {
+  if (had.includes(now)) return now.length;
+  for (let i = ends.length - 1; i >= 0; i--) if (ends[i] <= had.length && had.endsWith(now.slice(0, ends[i]))) return ends[i];
+  return 0;
+}
+/** `t` without its first `n` characters that are not space. */
+function restOf(t: string, n: number): string {
+  let i = 0;
+  for (let left = n; left > 0 && i < t.length; i++) if (/\S/.test(t[i])) left--;
+  return t.slice(i);
+}
+/** A joined turn's answer: what the new count brought goes after what was there before it, nothing twice. */
+function wholeJoined(j: Joined): AsstMsg {
+  if (!j.before) return j.a;
+  const had = saidIn(j.before);
+  let skip = repeated(bare(had), bare(saidIn(j.a)), j.ends);
+  const cut = skip > 0 && /\s$/.test(had);
+  // the record's steps carry no call id: those are known by their name and arguments
+  const steps = j.before.blocks.flatMap((b) => (b.kind === 'tools' ? b.steps : []));
+  const known = (x: ToolStep) => steps.some((y) => (x.callId && y.callId ? x.callId === y.callId : x.name === y.name && x.args === y.args));
+  const reasoned = bare(reasonedIn(j.before));
+  let blocks = j.before.blocks;
+  for (const b of j.a.blocks) {
+    if (b.kind === 'text') {
+      if (b.error) { blocks = blocks.some((x) => isErrorBlock(x)) ? blocks : [...blocks, b]; continue; }
+      const own = bare(b.text).length;
+      const rest = skip ? restOf(b.text, skip) : b.text;
+      const t = cut && skip ? rest.trimStart() : rest;
+      skip = Math.max(0, skip - own);
+      if (t) blocks = addText(blocks, t);
+    } else {
+      if (b.reasoning && !reasoned.includes(bare(b.reasoning))) blocks = addReasoning(blocks, b.reasoning);
+      for (const x of b.steps) {
+        if (!known(x)) blocks = addStep(blocks, x);
+        else blocks = fillStep(blocks, x) ?? (x.result !== undefined && x.callId ? addResult(blocks, x.callId, x.result) : blocks);
+      }
+    }
+  }
+  return { ...j.a, blocks, files: j.a.files.reduce(withFile, j.before.files) };
 }
 const drawn = (a: AsstMsg) => a.blocks.reduce((n, b) => n + (b.kind === 'text' ? b.text.replace(/\s+/g, '').length : b.steps.length), 0);
 /** Draws the joined turn in place of the record's text so far, once it holds as much. */
 function drawJoined(sid: string): void {
   const j = _joined.get(sid);
-  if (j) busAppend(sid, (a) => { if (drawn(j.a) >= drawn(a)) { a.blocks = j.a.blocks; a.files = j.a.files.reduce(withFile, a.files); } });
+  if (j) busAppend(sid, (a) => {
+    // the record knew more of what was said before the new count: that goes on from the record's text
+    if (j.before && drawn(wholeJoined(j)) < drawn(a)) j.before = { ...a };
+    const w = wholeJoined(j);
+    if (drawn(w) >= drawn(a)) { a.blocks = w.blocks; a.files = w.files.reduce(withFile, a.files); }
+  });
 }
 /** The earlier events come in one burst: drawn once, after it. */
 function drawJoinedSoon(sid: string): void {
