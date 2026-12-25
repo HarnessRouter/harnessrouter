@@ -92,6 +92,31 @@ the same build as one made by hand.
   and the kit's own page say when it is being prepared or failed, and change by themselves when the
   build ends.
 
+### A kit's variables
+
+A kit can also declare variables its setup starts with (`harness.env` in its `kit.json`: names to
+values). They are for a switch a kit's tool reads from its environment, such as one that turns the
+tool's usage reporting off:
+
+```json
+"harness": { "env": { "DO_NOT_TRACK": "1" } }
+```
+
+- **They are the setup's own variables from then on.** Adding the kit stores them on the new setup,
+  where they are listed with any others and can be changed or removed. A setup that already exists
+  keeps the variables it has: adding the kit again, or a kit whose `kit.json` changed, does not
+  write over them.
+- **The same check as any setup's variables.** A name the runtime sets (`PATH`, `HOME`, anything
+  starting `HR_`, a provider's own prefix) is refused, and so is a name that is not a shell
+  variable's, or more than 64 of them.
+- **Not for secrets.** `kit.json` is the same file for everyone who adds the kit. A value must be
+  text, and one that names a stored secret (`vault:`) or a request header (`$headers.`) is refused.
+  So is a name shaped like a credential's, such as one ending `_KEY`, `_TOKEN`, `_SECRET` or
+  `PASSWORD`.
+- **A kit whose variables are refused is not added.** The answer is `400` and names the kit and the
+  variable, never the value; no setup and no environment is made. A kit that is already added still
+  opens.
+
 ## Pinning a Node or Python version
 
 A task runs on the image's Node and `python3`, unless the
