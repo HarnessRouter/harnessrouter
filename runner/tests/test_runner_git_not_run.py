@@ -100,3 +100,14 @@ def test_a_task_whose_repository_cannot_be_read_clean_is_not_restored(box):
     assert box.client.post(f"/hydrate?identifier={SID}", content=saved).status_code == 500
     assert server._ws_marker_get(SID) != hashlib.sha256(saved).hexdigest()
     assert box.git == []
+
+
+def test_a_branch_whose_repository_cannot_be_read_clean_is_not_restored(box):
+    r = box.client.get(f"/checkpoint?identifier={SID}")
+    url = f"/hydrate?identifier=branch&branch_commit={r.headers['X-Git-Commit']}&branch_head="
+    box.clean(False)
+    assert box.client.post(url, content=r.content).status_code == 503
+    assert server._ws_marker_get("branch") == ""
+    assert not os.path.exists(os.path.join(server.WORKSPACE_ROOT, "branch"))
+    box.clean(True)
+    assert box.client.post(url, content=r.content).json()["branched"] is True

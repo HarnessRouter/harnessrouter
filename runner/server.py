@@ -22852,6 +22852,7 @@ async def _hydrate_branch(request: Request, identifier: str) -> dict:
             # a folder already emptied.
             await asyncio.wait([work])
             raise
+        _sanitize_workspace_git(ws)           # as /hydrate: held only once its repository is clean
         _git_ensure(ws)
         if request.query_params.get("branch_backend") == "nanobot":
             with _fs_as(_session_uid(ws)):
