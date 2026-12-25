@@ -13676,6 +13676,10 @@ async def _changed_put(sid: str, produced: list[dict], response_id: str = "", *,
     return False
 
 
+_NO_LATEST_FILES = {"latest_turn_running": "The latest turn is still running. Its files are listed when it ends.",
+                    "no_record_for_latest_turn": "There is no list of files for the latest turn. The whole workspace can be downloaded instead."}
+
+
 async def _changed_read(sid: str, v: dict) -> tuple[dict, str]:
     """The session's changed-files record, and why it is not the latest turn's when it is not ("" when it is, or when
     there is none). A record older than the session's latest turn, and not of it, is an earlier turn's: its files are
@@ -18040,7 +18044,9 @@ async def session_files_archive(sid: str, request: Request, changed: bool = Fals
                                     + ", ".join(missing))
             elif changed:
                 doc, reason = await _changed_read(sid, v)
-                items = [] if reason else (doc.get("files") or [])       # the latest turn's, never an earlier one's
+                if reason:                  # never an earlier turn's files
+                    raise uhp_error(404, "file_not_found", _NO_LATEST_FILES[reason])
+                items = doc.get("files") or []
                 # "All" means all here too: the changed set is a named list of files, so one of
                 # them that cannot be read is refused with the names, not dropped from a zip
                 # handed over as if it held the whole turn's output.

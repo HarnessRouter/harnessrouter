@@ -225,7 +225,8 @@ def test_a_listing_that_failed_leaves_the_record_and_is_said(monkeypatch, capsys
     assert got["files"] == [] and got["changed_for"] == first and got["latest_response_id"] == second
     assert got["reason"] == "no_record_for_latest_turn"
     # and an earlier turn's files are not handed over as this one's in the archive
-    assert w.get(f"/v1/sessions/{w.sid}/files/archive?changed=true").status_code == 404
+    none = w.get(f"/v1/sessions/{w.sid}/files/archive?changed=true")
+    assert none.status_code == 404 and "no list of files for the latest turn" in none.json()["error"]["message"]
 
 
 def test_a_listing_that_failed_at_a_turns_own_end_leaves_the_record(monkeypatch):
@@ -243,6 +244,8 @@ def test_while_a_turn_runs_the_files_of_the_one_before_are_not_its_own(monkeypat
     w.start_turn(first)
     got = w.changed()
     assert got["files"] == [] and got["changed_for"] == first and got["reason"] == "latest_turn_running"
+    none = w.get(f"/v1/sessions/{w.sid}/files/archive?changed=true")
+    assert none.status_code == 404 and none.json()["error"]["message"].startswith("The latest turn is still running.")
 
 
 def test_a_server_that_no_longer_holds_the_session_writes_no_record(monkeypatch, capsys):
