@@ -338,6 +338,157 @@ describe('a turn’s end, from its record, never on a timer', () => {
   });
 });
 
+describe('a page opened in the middle of an answer', () => {
+  // the record is written every second or so, and the feed sends the turn's earlier events again before the live ones
+  const word = (n: number) => ({ type: 'response.output_text.delta', sequence_number: n + 1, delta: `word${n} ` });
+  const said = (a: number, b: number) => Array.from({ length: b - a + 1 }, (_, i) => `word${a + i} `).join('');
+  const words = (sid: string) => [...textOf(lastA(sid)).matchAll(/word(\d+)/g)].map((x) => Number(x[1]));
+  const upTo = (n: number) => Array.from({ length: n }, (_, i) => i + 1);
+  const send = (sid: string, event: object, replay = false, rid = 'r1') =>
+    act(async () => { mockChat.bus[0].onMsg({ session_id: sid, response_id: rid, event, ...(replay ? { replay: true } : {}) } as never); });
+  const running = (to: number) => record([turn({ status: 'in_progress', assistant: said(1, to) })]);
+  const whole = (to: number) => record([turn({ assistant: said(1, to), elapsed: to, completed_at: 1793000000 })]);
+  /** opens the page; the record's answer comes when the test gives it */
+  async function open() {
+    const sid = sidNew();
+    let give: (x: unknown) => void = () => {};
+    mockChat.load.mockImplementationOnce(() => new Promise((ok) => { give = ok; }));
+    await render(<><Bus harness="h1" /><Conv sid={sid} /></>);
+    return { sid, give: async (x: unknown) => { await act(async () => { give(x); }); await tick(); } };
+  }
+  /** the turn's start and its first `to` words, as the feed sends them again */
+  async function again(sid: string, to: number, from = 0) {
+    await send(sid, { type: 'harness.turn.started' }, true);
+    if (from === 0) for (const [n, type] of ['response.created', 'response.in_progress'].entries()) await send(sid, { type, sequence_number: n }, true);
+    for (let n = Math.max(1, from); n <= to; n++) await send(sid, word(n), true);
+  }
+  const end = (sid: string, n: number) => send(sid, { type: 'response.completed', sequence_number: n, response: {} });
+
+  test('what was said between the record and the feed is there while it answers', async () => {
+    const { sid, give } = await open();
+    await give(running(4));
+    await again(sid, 7);                                 // 5 to 7 are not in the record yet
+    await tick(50);
+    expect(words(sid)).toEqual(upTo(7));
+    await send(sid, word(8));
+    expect(words(sid)).toEqual(upTo(8));
+    expect(C.getConvState(sid).busy).toBe(true);
+  });
+
+  test('pieces that come before the record are there too', async () => {
+    const { sid, give } = await open();
+    await again(sid, 5);
+    await send(sid, word(6));
+    await send(sid, word(7));
+    await give(running(4));
+    expect(words(sid)).toEqual(upTo(7));
+    await send(sid, word(8));
+    expect(words(sid)).toEqual(upTo(8));
+  });
+
+  test('nothing is there twice: a piece sent again and live, and the feed connected again', async () => {
+    const { sid, give } = await open();
+    await give(running(4));
+    await again(sid, 6);
+    await send(sid, word(6));                            // on its way to this page as the earlier ones were sent again
+    await send(sid, word(7));
+    mockChat.load.mockResolvedValue(running(7));
+    await again(sid, 9);                                 // 8 and 9 were said while the feed was down
+    await tick(50);
+    expect(words(sid)).toEqual(upTo(9));
+    await send(sid, word(10));
+    expect(words(sid)).toEqual(upTo(10));
+  });
+
+  test('the feed connected again without the turn’s start: what this page followed already goes on', async () => {
+    const { sid, give } = await open();
+    await give(running(4));
+    await again(sid, 6);
+    await tick(50);
+    mockChat.load.mockResolvedValue(running(7));
+    await again(sid, 8, 7);                              // the server has the seventh word on, and no start any more
+    await tick(50);
+    expect(words(sid)).toEqual(upTo(8));
+    await send(sid, word(9));
+    expect(words(sid)).toEqual(upTo(9));
+  });
+
+  test('the record’s text stays until the feed has sent as much again', async () => {
+    const { sid, give } = await open();
+    await give(running(6));
+    await again(sid, 3);
+    await tick(50);
+    expect(words(sid)).toEqual(upTo(6));
+  });
+
+  test('a tool step among the pieces is drawn once, by its name and with its result', async () => {
+    const { sid, give } = await open();
+    await give(running(1));
+    await again(sid, 1);
+    await send(sid, { type: 'response.output_item.added', sequence_number: 3, output_index: 1, item: { type: 'function_call', name: 'bash', call_id: 'c1' } }, true);
+    await send(sid, { type: 'response.function_call_arguments.done', sequence_number: 4, output_index: 1, arguments: '{}' }, true);
+    await send(sid, { type: 'response.output_item.added', sequence_number: 5, output_index: 2, item: { type: 'function_call_output', call_id: 'c1', output: 'ok' } });
+    const steps = lastA(sid)?.blocks.flatMap((b) => (b.kind === 'tools' ? b.steps : []));
+    expect(steps).toHaveLength(1);
+    expect(steps?.[0]).toMatchObject({ name: 'bash', result: 'ok' });
+  });
+
+  test('the start is not on the server any more: the live pieces are drawn, and the whole answer once it has ended', async () => {
+    const { sid, give } = await open();
+    await give(running(4));
+    await again(sid, 6, 5);                              // sent again from the fifth word on: not known whole
+    await tick(50);
+    expect(words(sid)).toEqual(upTo(4));
+    await send(sid, word(7));
+    expect(words(sid)).toEqual([1, 2, 3, 4, 7]);
+    mockChat.load.mockResolvedValue(whole(7));
+    await end(sid, 9);
+    await tick(2500);                                    // the settled read
+    expect(words(sid)).toEqual(upTo(7));
+    expect(lastA(sid)?.elapsed).toBe(7);
+  });
+
+  test('a piece that got lost on the way: the whole answer once it has ended', async () => {
+    const { sid, give } = await open();
+    await give(running(4));
+    await again(sid, 5);
+    await tick(50);
+    await send(sid, word(7));
+    await send(sid, word(8));
+    expect(words(sid)).toEqual([1, 2, 3, 4, 5, 7, 8]);
+    mockChat.load.mockResolvedValue(whole(8));
+    await end(sid, 10);
+    await tick(2500);
+    expect(words(sid)).toEqual(upTo(8));
+  });
+
+  test('within the last words: it ended while the record was on its way', async () => {
+    const { sid, give } = await open();
+    await again(sid, 9);
+    await send(sid, word(10));
+    await end(sid, 12);
+    mockChat.load.mockResolvedValue(whole(10));
+    await give(running(8));                              // read before the end, here after it
+    await tick(1000);
+    expect(C.getConvState(sid).busy).toBe(false);
+    expect(lastA(sid)?.status).toBe('done');
+    expect(words(sid)).toEqual(upTo(10));
+  });
+
+  test('the next turn is not mixed with the one before', async () => {
+    const { sid, give } = await open();
+    await give(running(2));
+    await again(sid, 3);
+    mockChat.load.mockResolvedValue(whole(3));
+    await end(sid, 5);
+    await tick(2500);
+    await send(sid, { type: 'harness.turn.started', user_text: 'next' }, false, 'r2');
+    await send(sid, { type: 'response.output_text.delta', sequence_number: 2, delta: 'Second' }, false, 'r2');
+    expect(textOf(lastA(sid))).toBe('Second');
+    expect(C.getConvState(sid).msgs.filter((m) => m.role === 'assistant')).toHaveLength(2);
+  });
+});
+
 describe('a send whose own stream ends before the turn does', () => {
   function streamThatStops(text: string) {
     mockChat.stream.mockImplementation(async (_o: StreamOpts, h: StreamHandlers) => {

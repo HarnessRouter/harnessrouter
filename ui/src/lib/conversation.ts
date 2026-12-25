@@ -431,18 +431,83 @@ function busUpdateLast(sid: string, fn: (a: AsstMsg) => void) {
 function busAppend(sid: string, fn: (a: AsstMsg) => void) {
   busUpdateLast(sid, (a) => { if (a.status === 'running') fn(a); });
 }
+// ── a turn joined while it runs ───────────────────────────────────────────────────────────────────
+// A page opened in the middle of a turn has its text so far from the record, which is written every second or so and
+// can be behind, and what comes next from the feed. What was said between the two was in neither. The feed also sends
+// the turn's earlier events again, all of them from its start and numbered: followed without a hole, they are the
+// whole turn, and what is drawn is drawn from them. With a hole (the server no longer has the start) nothing is known
+// to be whole, the record's text stays with the live events after it, and the settled read puts the rest in place.
+interface Joined { rid: string; next: number; a: AsstMsg }
+const _joined = new Map<string, Joined>();
+const _joinedSoon = new Set<string>();
+/** Takes one event of a joined turn, each number once. False: this turn is not known whole. */
+function followJoined(sid: string, rid: string, ev: Record<string, unknown>, replay: boolean): boolean {
+  const j = _joined.get(sid);
+  if (ev.type === 'harness.turn.started') {
+    if (j && j.rid === rid) return true;                    // the same turn's start again, after a reconnect
+    if (replay && rid) _joined.set(sid, { rid, next: 0, a: { role: 'assistant', blocks: [], files: [], status: 'running' } });
+    else _joined.delete(sid);
+    return false;
+  }
+  if (!j || j.rid !== rid) return false;
+  const n = ev.sequence_number;
+  if (typeof n !== 'number' || n < j.next) return true;     // a state notice, or a piece taken already
+  if (n > j.next || (n === 0 && ev.type !== 'response.created')) { _joined.delete(sid); return false; }
+  j.next = n + 1;
+  foldPiece(sid, j.a, ev);
+  return true;
+}
+const drawn = (a: AsstMsg) => a.blocks.reduce((n, b) => n + (b.kind === 'text' ? b.text.replace(/\s+/g, '').length : b.steps.length), 0);
+/** Draws the joined turn in place of the record's text so far, once it holds as much. */
+function drawJoined(sid: string): void {
+  const j = _joined.get(sid);
+  if (j) busAppend(sid, (a) => { if (drawn(j.a) >= drawn(a)) { a.blocks = j.a.blocks; a.files = j.a.files.reduce(withFile, a.files); } });
+}
+/** The earlier events come in one burst: drawn once, after it. */
+function drawJoinedSoon(sid: string): void {
+  if (_joinedSoon.has(sid)) return;
+  _joinedSoon.add(sid);
+  setTimeout(() => { _joinedSoon.delete(sid); drawJoined(sid); }, 50);
+}
+const PIECES = new Set(['response.reasoning_summary_text.delta', 'response.output_item.added', 'response.function_call_arguments.done',
+  'response.output_text.delta', 'response.output_text.annotation.added', 'error']);
+/** One event's part of an answer. */
+function foldPiece(sid: string, a: AsstMsg, ev: Record<string, unknown>): void {
+  switch (ev.type as string) {
+    case 'response.reasoning_summary_text.delta': a.blocks = addReasoning(a.blocks, ev.delta as string); break;
+    case 'response.output_item.added': {
+      const item = ev.item as Record<string, unknown>;
+      if (item?.type === 'function_call_output') a.blocks = addResult(a.blocks, (item.call_id as string) || '', String(item.output ?? ''));
+      break;
+    }
+    case 'response.function_call_arguments.done': {
+      const fn = _busFn[`${sid}:${ev.output_index}`] || { name: 'tool', callId: '' };
+      a.blocks = addStep(a.blocks, { name: fn.name, args: (ev.arguments as string) || '', callId: fn.callId }); break;
+    }
+    case 'response.output_text.delta': a.blocks = addText(a.blocks, ev.delta as string); break;
+    case 'response.output_text.annotation.added': {
+      const c = ev.annotation as Record<string, unknown>;
+      if (c?.type === 'container_file_citation') a.files = withFile(a.files, { container_id: c.container_id as string, file_id: c.file_id as string, filename: c.filename as string });
+      break;
+    }
+    case 'error': a.blocks = withError(a.blocks, (ev.message as string) || 'stream error'); break;
+  }
+}
 function applyBusEvent(sid: string, responseId: string, ev: Record<string, unknown>, replay = false) {
   if (!sid) return;
   const t = ev.type as string;
   // The tab that runs the turn ignores the feed's copy of its own deltas (its POST stream owns
   // them), but the browser notices travel on the feed alone: they pass, they are state, not deltas.
   if (_busSuppress.has(sid) && !t.startsWith('browser.')) return;        // initiating tab's POST stream owns this one
-  // History catch-up frames are dropped: an in-flight turn's progress-so-far is loaded from the
-  // authoritative durable trace via GET /v1/sessions/{sid}/turns (msgsFromTurns). Re-applying the
-  // same events off the bus would double-render (append the same text/tools twice). The bus is the
-  // live-FORWARD channel only; the trace snapshot + the read of the record (settleFromRecord) own
-  // history + repair.
-  if (replay) return;
+  if (t === 'response.output_item.added') {
+    const item = ev.item as Record<string, unknown>;
+    if (item?.type === 'function_call') _busFn[`${sid}:${ev.output_index}`] = { name: item.name as string, callId: (item.call_id as string) || '' };
+  }
+  const joined = followJoined(sid, responseId, ev, replay);
+  // History catch-up frames change nothing by themselves: a turn's progress so far is loaded from the record
+  // (GET /v1/sessions/{sid}/turns, msgsFromTurns), and applying the same events after it would draw them twice. They
+  // are only followed (followJoined), and drawn in place of the record's text when they hold the whole turn.
+  if (replay) { if (joined) drawJoinedSoon(sid); return; }
   // A question still waits, and this is another turn's: the one its answer started when the answer arrived and only the
   // reply to it was lost. It is not the asking turn's to take: written there, it read as done and the chain moved on.
   if (t !== 'harness.turn.started' && !t.startsWith('browser.')) {
@@ -454,6 +519,13 @@ function applyBusEvent(sid: string, responseId: string, ev: Record<string, unkno
   if (t !== 'harness.turn.started' && !t.startsWith('browser.')) {
     busUpdateLast(sid, (a) => { if (a.status === 'running' || a.clock) a.clock = reduceTurn(a.clock || newTurn(), ev as { type: string }, Date.now()); });
   }
+  if (PIECES.has(t)) {
+    if (joined) drawJoined(sid);
+    // a file and an error reach an answer that has ended, too
+    else (t === 'error' || t === 'response.output_text.annotation.added' ? busUpdateLast : busAppend)(sid, (a) => foldPiece(sid, a, ev));
+    return;
+  }
+  if (FEED_ENDS.has(t)) { if (joined) drawJoined(sid); _joined.delete(sid); }
   switch (t) {
     case 'harness.turn.started': {
       // Ignore a REPLAYED start of a turn we've already finished (its response_id is our last prevId):
@@ -468,25 +540,6 @@ function applyBusEvent(sid: string, responseId: string, ev: Record<string, unkno
         add.push({ role: 'assistant', blocks: [], files: [], status: 'running', clock: newTurn({ startedAt: Date.now() }) });
         return { msgs: [...s.msgs, ...add], busy: true, loaded: true };
       });
-      break;
-    }
-    case 'response.reasoning_summary_text.delta':
-      busAppend(sid, (a) => { a.blocks = addReasoning(a.blocks, ev.delta as string); }); break;
-    case 'response.output_item.added': {
-      const item = ev.item as Record<string, unknown>;
-      if (item?.type === 'function_call') _busFn[`${sid}:${ev.output_index}`] = { name: item.name as string, callId: (item.call_id as string) || '' };
-      else if (item?.type === 'function_call_output') busAppend(sid, (a) => { a.blocks = addResult(a.blocks, (item.call_id as string) || '', String(item.output ?? '')); });
-      break;
-    }
-    case 'response.function_call_arguments.done': {
-      const fn = _busFn[`${sid}:${ev.output_index}`] || { name: 'tool', callId: '' };
-      busAppend(sid, (a) => { a.blocks = addStep(a.blocks, { name: fn.name, args: (ev.arguments as string) || '', callId: fn.callId }); }); break;
-    }
-    case 'response.output_text.delta':
-      busAppend(sid, (a) => { a.blocks = addText(a.blocks, ev.delta as string); }); break;
-    case 'response.output_text.annotation.added': {
-      const a = ev.annotation as Record<string, unknown>;
-      if (a?.type === 'container_file_citation') busUpdateLast(sid, (m) => { m.files = withFile(m.files, { container_id: a.container_id as string, file_id: a.file_id as string, filename: a.filename as string }); });
       break;
     }
     case 'response.completed':
@@ -507,8 +560,6 @@ function applyBusEvent(sid: string, responseId: string, ev: Record<string, unkno
       busUpdateLast(sid, (a) => { a.status = wasCancelled ? 'cancelled' : 'failed'; });
       setConvState(sid, { busy: false, prevId: responseId, firstTurn: false }); break;
     }
-    case 'error':
-      busUpdateLast(sid, (a) => { a.blocks = withError(a.blocks, (ev.message as string) || 'stream error'); }); break;
     // ── the task's browser (the browser plug's live view) ──
     case 'browser.opened':
       setConvState(sid, (st) => ({ browser: { open: true, control: 'agent', lastCallAt: Number(ev.at) * 1000 || Date.now(), lastTool: '', held: false,
@@ -754,6 +805,7 @@ const LOAD_READ = { within: 30_000, firstTry: 20_000 };
 // Turns whose own stream ended before the turn did. The feed drew the rest, but what was said
 // between the stream's last byte and the feed taking over reached no one (the feed's copy was
 // suppressed for this tab meanwhile), so the settled read puts the record's whole answer in place.
+// A turn opened while it ran is one too: its text so far was the record's, and the feed drew the rest.
 const _gapped = new Set<string>();
 let _wsFeedOff: (() => void) | null = null;
 function onWorkspaceFrame(f: FeedFrame): void {
@@ -930,6 +982,10 @@ export function useConversationTurn({ harnessId, sessionId, target, onRan, onSes
         // reconstructs a running turn's partial output from its durable trace) and let the bus
         // stream new events on top. If the trace was still empty this is just the placeholder.
         setConvState(convKey, { msgs: m, prevId: lastResponseId, firstTurn: false, loaded: true, busy: true });
+        _gapped.add(sessionId);
+        drawJoined(sessionId);
+        // it ended while this record was on its way: the feed's end frame found nothing here to end
+        if (feedTurnOf(sessionId)?.on === false) settleSoonRef.current(SETTLE_NOW);
       } else {
         // In-flight and we already hold live msgs (switched away/back mid-turn) → keep them.
         setConvState(convKey, { loaded: true });
