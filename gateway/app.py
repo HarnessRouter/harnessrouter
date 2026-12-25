@@ -23269,7 +23269,7 @@ async def media_agent_upload(request: Request) -> dict:
             "media_upload_bytes": str(int(float(sv.get("media_upload_bytes") or 0)) + int(rec["bytes"]))},
             raise_on_fail=True)
     return {"media_id": rec["media_id"], "kind": rec["kind"], "mime": rec["mime"],
-            "bytes": rec["bytes"], "width": rec["width"], "height": rec["height"]}
+            "bytes": rec["bytes"], "width": rec["width"] or None, "height": rec["height"] or None}
 
 
 # ── the app's data plane ──────────────────────────────────────────────────────────────────────
@@ -23540,7 +23540,7 @@ async def post_media_import(hid: str, eid: str, sid: str, request: Request) -> d
             raise uhp_error(503, "server_error", _MEDIA_SCENE_UNREADABLE) from e
 
     return {"media_id": rec["media_id"], "kind": rec["kind"], "mime": rec["mime"],
-            "bytes": rec["bytes"], "width": rec["width"], "height": rec["height"],
+            "bytes": rec["bytes"], "width": rec["width"] or None, "height": rec["height"] or None,
             "seconds": rec["seconds"], "element_id": element_id or None}
 
 

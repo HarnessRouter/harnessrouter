@@ -3559,6 +3559,23 @@ def test_streamed_audio_deltas_are_decoded_one_by_one_and_joined_as_bytes():
     assert got.transcript == "one two three"
 
 
+def test_an_imported_picture_that_could_not_be_measured_has_no_size(api, harness, session, monkeypatch):
+    """No size is an honest answer; 0 x 0 is one nobody measured. In the answer and on the canvas."""
+    monkeypatch.setattr(media_plane, "verify", lambda kind, d, **_: {
+        "mime": "image/png", "ext": "png", "bytes": len(d), "width": 0, "height": 0, "seconds": 0.0})
+    base = f"/v1/harnesses/{harness}/servers/{ENTRY_ID}/sessions/{session}/media"
+    r = api.post(base, content=base64.b64decode(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="))
+    assert r.status_code == 200, r.text
+    rec = r.json()
+    assert rec["width"] is None and rec["height"] is None, rec
+    scene = asyncio.run(app._media_scene_read(session))
+    el = next(e for e in scene["elements"] if e.get("id") == rec["element_id"])
+    media = el["customData"]["media"]
+    assert not media.get("width") and not media.get("height"), media
+    assert el["width"] > 0 and el["height"] > 0, "the tile itself is drawn at the tile's size"
+
+
 @needs_ffmpeg
 def test_a_picture_can_be_imported_and_then_animated_from(api, client, harness, session,
                                                           provider):

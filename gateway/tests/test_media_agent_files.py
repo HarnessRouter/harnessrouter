@@ -516,7 +516,7 @@ def test_where_it_cannot_be_measured_a_picture_is_kept_on_what_its_bytes_say(cli
     hid = _launch(client, kit)
     sid = _session(hid)
     r = _upload(client, _cred(hid, sid), _png(34))
-    assert r.status_code == 200 and r.json()["width"] == 0 and r.json()["height"] == 0
+    assert r.status_code == 200 and r.json()["width"] is None and r.json()["height"] is None       # not measured, never 0 x 0
 
 
 @needs_ffmpeg
