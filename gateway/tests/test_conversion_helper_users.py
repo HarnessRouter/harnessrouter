@@ -205,6 +205,29 @@ own=(can(os.listdir,'.'),os.path.realpath('.'))""" + "\nt['own']=list(own)")
         h.clean(FIRST + 3)
 
 
+def test_a_work_folder_the_gateways_user_made_first_is_closed_and_emptied(volume):
+    text = (pathlib.Path(ch.__file__).resolve().parents[1] / "docker" / "entrypoint.sh").read_text(encoding="utf-8")
+    root_dir = text[text.index("root_dir() {\n"):]
+    root_dir = root_dir[:root_dir.index("\n}\n") + 3]
+    lines = text[text.index('  CONVERT_WORK="$DATA_DIR/conversions"\n'):]
+    lines = lines[:lines.index("\nfi\n")]
+    at = volume / "conversions"
+
+    def plant():
+        os.umask(0)
+        os.makedirs(at / str(FIRST), 0o777)
+        (at / str(FIRST) / "x").write_text("theirs")
+    as_user(PRODUCT, plant, (PRODUCT,))
+    assert at.stat().st_mode & 0o7777 == 0o777 and at.stat().st_uid == PRODUCT
+    subprocess.run(["/bin/bash", "-c", f"set -e\nDATA_DIR={volume}\n{root_dir}{lines}"], check=True)
+    assert at.stat().st_mode & 0o7777 == 0o711 and at.stat().st_uid == 0
+    with pytest.raises(PermissionError):
+        as_user(PRODUCT, lambda: os.mkdir(at / "new"), (PRODUCT,))
+    h = ch.Helper(PRODUCT, PRODUCT, f"{volume.parent}/s3/ask", str(at), [FIRST])
+    h.prepare().close()
+    assert os.listdir(at) == []
+
+
 def test_the_gateways_user_cannot_put_its_own_in_the_work_folders_place(volume):
     text = (pathlib.Path(ch.__file__).resolve().parents[1] / "docker" / "entrypoint.sh").read_text(encoding="utf-8")
     root_dir = text[text.index("root_dir() {\n"):]

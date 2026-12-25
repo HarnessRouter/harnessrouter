@@ -113,6 +113,7 @@ CONVERT_WORK=/var/lib/harnessrouter-convert
 if ! mkdir -p "$CONVERT_WORK" 2>/dev/null || [ ! -w "$CONVERT_WORK" ]; then
   CONVERT_WORK="$DATA_DIR/conversions"
   root_dir "$CONVERT_WORK"
+  chmod 711 "$CONVERT_WORK"                       # one that was there keeps its mode, and could be open to all
 fi
 # A login shell (`bash -lc`, which codex uses for its commands) runs /etc/profile, and Debian's
 # sets PATH from scratch, which dropped the environment's venv and node_modules/.bin that the runner

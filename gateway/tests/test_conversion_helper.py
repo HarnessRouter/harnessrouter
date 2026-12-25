@@ -488,7 +488,7 @@ def test_a_link_in_place_of_a_jobs_folder_goes_and_what_it_names_stays(tmp_path)
     assert h.clean(18001) and h.clean(18002) and os.listdir(tmp_path / "w") == [] and (tmp_path / "theirs" / "kept").exists()
 
 
-@pytest.mark.parametrize("system", ["writable", "read-only", "there and read-only"])
+@pytest.mark.parametrize("system", ["writable", "read-only", "read-only, with a folder open to all", "there and read-only"])
 def test_the_entrypoint_makes_its_folders_before_either_starts(tmp_path, system):
     """The block itself, with this test's folders for the image's and nothing given to root."""
     text = (pathlib.Path(ch.__file__).resolve().parents[1] / "docker" / "entrypoint.sh").read_text(encoding="utf-8")
@@ -503,7 +503,10 @@ def test_the_entrypoint_makes_its_folders_before_either_starts(tmp_path, system)
     (run / "c" / ch.STOPPED).write_text("")                            # from the last start
     if system == "there and read-only":
         (lib / "w").mkdir(mode=0o500)
-    if system == "read-only":
+    if system.startswith("read-only"):
+        if "open" in system:
+            (data / "conversions").mkdir()
+            (data / "conversions").chmod(0o777)
         lib.rmdir()
         lib.write_text("")                                             # nothing can be made below a file, root or not
     block = text[at:end].replace(os.path.dirname(ch.SOCKET), str(run / "c")).replace(ch.WORK, str(lib / "w"))
@@ -514,6 +517,7 @@ def test_the_entrypoint_makes_its_folders_before_either_starts(tmp_path, system)
     assert said[0] == f"-d -m 750 -o root -g x {run / 'c'}" and not (run / "c" / ch.STOPPED).exists()
     want = lib / "w" if system == "writable" else data / "conversions"
     assert said[-2] == str(want) and want.is_dir() and (f"chown root:root {want}" in said) == (system != "writable")
+    assert system == "writable" or want.stat().st_mode & 0o7777 == 0o711
 
 
 def test_the_work_folder_is_the_one_it_is_told(monkeypatch):
