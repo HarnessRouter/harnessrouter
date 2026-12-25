@@ -13,5 +13,5 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   const run = METHODS[req.method as keyof typeof METHODS];
   if (!run) { res.statusCode = 405; res.end(); return; }
   const path = ([] as string[]).concat(req.query.relayed ?? []);
-  await answer(req, res, await run(requestOf(req), { params: Promise.resolve({ path }) }));
+  await answer(req, res, await run(requestOf(req, res), { params: Promise.resolve({ path }) }));
 }

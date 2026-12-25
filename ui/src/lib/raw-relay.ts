@@ -72,12 +72,14 @@ export async function answer(req: IncomingMessage, res: ServerResponse, from: Re
   }
 }
 
-/** The request as a handler in app/ gets it. */
-export function requestOf(req: IncomingMessage): NextRequest {
+/** The request as a handler in app/ gets it. For one that only reads, its signal says when the reader has left. */
+export function requestOf(req: IncomingMessage, res: ServerResponse): NextRequest {
   const headers = new Headers();
   for (const [k, v] of Object.entries(req.headers)) for (const x of Array.isArray(v) ? v : v === undefined ? [] : [v]) headers.append(k, x);
   const bare = req.method === 'GET' || req.method === 'HEAD';
+  const left = new AbortController();
+  if (bare) res.on('close', () => { if (!res.writableFinished) left.abort(); });
   return new NextRequest(new URL(req.url || '/', `http://localhost:${process.env.PORT || 3000}`), {
-    method: req.method, headers, ...(bare ? {} : { body: bodyOf(req), duplex: 'half' }),
+    method: req.method, headers, signal: left.signal, ...(bare ? {} : { body: bodyOf(req), duplex: 'half' }),
   } as ConstructorParameters<typeof NextRequest>[1]);
 }

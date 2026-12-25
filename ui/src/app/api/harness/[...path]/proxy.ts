@@ -139,9 +139,9 @@ async function proxy(req: NextRequest, ctx: { params: Promise<{ path: string[] }
     init.redirect = 'error';
   } else {
     // Next's fetch keeps a second branch of a GET's answer, to answer the same request twice. Nobody reads that one here:
-    // it held all of a download in memory, and kept the gateway sending to a page that was closed. A signal of the
-    // request's own is Next's way out of it.
-    init.signal = new AbortController().signal;
+    // it held all of a download in memory, and kept the gateway sending to a page that was closed. A signal is Next's
+    // way out of it, and this one also ends a wait for a stream that has said nothing yet.
+    init.signal = req.signal;
   }
 
   const started = Date.now();
@@ -185,6 +185,8 @@ async function proxy(req: NextRequest, ctx: { params: Promise<{ path: string[] }
       const v = res.headers.get(h);
       if (v) out[h] = v;
     }
+    // fetch has unpacked a packed answer, and its length was the packed one's
+    if (res.headers.get('content-encoding')) delete out['content-length'];
     // An app's call, placed with an API key: the address its socket opens is completed in the (small) answer. The
     // signed-in page's stays as it came, since the page connects on the address it is open at.
     if (SELF_HOSTED && !selfhostTrusted && auth && res.status === 201 && placesCall(req.method, segs)) {
@@ -193,6 +195,8 @@ async function proxy(req: NextRequest, ctx: { params: Promise<{ path: string[] }
     }
     return new Response(res.body, { status: res.status, headers: out });
   } catch (e: unknown) {
+    // Not the service's doing: the reader left before it answered, and nobody is there to read this.
+    if (init.signal?.aborted) return new Response(null, { status: 499 });
     // Said in the log, with the time it took: a connection that drops after thirteen minutes
     // looks exactly like one that never opened, and nothing recorded the difference. The caller
     // gets a plain sentence: the error's text can hold the address behind this relay.

@@ -11,7 +11,7 @@ const until = async (ok: () => boolean) => { for (let i = 0; i < 200 && !ok(); i
 let server: http.Server;
 const failed: unknown[] = [];
 const serve = async (run: (r: NextRequest) => Promise<Response>) => {
-  server = http.createServer((q, s) => { run(requestOf(q)).then((r) => answer(q, s, r)).catch((e) => { failed.push(e); s.destroy(); }); });
+  server = http.createServer((q, s) => { run(requestOf(q, s)).then((r) => answer(q, s, r)).catch((e) => { failed.push(e); s.destroy(); }); });
   await new Promise<void>((r) => { server.listen(0, '127.0.0.1', r); });
 };
 const ask = (method: string, headers: Record<string, string> = {}) =>
@@ -28,6 +28,17 @@ const pour = (q: http.ClientRequest, n: number) => {
   return sent;
 };
 afterEach(() => { server.closeAllConnections(); server.close(); failed.length = 0; });
+
+test.each([['GET', true], ['POST', false]])('%s: a reader who leaves before the answer begins ends the wait: %s', async (method, ends) => {
+  let signal: AbortSignal | undefined;
+  await serve((r) => { signal = r.signal; return new Promise(() => {}); });
+  const q = ask(method); q.on('error', () => {}); q.end();
+  expect(await until(() => !!signal)).toBe(true);
+  expect(signal!.aborted).toBe(false);
+  q.destroy();
+  if (ends) expect(await until(() => signal!.aborted)).toBe(true);
+  else { await new Promise((r) => setTimeout(r, 100)); expect(signal!.aborted).toBe(false); }     // what was sent is done, seen or not
+});
 
 test('a body goes on whole, with its method, address and headers', async () => {
   let bytes = 0; let seen: unknown[] = [];
