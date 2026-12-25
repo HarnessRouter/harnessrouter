@@ -67,7 +67,7 @@ async def test_replacement_uses_new_pdf_and_deleted_source_does_not_hit_cache(mo
     monkeypatch.setattr(gw, "_blob_list_all", blob_list)
     monkeypatch.setattr(gw, "_blob_delete", blob_delete)
     monkeypatch.setattr(gw, "_convert_to_pdf", convert)
-    monkeypatch.setattr(gw, "_SOFFICE", "soffice")
+    monkeypatch.setattr(gw.office_pdf, "SOFFICE", "soffice")
 
     first = await gw.container_file_pdf(sid, fid, request=None)
     assert first.body == b"pdf:version A"
@@ -132,7 +132,7 @@ async def test_concurrent_versions_never_overwrite_each_others_cache(monkeypatch
     monkeypatch.setattr(gw, "_blob_list_all", blob_list)
     monkeypatch.setattr(gw, "_blob_delete", blob_delete)
     monkeypatch.setattr(gw, "_convert_to_pdf", convert)
-    monkeypatch.setattr(gw, "_SOFFICE", "soffice")
+    monkeypatch.setattr(gw.office_pdf, "SOFFICE", "soffice")
 
     stale_request = asyncio.create_task(gw.container_file_pdf(sid, fid, request=None))
     assert await asyncio.to_thread(a_started.wait, 10)
@@ -160,8 +160,8 @@ def test_the_converter_is_given_its_own_small_environment(monkeypatch):
             f.write(b"%PDF-1.7")
     monkeypatch.setenv("SOME_PROVIDER_API_KEY", "made-up")
     monkeypatch.setenv("LANG", "C.UTF-8")
-    monkeypatch.setattr(gw, "_SOFFICE", "/usr/bin/soffice")
-    monkeypatch.setattr(gw, "_run_group", run)
+    monkeypatch.setattr(gw.office_pdf, "SOFFICE", "/usr/bin/soffice")
+    monkeypatch.setattr(gw.office_pdf, "run_group", run)
     assert gw._convert_to_pdf(b"an office file", "pptx") == b"%PDF-1.7"
     assert seen["env"]["HOME"] == seen["argv"][seen["argv"].index("--outdir") + 1]      # a home of its own
     assert seen["env"]["LANG"] == "C.UTF-8" and seen["env"]["PATH"]
@@ -172,8 +172,8 @@ def test_a_conversion_that_runs_out_of_time_leaves_nothing_running(monkeypatch, 
     launcher, pid_file = tmp_path / "soffice", tmp_path / "pid"
     launcher.write_text(f"#!/bin/sh\nsleep 60 &\necho $! > {pid_file}\nwait\n")       # a launcher, as soffice is
     launcher.chmod(0o755)
-    monkeypatch.setattr(gw, "_SOFFICE", str(launcher))
-    monkeypatch.setattr(gw, "_SOFFICE_SECONDS", 2)
+    monkeypatch.setattr(gw.office_pdf, "SOFFICE", str(launcher))
+    monkeypatch.setattr(gw.office_pdf, "SECONDS", 2)
     began = time.monotonic()
     assert gw._convert_to_pdf(b"an office file", "docx") is None
     assert time.monotonic() - began < 20                        # it did not wait for the one it started
@@ -196,8 +196,8 @@ def test_each_conversion_gets_a_profile_that_fetches_nothing_a_document_links_to
         at = next(a for a in argv if a.startswith("-env:UserInstallation=file:///")).split("file://", 1)[1]
         seen["profile"] = (pathlib.Path(at) / "user" / "registrymodifications.xcu").read_text(encoding="utf-8")
         seen["inside"] = at.startswith(str(pathlib.Path(argv[argv.index("--outdir") + 1]).as_uri())[7:])
-    monkeypatch.setattr(gw, "_SOFFICE", "/usr/bin/soffice")
-    monkeypatch.setattr(gw, "_run_group", run)
+    monkeypatch.setattr(gw.office_pdf, "SOFFICE", "/usr/bin/soffice")
+    monkeypatch.setattr(gw.office_pdf, "run_group", run)
     assert gw._convert_to_pdf(b"an office file", "docx") is None            # this converter made nothing
     assert seen["inside"]
     ET.fromstring(seen["profile"].encode())                     # LibreOffice drops a profile it cannot read, without a word
@@ -233,7 +233,7 @@ def _odf(kind: str, href: str) -> bytes:
     return out.getvalue()
 
 
-@pytest.mark.skipif(not gw._SOFFICE, reason="the document converter is not installed here; the image has it")
+@pytest.mark.skipif(not gw.office_pdf.SOFFICE, reason="the document converter is not installed here; the image has it")
 @pytest.mark.parametrize("kind,ext", [("text", "odt"), ("presentation", "odp")])
 def test_a_linked_picture_is_not_asked_for(monkeypatch, tmp_path, kind, ext):
     asked = []
@@ -251,10 +251,10 @@ def test_a_linked_picture_is_not_asked_for(monkeypatch, tmp_path, kind, ext):
     try:
         doc = _odf(kind, f"http://127.0.0.1:{srv.server_port}/linked.png")
         assert gw._convert_to_pdf(doc, ext) and asked == []
-        version = subprocess.run([gw._SOFFICE, "--version"], capture_output=True, text=True, timeout=60, env={**os.environ, "HOME": str(tmp_path)})
+        version = subprocess.run([gw.office_pdf.SOFFICE, "--version"], capture_output=True, text=True, timeout=60, env={**os.environ, "HOME": str(tmp_path)})
         if tuple(int(n) for n in re.search(r"LibreOffice (\d+)\.(\d+)", version.stdout).groups()) < (26, 8):
             # the control: without the setting, 25.2.3 asks for it. 26.8.3 asks for none either way (both measured)
-            monkeypatch.setattr(gw, "_SOFFICE_PROFILE", gw._SOFFICE_PROFILE.split("<item", 1)[0] + "</oor:items>")
+            monkeypatch.setattr(gw.office_pdf, "PROFILE", gw.office_pdf.PROFILE.split("<item", 1)[0] + "</oor:items>")
             monkeypatch.setattr(gw.media_plane, "off_network", list)                    # nor the network taken away
             assert gw._convert_to_pdf(doc, ext) and asked
         else:

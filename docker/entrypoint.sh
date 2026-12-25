@@ -19,6 +19,7 @@ set -euo pipefail
 #           the model is still there to choose the right one, instead of vanishing. Shared scratch
 #           (/tmp, /var/tmp, /dev/shm) stays writable, because tools hardcode it — see the mode
 #           below. See _isolate_session in runner/server.py.
+#   18001-18008  a document or video conversion, one uid per job (gateway/conversion_helper.py).
 #   19001+  one uid per base, for that base's install alone: its package manager fills its own
 #           directories, and nothing else, as it (install_as_uid, below), and it leaves nothing
 #           running and nothing it owns when the install is over.
@@ -2812,6 +2813,26 @@ if [ "$CALLS_ON" = "1" ] && [ "${HR_REALTIME_PROVIDER:-harness}" = "harness" ] &
     echo "[harnessrouter] no voice calls: the realtime base is not installed (realtime in HR_BACKENDS)"
   fi
 fi
+
+# The conversion helper, before the gateway, which asks it for every document and video conversion: root, so that each runs
+# as a user of its own (18001 to 18008) and with no network (gateway/conversion_helper.py). Clean settings: the container's
+# language and the operator's three limits for ffmpeg. One that exits is started again, unless it says it can't work here
+# (78): then files are not converted, in words, and everything else runs.
+(
+  while :; do
+    convert_status=0
+    env -i PATH=/usr/local/bin:/usr/bin:/bin ${LANG:+LANG="$LANG"} ${LC_ALL:+LC_ALL="$LC_ALL"} ${LC_CTYPE:+LC_CTYPE="$LC_CTYPE"} \
+      ${HR_MEDIA_FFMPEG_MAX_BYTES:+HR_MEDIA_FFMPEG_MAX_BYTES="$HR_MEDIA_FFMPEG_MAX_BYTES"} \
+      ${HR_MEDIA_FFMPEG_THREADS:+HR_MEDIA_FFMPEG_THREADS="$HR_MEDIA_FFMPEG_THREADS"} \
+      ${HR_MEDIA_EXPORT_TIMEOUT_S:+HR_MEDIA_EXPORT_TIMEOUT_S="$HR_MEDIA_EXPORT_TIMEOUT_S"} \
+      "$PY" -I /app/gateway/conversion_helper.py --product-uid "$(id -u "$PRODUCT")" --product-gid "$(id -g "$PRODUCT")" \
+        --sessions-from "${HR_SESSION_UID_BASE:-20000}" --environments-from "${HR_ENV_GID_BASE:-60000}" || convert_status=$?
+    [ "$convert_status" = 78 ] && break
+    echo "[harnessrouter] the conversion helper exited with status $convert_status; starting it again"
+    sleep 5
+  done
+) &
+pids_side+=($!)
 
 # gateway (loopback only), as the product. umask 077: what it creates on the volume (databases,
 # blobs, the secret store) is its alone.

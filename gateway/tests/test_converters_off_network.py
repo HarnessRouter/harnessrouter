@@ -1,7 +1,7 @@
-"""Every converter the gateway starts runs with no network (media_plane.off_network, runner/no_network.py).
+"""Who starts a converter, and that it runs with no network (media_plane.off_network, runner/no_network.py).
 
-  - ffmpeg, ffprobe and LibreOffice each start through the launcher, by a full path, with their arguments unchanged;
-  - in the image, where that can't be had, nothing is converted and a sentence says why;
+  - from source, ffmpeg, ffprobe and LibreOffice each start through the launcher, by a full path, with their arguments unchanged;
+  - in the image the gateway starts none: without the conversion helper nothing is converted and a sentence says why;
   - from source, a system without it (macOS) converts as before;
   - on Linux: a converter really has no connection to this machine's own ports, and still has a local socket.
 """
@@ -32,7 +32,8 @@ def fresh(monkeypatch):
 @pytest.fixture
 def image(monkeypatch, tmp_path):
     (tmp_path / "there").write_text("")
-    monkeypatch.setattr(media_plane, "_ALWAYS_OFF_NETWORK", tmp_path / "there")
+    monkeypatch.setattr(media_plane, "_IMAGE", tmp_path / "there")
+    monkeypatch.setattr(media_plane.conversion_helper, "SOCKET", str(tmp_path / "nobody"))
 
 
 @pytest.fixture
@@ -67,8 +68,8 @@ def test_ffmpeg_and_ffprobe_start_through_the_launcher(asked):
 
 def test_libreoffice_starts_through_the_launcher(asked, monkeypatch):
     seen = []
-    monkeypatch.setattr(gw, "_SOFFICE", "/usr/bin/soffice")
-    monkeypatch.setattr(gw, "_run_group", lambda argv, _env, _s: seen.append(argv))
+    monkeypatch.setattr(gw.office_pdf, "SOFFICE", "/usr/bin/soffice")
+    monkeypatch.setattr(gw.office_pdf, "run_group", lambda argv, _env, _s: seen.append(argv))
     gw._convert_to_pdf(b"an office file", "docx")
     assert seen[0][:5] == [*LAUNCHED, "/usr/bin/soffice"] and "--headless" in seen[0]
 
@@ -77,38 +78,35 @@ BAD = [subprocess.TimeoutExpired("x", 20), OSError("no process"), (1, b"no_netwo
 BAD_IDS = ["late", "not started", "not here", "launcher missing", "killed"]
 
 
-@pytest.mark.parametrize("answer", BAD, ids=BAD_IDS)
-def test_in_the_image_nothing_is_converted_without_it_and_a_sentence_says_so(asked, image, monkeypatch, answer):
-    asked["answer"] = answer
-    with pytest.raises(media_plane.MediaError, match="Nothing was converted"):
-        media_plane.probe_file("/x/shot0.mp4")
-    with pytest.raises(media_plane.MediaError, match="Nothing was converted"):
-        media_plane.assemble([{"path": "/x/shot0.mp4", "in_s": 0.0, "out_s": 1.0}], [], fps=24, resolution="320x240",
-                             out_path="/x/film.mp4")
-    monkeypatch.setattr(gw, "_SOFFICE", "/usr/bin/soffice")
-    monkeypatch.setattr(gw, "_run_group", lambda argv, _env, _s: asked["ran"].append(argv))
-    with pytest.raises(media_plane.ConversionRefused):
-        gw._convert_to_pdf(b"an office file", "docx")
-    assert asked["ran"] == []
-    asked["answer"] = (0, b"")                                         # a bad answer is not kept
-    media_plane.probe_file("/x/shot0.mp4")
-    assert asked["ran"][0][:4] == LAUNCHED
+def test_in_the_image_nothing_is_converted_without_the_helper_and_a_sentence_says_so(asked, image, monkeypatch, tmp_path):
+    clip = tmp_path / "shot0.mp4"
+    clip.write_bytes(b"a clip")
+    monkeypatch.setattr(gw.office_pdf, "SOFFICE", "/usr/bin/soffice")
+    monkeypatch.setattr(gw.office_pdf, "run_group", lambda argv, _env, _s: asked["ran"].append(argv))
+    for start in (lambda: media_plane.probe_file(str(clip)), lambda: media_plane.grab_frame(str(clip)),
+                  lambda: media_plane.assemble([{"path": str(clip), "in_s": 0.0, "out_s": 1.0}], [], fps=24, resolution="320x240",
+                                               out_path=str(tmp_path / "film.mp4")),
+                  lambda: gw._convert_to_pdf(b"an office file", "docx"),
+                  lambda: media_plane._run(["ffprobe", str(clip)], 5), lambda: gw.office_pdf.convert(str(clip), str(tmp_path))):
+        with pytest.raises(media_plane.ConversionRefused) as e:
+            start()
+        assert str(e.value) == media_plane.NOT_RUNNING
+    assert asked["ran"] == [] and asked["checks"] == 0
 
 
 def test_the_preview_route_answers_with_the_sentence(image, asked, monkeypatch):
     async def owned(_r, _c): return "org", {}
     async def file_bytes(_c, _f): return b"an office file", "", "plan.docx"
     async def no_blob(_k, kb=None): return None
-    asked["answer"] = (1, b"")
-    for name, v in (("_owned_session", owned), ("_container_file_bytes", file_bytes), ("_blob_get", no_blob), ("_SOFFICE", "/usr/bin/soffice")):
+    for name, v in (("_owned_session", owned), ("_container_file_bytes", file_bytes), ("_blob_get", no_blob)):
         monkeypatch.setattr(gw, name, v)
+    monkeypatch.setattr(gw.office_pdf, "SOFFICE", "/usr/bin/soffice")
     with pytest.raises(gw.HTTPException) as e:
         asyncio.run(gw.container_file_pdf("s", "f", request=None))
-    assert e.value.status_code == 501 and e.value.detail == media_plane.NOT_CONVERTED
+    assert e.value.status_code == 501 and e.value.detail == media_plane.NOT_RUNNING
 
 
 def test_a_picture_is_kept_unmeasured_and_a_clip_is_refused(image, asked):
-    asked["answer"] = (1, b"")
     got = media_plane.verify("image", b"\x89PNG\r\n\x1a\n" + b"\x00" * 64)
     assert got["mime"] == "image/png" and got["width"] == 0
     with pytest.raises(media_plane.ConversionRefused):
@@ -131,8 +129,8 @@ def test_the_images_file_counts_as_there_when_it_cannot_be_looked_at(monkeypatch
 
 def test_the_image_makes_the_file_where_the_gateway_looks():
     text = (GATEWAY.parent / "Dockerfile").read_text(encoding="utf-8")
-    name = media_plane._ALWAYS_OFF_NETWORK.name
-    assert media_plane._ALWAYS_OFF_NETWORK.parent == GATEWAY.parent    # /app in the image, the gateway being /app/gateway
+    name = media_plane._IMAGE.name
+    assert media_plane._IMAGE.parent == GATEWAY.parent    # /app in the image, the gateway being /app/gateway
     assert f"> /app/{name}" in text and f"chmod 0444 /app/{name}" in text
     assert text.index(f"> /app/{name}") > text.index("chown -R root:root /app"), "made after the tree became root's, by root"
 
@@ -160,7 +158,8 @@ def test_the_gateway_starts_programs_nowhere_else():
                             or n.func.attr in ("run", "call") and getattr(n.func.value, "id", "") == "subprocess"
                             or n.func.attr in ("system", "popen") and getattr(n.func.value, "id", "") == "os"):
                         found.add((f.name, fn.name))
-    assert found == {("app.py", "_run_group"), ("media_plane.py", "_run"), ("media_plane.py", "_filter_holds")}
+    assert found == {("office_pdf.py", "run_group"), ("media_plane.py", "_run"), ("media_plane.py", "_filter_holds"),
+                     ("conversion_helper.py", "quietly"), ("conversion_helper.py", "filter_holds"), ("conversion_helper.py", "as_one_user")}
 
 
 @pytest.mark.skipif(not sys.platform.startswith("linux"), reason="the filter is Linux's")
