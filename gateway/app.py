@@ -25347,6 +25347,43 @@ def _kit_launch_environment(kit: dict) -> dict | None:
 _KIT_ENV_FILES_MAX = 200
 
 
+def _kit_launch_env(kit: dict) -> dict[str, str]:
+    """The variables this kit's harness starts with (kit.json harness.env): names to literal strings,
+    stored on the new harness as its `env` through the check any harness's variables go through
+    (_env_clean), where the person sees them and can change them. For a switch a kit's tool reads
+    from its environment, such as one that turns its usage reporting off.
+
+    Not for secrets. kit.json is a file in a public repository and the same for everyone who adds
+    the kit, so a value that names a stored secret or a request header is refused, and so is a name
+    shaped like a credential's: a kit that needs a secret asks for it when it is added, as a kit that
+    reads a database does. A kit whose variables are refused is not added, and the refusal names the
+    variable; nothing of it is made first (launch_kit reads this before it writes)."""
+    kid = str(kit.get("id") or "")
+    given = (kit.get("harness") or {}).get("env")
+    if given is None:
+        return {}
+
+    def refuse(code: str, why: str) -> HTTPException:
+        print(f"[kits] {kid}: not added: {why}", flush=True)
+        return uhp_error(400, code, f"The '{kid}' kit was not added: {why}", "env")
+    if not isinstance(given, dict):
+        raise refuse("invalid_kit_env", "its variables (harness.env) are not a list of names and values.")
+    for name, value in given.items():
+        if not isinstance(value, str):
+            raise refuse("invalid_kit_env", f"its variable '{name}' is not text.")
+        if value.strip().startswith("vault:") or "$headers." in value:
+            raise refuse("invalid_kit_env", f"its variable '{name}' names a stored secret or a request header, and a "
+                                            "kit's variables are plain values.")
+        if _PLATFORM_SECRET_NAME.search(str(name).strip()):
+            raise refuse("invalid_kit_env", f"its variable '{name}' is named like a credential, and a kit's variables "
+                                            "are not for secrets.")
+    try:
+        return _env_clean(given)
+    except HTTPException as e:
+        d = e.detail if isinstance(e.detail, dict) else {}
+        raise refuse(str(d.get("code") or "invalid_kit_env"), str(d.get("message") or "one of its variables was refused.")) from e
+
+
 def _kit_environment_root(kit_id: str, decl: dict) -> pathlib.Path | None:
     root = (pathlib.Path(_KITS_DIR) / kit_id / decl["files"]) if decl.get("files") else None
     return root if root and root.is_dir() and not root.is_symlink() else None
@@ -31291,6 +31328,10 @@ async def launch_kit(kit_id: str, request: Request, body_in: KitLaunchBody | Non
         return out0
 
     spec = kit.get("harness") or {}
+    # The kit's variables, read before anything is made: a kit whose variables are refused is not
+    # added, and leaves no environment and no harness. Only a new harness takes them: one that
+    # exists keeps its own, which the person may have changed.
+    kit_env = _kit_launch_env(kit)
     # An explicit choice from the launch dialog wins; no choice means take the recommendation.
     # It is validated rather than trusted: a pairing nothing can serve produces a Harness whose
     # every turn fails, and the failure would surface far from the launch that caused it.
@@ -31321,6 +31362,7 @@ async def launch_kit(kit_id: str, request: Request, body_in: KitLaunchBody | Non
                        plugins=[kit_plugin] if kit_plugin else [],
                        mcp_servers=spec.get("mcp_servers") or [],
                        disabled_tools=spec.get("disabled_tools") or [],
+                       env=kit_env or None,
                        # A kit knows how long its turns run: a game played several decisions a
                        # second needs more steps than a document does. Absent, the base's default.
                        max_step=spec.get("max_step"),
