@@ -76,10 +76,17 @@ export interface ChatTarget { name: string; backend: string | null; model?: stri
  *  this reply can't be branched (an older reply, one whose files weren't kept, one that was deleted). Sending again
  *  won't change that, so it says where to go instead. A 404 is the task it goes on from, out of reach now. */
 export const BRANCH_REFUSED = "This reply can't be branched. Branch from another reply, or carry on in the original task.";
+/** The one refusal the person can do something about: the server names a folder that has no commit yet. */
+export const BRANCH_NEEDS_COMMIT = "This reply can't be branched: a folder in its files is a Git repository without a commit. "
+  + 'Make a first commit there, then branch from the next reply.';
 export const BRANCH_SOURCE_GONE = "The task this goes on from can't be opened any more, so it can't be branched.";
-export function branchRefusal(branchFrom: string | undefined, status: unknown, code: string): string {
+/** What a reply that can't be branched is said as, from the server's own `message`. */
+export function branchRefused(message: string): string {
+  return message.includes('a repository without a commit') ? BRANCH_NEEDS_COMMIT : BRANCH_REFUSED;
+}
+export function branchRefusal(branchFrom: string | undefined, status: unknown, code: string, message = ''): string {
   if (!branchFrom) return '';
-  if (code === 'branch_unavailable') return BRANCH_REFUSED;
+  if (code === 'branch_unavailable') return branchRefused(message);
   if (status === 404) return BRANCH_SOURCE_GONE;
   return '';
 }
@@ -1201,7 +1208,8 @@ export function useConversationTurn({ harnessId, sessionId, target, onRan, onSes
           ...taskFacts(),
         });
         if (pendId) dropPending(pendId);
-        const detail = branchRefusal(opts.branchFrom, st, code) || (e instanceof Error ? e.message : String(e));
+        const said = e instanceof Error ? e.message : String(e);
+        const detail = branchRefusal(opts.branchFrom, st, code, said) || said;
         const answering = (opts.input?.[0] as { type?: string; input_request_id?: string } | undefined);
         if (answering?.type === 'input_response') {
           // the question stands: the answer leaves the thread and the card has it back, to send again under the same id. One

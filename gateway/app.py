@@ -13803,8 +13803,9 @@ async def _branch_prepare(info: dict, target: str, org: str, member: str, backen
 
 
 # A point whose commit lacks a folder of the task's, a repository without a commit (the runner's branch_incomplete).
+# The point stays as it is, so the same response is refused again: a later one has the folder once it has a commit.
 _BRANCH_INCOMPLETE = ("This point can't be branched: a folder in it is a repository without a commit. "
-                      "Make a first commit there, then try again.")
+                      "Make a first commit there, then branch from a later response.")
 
 
 def _runner_said(response: httpx.Response, key: str):
