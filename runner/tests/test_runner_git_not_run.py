@@ -98,8 +98,14 @@ def test_a_task_whose_repository_cannot_be_read_clean_is_not_restored(box):
     box.clean(False)
     box.git.clear()
     assert box.client.post(f"/hydrate?identifier={SID}", content=saved).status_code == 500
-    assert server._ws_marker_get(SID) != hashlib.sha256(saved).hexdigest()
+    sha = hashlib.sha256(saved).hexdigest()
+    assert server._ws_marker_get(SID) == ""
+    held = f"/hydrate?identifier={SID}&probe={sha}"
+    assert box.client.post(held, content=b"").json()["skipped"] is False      # so the next turn restores it again
     assert box.git == []
+    box.clean(True)
+    assert box.client.post(f"/hydrate?identifier={SID}", content=saved).json()["restored"] is True
+    assert box.client.post(held, content=b"").json()["skipped"] is True
 
 
 def test_a_branch_whose_repository_cannot_be_read_clean_is_not_restored(box):

@@ -2,8 +2,11 @@
 doesn't keep the rest out, and when git can't take the files in, no commit is named and the files are listed again."""
 import os
 import pathlib
+import shutil
 import subprocess
 import sys
+import tarfile
+import tempfile
 
 import pytest
 from fastapi.testclient import TestClient
@@ -12,6 +15,8 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 import server  # noqa: E402
 
 SID = "s1"
+two_users = pytest.mark.skipif(not sys.platform.startswith("linux") or os.geteuid() != 0,
+                               reason="needs files of two users: root's, on Linux")
 OWN = {"GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null", "PATH": os.environ["PATH"]}
 
 
@@ -199,3 +204,44 @@ def test_past_its_limit_git_is_asked_about_no_folder_and_no_commit_is_named(task
     assert not [a for a in asked if "--dry-run" in a]
     assert ("[git] the workspace was not committed: add failed, too many folders are repositories (1 since the start)"
             in capsys.readouterr().out)
+
+
+@two_users
+def test_a_restored_and_cleaned_repository_belongs_to_its_sessions_user(task, monkeypatch, tmp_path):
+    git(task.ws, "config", "filter.x.clean", "cat")                    # cleaning writes the settings anew without it
+    commit = task.checkpoint()
+    git(task.ws, "config", "filter.x.clean", "cat")
+    archive = tmp_path / "saved.tgz"
+    with tarfile.open(archive, "w:gz") as tar:
+        tar.add(task.ws, arcname=".")
+    root = tempfile.mkdtemp(prefix="hrws-")                            # one a session's user can reach
+    try:
+        os.chmod(root, 0o755)
+        monkeypatch.setattr(server, "WORKSPACE_ROOT", root)
+        monkeypatch.setattr(server, "_SESSION_UIDS", True)
+        for name, query in (("task", ""), ("branch", f"&branch_commit={commit}&branch_head=")):
+            r = task.client.post(f"/hydrate?identifier={name}{query}", content=archive.read_bytes())
+            assert r.status_code == 200, r.text
+            ws = pathlib.Path(server._ws(name))
+            uid = server._session_uid(str(ws))
+            assert uid
+            assert "filter" not in (ws / ".git" / "config").read_text()
+            assert {os.lstat(p).st_uid for p in (ws / ".git", *(ws / ".git").rglob("*"))} == {uid}
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+
+@two_users
+def test_a_folder_another_user_really_owns_has_restore_points(task):
+    print(subprocess.run(["git", "--version"], capture_output=True, text=True).stdout.strip())
+    (task.ws / "new.txt").write_text("made\n")
+    everything = [task.ws, *task.ws.rglob("*")]
+    for p in everything:
+        os.chown(p, 12345, 12345, follow_symlinks=False)
+    refused = subprocess.run(["git", "-C", str(task.ws), "status"], capture_output=True, text=True, env=OWN)
+    assert "dubious ownership" in refused.stderr                       # what git says of this folder by itself
+    assert task.produced() == ["new.txt"]
+    commit = task.checkpoint()
+    for p in (task.ws, *task.ws.rglob("*")):
+        os.chown(p, 0, 0, follow_symlinks=False)                       # for this file's own look at the commit
+    assert task.held(commit)["new.txt"] == "100644"
