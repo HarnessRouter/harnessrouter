@@ -2,7 +2,8 @@
 // Placing a call through the console: an app with an API key gets a whole connect address, and the console's own page keeps the path.
 jest.mock('undici', () => ({ Agent: class { constructor() { /* no connection pool in a test */ } } }));
 jest.mock('@/lib/edition', () => ({ LOCAL_MEMBER: 'owner', LOCAL_ORG: 'local', SELF_HOSTED: true }));
-jest.mock('@/lib/selfhost-auth', () => ({ AUTH_DISABLED: false, SESSION_COOKIE: 'hr_session', sessionValid: async (c?: string) => c === 'signed-in' }));
+jest.mock('@/lib/selfhost-auth', () => ({ AUTH_DISABLED: false, SESSION_COOKIE: 'hr_session' }));
+jest.mock('@/lib/selfhost-session', () => ({ signedIn: async (c?: string) => (c === 'signed-in' ? 'yes' : 'no'), untilSignOut: (b: unknown) => b }));
 
 import { POST } from './proxy';
 

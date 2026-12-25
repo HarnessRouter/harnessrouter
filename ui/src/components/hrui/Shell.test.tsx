@@ -124,6 +124,20 @@ test('Log out ends the instance\'s own session', async () => {
   expect(assign).toHaveBeenCalledWith('/login');
 });
 
+test.each([['refused', () => Promise.resolve({ ok: false, status: 503, json: async () => ({}) })], ['never arrived', () => Promise.reject(new TypeError('offline'))]])(
+  'a Log out that %s says so and stays on the page', async (_how, answer) => {
+    const assign = jest.fn();
+    Object.defineProperty(window, 'location', { configurable: true, value: { ...window.location, assign } });
+    await mount();
+    const others = global.fetch;
+    global.fetch = jest.fn((url: string, init?: RequestInit) => (url === '/api/selfhost/logout' ? answer() : others(url, init))) as unknown as typeof fetch;
+    await openMe();
+    await act(async () => { (Array.from(el.querySelectorAll('.me-pop [role="menuitem"]')).find((r) => r.textContent === 'Log out') as HTMLButtonElement).click(); });
+    for (let i = 0; i < 4; i++) await act(async () => { await Promise.resolve(); });
+    expect(toast).toHaveBeenCalledWith("Logging out didn't work. Try again in a moment.");
+    expect(assign).not.toHaveBeenCalled();
+  });
+
 test('the workspace menu: the workspaces, Workspace settings and New workspace, no organization or invitations', async () => {
   await mount();
   expect(el.querySelector('#the-page')).toBeTruthy();

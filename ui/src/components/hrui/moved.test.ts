@@ -41,5 +41,5 @@ test('a page of this console keeps its own address', () => {
 test('the server answers the redirect, before the sign-in gate', () => {
   const src = readFileSync(join(__dirname, '..', '..', 'middleware.ts'), 'utf8');
   expect(src.indexOf('movedTo(')).toBeGreaterThan(-1);
-  expect(src.indexOf('movedTo(')).toBeLessThan(src.indexOf('sessionValid('));
+  expect(src.indexOf('movedTo(')).toBeLessThan(src.indexOf('askSignedIn('));
 });

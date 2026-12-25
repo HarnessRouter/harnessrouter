@@ -271,7 +271,11 @@ export function HruiShell({ children }: { children: React.ReactNode; ownStyles?:
           {op?.gated === false ? null : (<>
             <hr />
             <button type="button" className="me-row" role="menuitem"
-              onClick={() => { setMeOpen(false); void fetch('/api/selfhost/logout', { method: 'POST' }).catch(() => {}).finally(() => window.location.assign('/login')); }}>{Ic.logout}Log out</button>
+              onClick={() => {
+                setMeOpen(false);
+                void fetch('/api/selfhost/logout', { method: 'POST' }).then((r) => r.ok, () => false)
+                  .then((out) => { if (out) window.location.assign('/login'); else toast("Logging out didn't work. Try again in a moment."); });
+              }}>{Ic.logout}Log out</button>
           </>)}
         </div>
       )}

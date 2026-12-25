@@ -18,8 +18,9 @@
 import type { NextRequest } from 'next/server';
 import { Agent } from 'undici';
 import { LOCAL_MEMBER, LOCAL_ORG, SELF_HOSTED } from '@/lib/edition';
-import { AUTH_DISABLED, SESSION_COOKIE, sessionValid } from '@/lib/selfhost-auth';
+import { AUTH_DISABLED, SESSION_COOKIE } from '@/lib/selfhost-auth';
 import { refusal } from '@/lib/selfhost-access';
+import { signedIn, untilSignOut } from '@/lib/selfhost-session';
 import { relayContentSecurityPolicy } from '@/lib/public-artifact-response';
 import { gatewayFirstSegment, oddSegment } from '@/lib/relay-path';
 import { placesCall, withCallAddress } from '@/lib/call-address';
@@ -47,7 +48,7 @@ const upstream = new Agent({ headersTimeout: maxDuration * 1000, bodyTimeout: ma
 async function proxy(req: NextRequest, ctx: { params: Promise<{ path: string[] }> }) {
   // The sign-in gate, before anything else: this address does not go through the middleware, which would cut its body,
   // and is mounted in pages/api/harness, which reads it as it is sent on.
-  const no = await refusal(req);
+  const no = await refusal(req, signedIn);
   if (no) return no;
   const { path } = await ctx.params;
   const segs = path || [];
@@ -95,8 +96,9 @@ async function proxy(req: NextRequest, ctx: { params: Promise<{ path: string[] }
   // caller with a valid session cookie (the signed-in console) gets internal trust and the
   // pinned local identity; anyone else forwards their Authorization bare, and the gateway's
   // _key_principal is the judge: an invalid key gets the gateway's own 401.
-  const selfhostTrusted = SELF_HOSTED
-    && (AUTH_DISABLED || await sessionValid(req.cookies.get(SESSION_COOKIE)?.value));
+  const cookie = req.cookies.get(SESSION_COOKIE)?.value;
+  const session = SELF_HOSTED && !AUTH_DISABLED ? await signedIn(cookie) : 'no';
+  const selfhostTrusted = SELF_HOSTED && (AUTH_DISABLED || session === 'yes');
   if (INTERNAL_KEY && (SELF_HOSTED ? selfhostTrusted : auth)) {
     headers['x-harness-internal'] = INTERNAL_KEY;
   }
@@ -163,7 +165,8 @@ async function proxy(req: NextRequest, ctx: { params: Promise<{ path: string[] }
       };
       const uhpV = res.headers.get('uhp-version');
       if (uhpV) sse['uhp-version'] = uhpV;
-      return new Response(res.body, { status: res.status, headers: sse });
+      // signing out ends it, in every window that has it open
+      return new Response(session === 'yes' && cookie ? untilSignOut(res.body, cookie) : res.body, { status: res.status, headers: sse });
     }
     // STREAM the response body straight through (HR-INF-015): traces, workspace artifacts, ZIP
     // archives, and file downloads can be GBs, buffering them in the BFF's memory (the old
@@ -214,5 +217,5 @@ export const DELETE = proxy;
 
 /** What Next answers by itself where a route has no OPTIONS, behind the same gate. */
 export async function OPTIONS(req: NextRequest) {
-  return (await refusal(req)) ?? new Response(null, { status: 204, headers: { allow: 'DELETE, GET, HEAD, OPTIONS, PATCH, POST, PUT' } });
+  return (await refusal(req, signedIn)) ?? new Response(null, { status: 204, headers: { allow: 'DELETE, GET, HEAD, OPTIONS, PATCH, POST, PUT' } });
 }

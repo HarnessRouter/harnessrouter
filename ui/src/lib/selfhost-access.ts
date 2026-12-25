@@ -4,7 +4,8 @@
 //
 // Edge-safe: the middleware runs without a filesystem.
 import { NextResponse, type NextRequest } from 'next/server';
-import { AUTH_DISABLED, SELF_HOSTED, SESSION_COOKIE, sessionValid } from '@/lib/selfhost-auth';
+import { AUTH_DISABLED, SELF_HOSTED, SESSION_COOKIE, TRY_AGAIN, type SignedIn } from '@/lib/selfhost-auth';
+import { SIGNED_IN_PATH } from '@/lib/selfhost-gate';
 
 // Static assets shipped IN the image: brand marks, icons, fonts. They are public by
 // construction — baked into a published container and containing no user data — so gating them
@@ -33,6 +34,8 @@ function isPublic(path: string): boolean {
   return path === '/login'
     || path === '/api/selfhost/login'
     || path === '/api/selfhost/logout'
+    // what the middleware asks about a cookie (lib/selfhost-gate.ts); it answers for the caller's own cookie alone
+    || path === SIGNED_IN_PATH
     // UHP discovery is unauthenticated BY SPEC (D-02): a client must be able to learn whether
     // this is a UHP server before deciding what credential to present. The document is version
     // metadata — no user data.
@@ -70,7 +73,7 @@ function isMediaInput(method: string, path: string): boolean {
 }
 
 /** The answer for a request that may not pass, or null for one that may. */
-export async function refusal(req: NextRequest): Promise<NextResponse | null> {
+export async function refusal(req: NextRequest, signedIn: (cookie: string | undefined) => Promise<SignedIn>): Promise<NextResponse | null> {
   const { pathname, search } = req.nextUrl;
   // Hosted has its own login; this gate exists only for the self-hosted image.
   if (!SELF_HOSTED || AUTH_DISABLED) return null;
@@ -78,7 +81,9 @@ export async function refusal(req: NextRequest): Promise<NextResponse | null> {
   if (isPublic(pathname)) return null;
   if (isMediaInput(req.method, pathname)) return null;
   if (isApiKeyCall(req, pathname)) return null;
-  if (await sessionValid(req.cookies.get(SESSION_COOKIE)?.value)) return null;
+  const state = await signedIn(req.cookies.get(SESSION_COOKIE)?.value);
+  if (state === 'yes') return null;
+  if (state === 'unknown') return tryAgain(pathname);
 
   // An API call gets a status it can act on; a page gets sent to the form. Redirecting an API
   // call to HTML would make every fetch look like it succeeded and return a login page as data.
@@ -94,4 +99,12 @@ export async function refusal(req: NextRequest): Promise<NextResponse | null> {
   // link bounce someone off this instance after they authenticate.
   to.search = pathname === '/' ? '' : `?next=${encodeURIComponent(pathname + search)}`;
   return NextResponse.redirect(to);
+}
+
+/** The sign-in could not be checked just now. The cookie stays, so the same request works once it can be. */
+function tryAgain(path: string): NextResponse {
+  const headers = { 'cache-control': 'no-store', 'retry-after': '5' };
+  if (path.startsWith('/api/')) return NextResponse.json({ detail: TRY_AGAIN }, { status: 503, headers });
+  return new NextResponse(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><meta name="color-scheme" content="light dark"><title>HarnessRouter</title><p style="font:16px system-ui;text-align:center;margin:20vh 24px">${TRY_AGAIN}</p>`,
+    { status: 503, headers: { ...headers, 'content-type': 'text/html; charset=utf-8' } });
 }

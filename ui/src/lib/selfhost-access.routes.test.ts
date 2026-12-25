@@ -57,7 +57,7 @@ describe('/api/harness/ asks the gate itself', () => {
   const load = async () => {
     jest.resetModules();
     process.env = { ...env, NEXT_PUBLIC_HR_EDITION: 'selfhost', HR_AUTH_DISABLED: '0', HR_AUTH_USER: 'alice', HR_AUTH_PASSWORD: 'pw-one-two', HARNESS_INTERNAL_KEY: 'k', HARNESS_GATEWAY_URL: 'http://gateway.test' };
-    const asked = jest.fn(async (_u: string, _i: { body?: unknown; redirect?: string; headers: Record<string, string> }) => Response.json({ ok: 1 }));
+    const asked = jest.fn(async (_u: string, _i: { body?: unknown; redirect?: string; headers: Record<string, string> }) => Response.json(_u.endsWith('/api/selfhost/signed-in') ? { state: 'yes' } : { ok: 1 }));
     global.fetch = asked as unknown as typeof fetch;
     const route = await import('@/app/api/harness/[...path]/proxy');
     const { middleware } = await import('@/middleware');

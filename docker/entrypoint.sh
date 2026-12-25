@@ -135,7 +135,7 @@ chmod 644 /etc/profile.d/hr-environment.sh
 # These are the product's, in a directory it can write, so a name here can be a link to anything, or
 # a second name for a file of root's: chown and chmod would follow the one and reach the other. Only
 # a real file with one name, and only a real directory, is handed over.
-find "$DATA_DIR" -maxdepth 1 -type f -links 1 \( -name '*.db' -o -name '*.db-*' -o -name selfhost-auth.json \) \
+find "$DATA_DIR" -maxdepth 1 -type f -links 1 \( -name '*.db' -o -name '*.db-*' -o -name selfhost-auth.json -o -name selfhost-signed-out.json \) \
   -exec chown "$PRODUCT:$PRODUCT" {} + -exec chmod 600 {} +
 find "$DATA_DIR" -maxdepth 1 -type d \( -name blobs -o -name secrets \) -exec chown "$PRODUCT:$PRODUCT" {} + -exec chmod 700 {} +
 # Shared scratch stays USABLE. Sessions get their own TMPDIR inside their workspace (see turn()
