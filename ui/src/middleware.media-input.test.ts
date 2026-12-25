@@ -38,6 +38,7 @@ test.each([
   const res = await run(path, method);
   expect(passed(res)).toBe(false);
   expect(res.status).toBe(401);
+  expect(await res.json()).toEqual({ detail: 'Sign in to continue.' });
 });
 
 test('a page whose address holds the same words still sends a visitor to sign in', async () => {
