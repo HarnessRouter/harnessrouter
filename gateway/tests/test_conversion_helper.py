@@ -208,6 +208,29 @@ def test_a_job_that_uses_too_much_memory_is_ended_where_a_limit_is_set(helper, c
     assert e.value.why == "too_large"
 
 
+@pytest.mark.parametrize("code", [
+    "[open(f'part{i}','wb').write(b'1'*(1<<20)) for i in range(4)]", "os.makedirs('a/b');[open(f'a/b/{i}','wb').write(b'1'*(1<<20)) for i in range(4)]",
+    "[open(f'n{i}','w').close() for i in range(900)]", "os.makedirs('/'.join('d'*40))"], ids=["files", "files below", "many names", "too deep"])
+def test_a_job_that_fills_its_folder_is_ended(helper, clip, monkeypatch, code):
+    monkeypatch.setitem(ch.JOBS, "measure", {**ch.JOBS["measure"], "folder": 3 << 20, "seconds": 20})
+    helper.job(code + "\nsay({'info':{'seconds':1}});time.sleep(60)")
+    with pytest.raises(ch.NotDone) as e:
+        ch.ask("measure", [clip], {})
+    assert e.value.why == "too_large" and helper.processes(18001)[0] == 0 and os.listdir(helper.work) == []
+
+
+def test_what_it_was_given_does_not_count_and_no_link_is_followed(helper, clip, monkeypatch, capfd):
+    monkeypatch.setitem(ch.JOBS, "measure", {**ch.JOBS["measure"], "folder": 3 << 20})
+    pathlib.Path(clip).write_bytes(b"1" * (5 << 20))
+    helper.job(f"os.symlink('/','all');os.symlink({clip!r},'large');os.mkdir('d');open('d/x','wb').write(b'1'*(2<<20));time.sleep(1);say({{'info':{{'seconds':1}}}})")
+    assert ch.ask("measure", [clip], {}) == {"seconds": 1}
+    assert re.search(r"measure: \S+s, up to \d+ MB, up to 2 MB on disk, done", capfd.readouterr().out)
+
+
+def test_every_job_has_room_for_its_result():
+    assert all(j["folder"] > j["file"] for j in ch.JOBS.values())
+
+
 def test_a_file_that_is_not_plain_or_too_large_is_not_taken(helper, clip, tmp_path, monkeypatch):
     helper.job("say({'info':{'seconds':1}})")
     r, w = os.pipe()
@@ -416,8 +439,45 @@ def test_the_entrypoint_starts_it_as_root_before_the_gateway_with_clean_settings
     at = text.index("/app/gateway/conversion_helper.py")
     block = text[text.rindex("\n(\n", 0, at):text.index("\n) &", at)]
     assert "env -i " in block and "AS_PRODUCT" not in block and at < text.index("-m uvicorn app:app")
-    assert '= 78 ] && break' in block and f"{ch.CANT_WORK_HERE}" == "78"
+    assert f'= {ch.CANT_WORK_HERE} ]; then : > "$CONVERT_DIR/{ch.STOPPED}"; break; fi' in block and '--work "$CONVERT_WORK"' in block
     assert not any(w in block for w in ("KEY", "SECRET", "TOKEN", "PASSWORD"))
+
+
+@pytest.mark.parametrize("system", ["writable", "read-only", "there and read-only"])
+def test_the_entrypoint_makes_its_folders_before_either_starts(tmp_path, system):
+    """The block itself, with this test's folders for the image's and nothing given to root."""
+    text = (pathlib.Path(ch.__file__).resolve().parents[1] / "docker" / "entrypoint.sh").read_text(encoding="utf-8")
+    at = text.index(f"CONVERT_DIR={os.path.dirname(ch.SOCKET)}\n")
+    end = text.index("\nfi\n", at) + 4
+    assert end < text.index("-m uvicorn app:app") and end < text.index("/app/gateway/conversion_helper.py") and f"CONVERT_WORK={ch.WORK}\n" in text[at:end]
+    assert end < text.index("root_dir \"$TOOLS\""), "before anything of another user's runs: root_dir asks for that"
+    run, lib, data = tmp_path / "run", tmp_path / "lib", tmp_path / "data"
+    for d in (run, lib, data):
+        d.mkdir()
+    (run / "c").mkdir()
+    (run / "c" / ch.STOPPED).write_text("")                            # from the last start
+    if system == "there and read-only":
+        (lib / "w").mkdir(mode=0o500)
+    if system == "read-only":
+        lib.rmdir()
+        lib.write_text("")                                             # nothing can be made below a file, root or not
+    block = text[at:end].replace(os.path.dirname(ch.SOCKET), str(run / "c")).replace(ch.WORK, str(lib / "w"))
+    head = f"set -e; PRODUCT=x; DATA_DIR={data}; install() {{ mkdir -p \"${{@: -1}}\"; echo \"$@\"; }}; root_dir() {{ mkdir -p \"$1\"; echo root_dir \"$1\"; }}\n"
+    if system == "there and read-only" and os.geteuid() == 0:
+        pytest.skip("root can write there")
+    said = subprocess.run(["/bin/bash", "-c", head + block + '\necho "$CONVERT_WORK"'], capture_output=True, text=True, check=True).stdout.split("\n")
+    assert said[0] == f"-d -m 750 -o root -g x {run / 'c'}" and not (run / "c" / ch.STOPPED).exists()
+    want = lib / "w" if system == "writable" else data / "conversions"
+    assert said[-2] == str(want) and want.is_dir() and (f"root_dir {want}" in said) == (system != "writable")
+
+
+def test_the_work_folder_is_the_one_it_is_told(monkeypatch):
+    made = []
+    monkeypatch.setattr(sys, "argv", ["x", "--product-uid", "1", "--product-gid", "1", "--sessions-from", "20000", "--environments-from", "60000", "--work", "/d/c"])
+    monkeypatch.setattr(ch.os, "geteuid", lambda: 0)
+    monkeypatch.setattr(ch.Helper, "quietly", lambda *a: 0)
+    monkeypatch.setattr(ch.Helper, "prepare", lambda self: made.append(self.work) or (_ for _ in ()).throw(OSError("stops here")))
+    assert ch.main() == 1 and made == ["/d/c"]
 
 
 def test_the_time_a_socket_may_be_named_fits(): assert len(ch.SOCKET) < 100 and socket.AF_UNIX

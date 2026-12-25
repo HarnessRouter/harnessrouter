@@ -103,6 +103,17 @@ chmod 751 "$HR_ENV_ROOT" /env
 export HR_RUNNER_CACHE="${HR_RUNNER_CACHE:-$DATA_DIR/runner-cache}"
 root_dir "$HR_RUNNER_CACHE"
 chmod 755 "$HR_RUNNER_CACHE"
+# The conversion helper's two folders (gateway/conversion_helper.py), root's. The socket's: while it is there the gateway starts
+# no converter itself, so it is made here, before either of them runs. The work folder: on the volume only where the system
+# itself is read-only; not in /run, which can be memory, and a film is large.
+CONVERT_DIR=/run/harnessrouter-convert
+install -d -m 750 -o root -g "$PRODUCT" "$CONVERT_DIR"
+rm -f -- "$CONVERT_DIR/stopped-for-good"
+CONVERT_WORK=/var/lib/harnessrouter-convert
+if ! mkdir -p "$CONVERT_WORK" 2>/dev/null || [ ! -w "$CONVERT_WORK" ]; then
+  CONVERT_WORK="$DATA_DIR/conversions"
+  root_dir "$CONVERT_WORK"
+fi
 # A login shell (`bash -lc`, which codex uses for its commands) runs /etc/profile, and Debian's
 # sets PATH from scratch, which dropped the environment's venv and node_modules/.bin that the runner
 # had put first (measured on 0.26.0-rc.1: `python3` was /usr/local's, not the venv's). The runner
@@ -2817,7 +2828,7 @@ fi
 # The conversion helper, before the gateway, which asks it for every document and video conversion: root, so that each runs
 # as a user of its own (18001 to 18008) and with no network (gateway/conversion_helper.py). Clean settings: the container's
 # language and the operator's three limits for ffmpeg. One that exits is started again, unless it says it can't work here
-# (78): then files are not converted, in words, and everything else runs.
+# (78): then files are not converted, in words (the gateway looks for the file made here), and everything else runs.
 (
   while :; do
     convert_status=0
@@ -2826,8 +2837,9 @@ fi
       ${HR_MEDIA_FFMPEG_THREADS:+HR_MEDIA_FFMPEG_THREADS="$HR_MEDIA_FFMPEG_THREADS"} \
       ${HR_MEDIA_EXPORT_TIMEOUT_S:+HR_MEDIA_EXPORT_TIMEOUT_S="$HR_MEDIA_EXPORT_TIMEOUT_S"} \
       "$PY" -I /app/gateway/conversion_helper.py --product-uid "$(id -u "$PRODUCT")" --product-gid "$(id -g "$PRODUCT")" \
-        --sessions-from "${HR_SESSION_UID_BASE:-20000}" --environments-from "${HR_ENV_GID_BASE:-60000}" || convert_status=$?
-    [ "$convert_status" = 78 ] && break
+        --sessions-from "${HR_SESSION_UID_BASE:-20000}" --environments-from "${HR_ENV_GID_BASE:-60000}" \
+        --work "$CONVERT_WORK" || convert_status=$?
+    if [ "$convert_status" = 78 ]; then : > "$CONVERT_DIR/stopped-for-good"; break; fi
     echo "[harnessrouter] the conversion helper exited with status $convert_status; starting it again"
     sleep 5
   done

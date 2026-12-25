@@ -41,7 +41,8 @@ import time
 
 HERE = pathlib.Path(__file__).resolve().parent
 SOCKET = "/run/harnessrouter-convert/ask"
-WORK = "/var/lib/harnessrouter-convert"          # not /run, which is memory on some systems, and a film is large
+WORK = "/var/lib/harnessrouter-convert"          # not /run, which is memory on some systems, and a film is large. On a
+                                                 # read-only system docker/entrypoint.sh names a folder on the data volume
 LAUNCHER = str(HERE.parent / "runner" / "no_network.py")
 JOB = str(HERE / "conversion_job.py")
 UIDS = range(18001, 18009)
@@ -50,6 +51,8 @@ SHARED = ("/tmp", "/var/tmp", "/dev/shm", "/run/lock")
 FILMS_AT_ONCE = 6                                # films take minutes: two users stay free for previews and measuring
 REFUSED_BY_LAUNCHER = 126
 CANT_WORK_HERE = 78                              # this program's exit when starting it again would not help
+STOPPED = "stopped-for-good"                     # the file docker/entrypoint.sh then leaves beside the socket
+DEEPEST = 32                                     # folders within folders a job may make
 NO_FILTER_LINE = "Conversions run without the network block on this system."
 MESSAGE_MAX, FILES_MAX, INPUT_MAX = 1 << 20, 512, 16 << 30
 
@@ -63,12 +66,13 @@ def _film_seconds() -> int:
 
 
 # A job: the time it may take as a whole (each program in it has its own, shorter one), the largest file it may write,
-# and the file it leaves. `memory`: bytes all its processes may use together, or 0 for no limit.
+# and the file it leaves. `folder`: bytes it may add to its folder in all, beside the files it was given: room for one result
+# at its largest and for what LibreOffice puts there. `memory`: bytes all its processes may use together, or 0 for no limit.
 JOBS = {
-    "office_pdf": {"seconds": 150, "file": 1 << 30, "result": "in0.pdf", "memory": 0},
-    "measure": {"seconds": 90, "file": 1 << 20, "result": None, "memory": 0},
-    "frame": {"seconds": 210, "file": 1 << 28, "result": "frame.jpg", "memory": 0},
-    "film": {"seconds": _film_seconds() + 900, "file": 8 << 30, "result": "film.mp4", "memory": 0},
+    "office_pdf": {"seconds": 150, "file": 1 << 30, "folder": 2 << 30, "result": "in0.pdf", "memory": 0},
+    "measure": {"seconds": 90, "file": 1 << 20, "folder": 1 << 26, "result": None, "memory": 0},
+    "frame": {"seconds": 210, "file": 1 << 28, "folder": 1 << 29, "result": "frame.jpg", "memory": 0},
+    "film": {"seconds": _film_seconds() + 900, "file": 8 << 30, "folder": 9 << 30, "result": "film.mp4", "memory": 0},
 }
 WORD = re.compile(r"[a-z0-9]{1,8}")
 SIZE = re.compile(r"[1-9][0-9]{0,4}x[1-9][0-9]{0,4}")
@@ -184,6 +188,33 @@ def copy(src: int, dst: int, limit: int) -> None:
         view = memoryview(part)
         while view:
             view = view[os.write(dst, view):]
+
+
+def held(at: int, limit: float = math.inf, deep: int = 0) -> int:
+    """The bytes in an open folder and all below it, a page more for each name; counting ends past `limit`. No link is
+    followed. Folders deeper than DEEPEST count as past it: no converter makes them."""
+    total = 0
+    with os.scandir(at) as names:
+        for e in names:
+            try:
+                st = e.stat(follow_symlinks=False)
+            except OSError:                                      # gone meanwhile
+                continue
+            total += st.st_size + 4096
+            if stat.S_ISDIR(st.st_mode) and total <= limit:
+                if deep >= DEEPEST:
+                    return total + (1 << 62)
+                try:
+                    below = os.open(e.name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=at)
+                except OSError:
+                    continue
+                try:
+                    total += held(below, limit - total, deep + 1)
+                finally:
+                    os.close(below)
+            if total > limit:
+                break
+    return total
 
 
 def log(words: str) -> None:
@@ -377,6 +408,7 @@ class Helper:
         self.put(folder, "job.json", uid, lambda dst: os.write(dst, doc))
         at = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)
         try:
+            given = held(at)
             self.give(at, uid)
             limits = {k: self.at_most(k, v) for k, v in (("core", 0), ("nofile", 4096), ("nproc", 2048), ("fsize", spec["file"]))}
             kept = {k: os.environ[k] for k in ("LANG", "LC_ALL", "LC_CTYPE", "HR_MEDIA_FFMPEG_MAX_BYTES", "HR_MEDIA_FFMPEG_THREADS",
@@ -386,10 +418,11 @@ class Helper:
                                  env={**kept, "PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": folder, "TMPDIR": folder}, cwd="/",
                                  stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True,
                                  umask=0o077)
-            why, peak = "", 0
+            why, peak, added = "", 0, 0
             while p.poll() is None:
                 peak = max(peak, self.processes(uid)[1])
-                if spec["memory"] and peak > spec["memory"]:
+                added = max(added, held(at, given + spec["folder"]) - given)
+                if added > spec["folder"] or (spec["memory"] and peak > spec["memory"]):
                     why = "too_large"
                 elif time.monotonic() - began > spec["seconds"]:
                     why = "too_long"
@@ -401,7 +434,8 @@ class Helper:
             if not self.end_all(uid):
                 raise RuntimeError("a process would not end")
             code = p.wait()
-            log(f"{job}: {time.monotonic() - began:.1f}s, up to {peak >> 20} MB, {why or ('done' if code == 0 else f'exit {code}')}")
+            log(f"{job}: {time.monotonic() - began:.1f}s, up to {peak >> 20} MB, up to {min(added, spec['folder']) >> 20} MB on disk, "
+                f"{why or ('done' if code == 0 else f'exit {code}')}")
             if why or code:
                 return {"why": why or ("no_network_block" if code == REFUSED_BY_LAUNCHER else "failed")}, None
             return self.taken(at, uid, spec)
@@ -517,13 +551,14 @@ def main() -> int:
     a.add_argument("--product-gid", type=int, required=True)
     a.add_argument("--sessions-from", type=int, required=True)
     a.add_argument("--environments-from", type=int, required=True)
+    a.add_argument("--work", default=WORK)
     given = a.parse_args()
     os.umask(0o077)
     for name, first in (("HR_SESSION_UID_BASE", given.sessions_from), ("HR_ENV_GID_BASE", given.environments_from)):
         if first <= UIDS[-1] and UIDS[0] < first + SPAN:
             log(f"files can't be converted: {name}={first} gives out the users {UIDS[0]} to {UIDS[-1]}, which conversions run as")
             return CANT_WORK_HERE
-    h = Helper(given.product_uid, given.product_gid)
+    h = Helper(given.product_uid, given.product_gid, work=given.work)
     if os.geteuid() != 0 or h.quietly(UIDS[0], "/bin/true") != 0:
         log("files can't be converted: this container may not start a program as another user")
         return CANT_WORK_HERE

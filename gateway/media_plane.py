@@ -2194,9 +2194,11 @@ def ffmpeg_env() -> dict:
 # In the image, not this process: the conversion helper (conversion_helper.py), which runs each job as a user of its own and
 # with no network. There the functions below that need a converter (probe_file, grab_frame, assemble, and app.py's
 # _convert_to_pdf) ask it, and the job it starts calls the same functions again (IN_A_JOB), so a command is built in one place.
-# The image holds the file named below, root's, made in the Dockerfile. Where it is, a converter is never started from the
-# gateway, whatever does or doesn't answer; no setting changes that, and an image built from ours has it too. Run from source
-# there is no such file: converters start here, through runner/no_network.py where that works, else as they always did.
+# Two things say so, and either is enough: the file named below, root's, made in the Dockerfile; and the folder of the helper's
+# socket, which docker/entrypoint.sh makes as root before it starts the helper or this process, for an image with a Dockerfile
+# of its own and our entrypoint. With one of them a converter is never started from the gateway, whatever does or doesn't
+# answer; no setting changes that. Run from source there is neither: converters start here, through runner/no_network.py where
+# that works, else as they always did.
 _ROOT = pathlib.Path(__file__).resolve().parents[1]
 _LAUNCHER = _ROOT / "runner" / "no_network.py"
 _IMAGE = _ROOT / "conversions-use-the-helper"
@@ -2204,23 +2206,32 @@ IN_A_JOB = False                           # conversion_job.py sets it, in its o
 _FILTER_HOLDS: list[bool] = []             # [True] once the launcher has proven its filter here; a bad answer is not kept
 NOT_RUNNING = ("This file could not be converted because the conversion service isn't running. Restart HarnessRouter and "
                "try again.")
+NOT_WITH_THESE_SETTINGS = "Files can't be converted with this server's settings. The server's log says why."
 NOT_CONVERTED = "This file was not converted, because the conversion could not be kept off the network. Try again."
 NotDone = conversion_helper.NotDone
 
 
 class ConversionRefused(MediaError):
-    """No converter was started, and the sentence says why: NOT_RUNNING or NOT_CONVERTED."""
+    """No converter was started, and the sentence says why: NOT_RUNNING, NOT_WITH_THESE_SETTINGS or NOT_CONVERTED."""
 
 
 def _in_the_image() -> bool:
-    """Whether the image's file is there. One that can't be looked at for another reason counts as there."""
-    try:
-        os.lstat(_IMAGE)
-    except FileNotFoundError:
-        return False
-    except OSError:
-        pass
-    return True
+    """Whether the image's file or the helper's folder is there. One that can't be looked at counts as there."""
+    for path in (_IMAGE, os.path.dirname(conversion_helper.SOCKET)):
+        try:
+            os.lstat(path)
+        except FileNotFoundError:
+            continue
+        except OSError:
+            pass
+        return True
+    return False
+
+
+def _nobody_answers() -> str:
+    """Why the helper doesn't: it stopped for good, which docker/entrypoint.sh wrote down beside the socket, or it isn't running."""
+    stopped = os.path.join(os.path.dirname(conversion_helper.SOCKET), conversion_helper.STOPPED)
+    return NOT_WITH_THESE_SETTINGS if os.path.lexists(stopped) else NOT_RUNNING
 
 
 def through_helper() -> bool:
@@ -2234,7 +2245,7 @@ def ask_helper(job: str, paths: list[str], params: dict, out: str | None = None)
         return conversion_helper.ask(job, paths, params, out)
     except conversion_helper.NotRunning as e:
         print(f"[media] a file was not converted: the conversion service did not answer ({e})", flush=True)
-        raise ConversionRefused(NOT_RUNNING) from e
+        raise ConversionRefused(_nobody_answers()) from e
     except NotDone as e:
         if e.why == "refused":
             raise ConversionRefused(NOT_RUNNING) from e

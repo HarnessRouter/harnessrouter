@@ -164,6 +164,29 @@ def test_an_answer_that_is_not_roots_is_not_believed(helper, monkeypatch):
     assert pathlib.Path(got).read_bytes() == b""
 
 
+def test_its_work_may_be_on_the_data_volume(helper, monkeypatch):
+    """A read-only system: the work folder is root's in the gateway's data folder, which the entrypoint makes root:agent 1771."""
+    data = pathlib.Path(helper.dir, "data")
+    data.mkdir()
+    os.chown(data, 0, PRODUCT)
+    os.chmod(data, 0o1771)
+    h = ch.Helper(PRODUCT, PRODUCT, f"{helper.dir}/s2/ask", str(data / "conversions"), [FIRST + 3])
+    monkeypatch.setattr(ch, "SOCKET", h.sock)
+    s = h.prepare()
+    try:
+        threading.Thread(target=h.serve, args=(s,), daemon=True).start()
+        helper.job("say({'info':{'seconds':os.getuid()}})")
+        assert as_user(PRODUCT, lambda: ch.ask("measure", [helper.clip], {})) == {"seconds": FIRST + 3}
+        for uid in (PRODUCT, SESSION):
+            with pytest.raises(PermissionError):
+                as_user(uid, lambda: os.listdir(h.work), (PRODUCT,) if uid == PRODUCT else ())
+            with pytest.raises(PermissionError):
+                as_user(uid, lambda: os.rename(h.work, str(data / "mine")), (PRODUCT,) if uid == PRODUCT else ())
+    finally:
+        s.close()
+        h.clean(FIRST + 3)
+
+
 KEEPS_WRITING = """
 def write():
   while 1:

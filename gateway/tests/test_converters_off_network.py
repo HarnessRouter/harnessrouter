@@ -78,7 +78,19 @@ BAD = [subprocess.TimeoutExpired("x", 20), OSError("no process"), (1, b"no_netwo
 BAD_IDS = ["late", "not started", "not here", "launcher missing", "killed"]
 
 
-def test_in_the_image_nothing_is_converted_without_the_helper_and_a_sentence_says_so(asked, image, monkeypatch, tmp_path):
+@pytest.fixture(params=["the image's file", "the helper's folder", "both"])
+def either(request, monkeypatch, tmp_path):
+    """The image as each of its two signs shows it, with nobody at the socket. The folder alone: our entrypoint in an image of
+    somebody else's making. Gives the folder, or None."""
+    (tmp_path / "file").write_text("")
+    (tmp_path / "folder").mkdir()
+    file, folder = request.param != "the helper's folder", request.param != "the image's file"
+    monkeypatch.setattr(media_plane, "_IMAGE", tmp_path / ("file" if file else "no-file"))
+    monkeypatch.setattr(media_plane.conversion_helper, "SOCKET", str(tmp_path / ("folder" if folder else "no-folder") / "ask"))
+    return tmp_path / "folder" if folder else None
+
+
+def test_in_the_image_nothing_is_converted_without_the_helper_and_a_sentence_says_so(asked, either, monkeypatch, tmp_path):
     clip = tmp_path / "shot0.mp4"
     clip.write_bytes(b"a clip")
     monkeypatch.setattr(gw.office_pdf, "SOFFICE", "/usr/bin/soffice")
@@ -92,6 +104,18 @@ def test_in_the_image_nothing_is_converted_without_the_helper_and_a_sentence_say
             start()
         assert str(e.value) == media_plane.NOT_RUNNING
     assert asked["ran"] == [] and asked["checks"] == 0
+
+
+def test_a_helper_that_stopped_for_good_has_a_sentence_of_its_own(asked, either, tmp_path):
+    if either is None:
+        return                                                         # no folder, so nowhere to say it
+    clip = tmp_path / "shot0.mp4"
+    clip.write_bytes(b"a clip")
+    (either / media_plane.conversion_helper.STOPPED).write_text("")
+    with pytest.raises(media_plane.ConversionRefused) as e:
+        media_plane.probe_file(str(clip))
+    assert str(e.value) == media_plane.NOT_WITH_THESE_SETTINGS == \
+        "Files can't be converted with this server's settings. The server's log says why."
 
 
 def test_the_preview_route_answers_with_the_sentence(image, asked, monkeypatch):
