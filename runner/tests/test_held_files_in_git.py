@@ -364,6 +364,35 @@ def test_git_s_version_is_written_through_no_filter(two):
     assert (two / OC).read_text() == "other's\n"
 
 
+def test_only_an_id_is_handed_back_to_git(two, monkeypatch):
+    real_git, real_index, asked = rs._git, rs._held_index, []
+
+    def watched(cwd, *args, **k):
+        if args[:2] == ("cat-file", "blob"):
+            asked.append(args[2])
+        return real_git(cwd, *args, **k)
+    rs._hold_project_config(str(two), "opencode")
+    git(two, "checkout", "-q", "other")
+    monkeypatch.setattr(rs, "_git", watched)
+    monkeypatch.setattr(rs, "_held_index", lambda *a: {
+        path: [re.sub(r"[0-9a-f]{40}", "no-id", e) for e in entries] for path, entries in real_index(*a).items()})
+    rs._restore_held(str(two))
+    assert asked and set(asked) == {""}
+    assert (two / OC).read_text() == f"committed {OC}\n"
+
+
+def test_a_head_that_is_no_id_is_written_down_as_none(two, monkeypatch):
+    real_git = rs._git
+
+    def other(cwd, *args, **k):
+        r = real_git(cwd, *args, **k)
+        if args[0] == "rev-parse":
+            r.stdout = "no-id\n"
+        return r
+    monkeypatch.setattr(rs, "_git", other)
+    assert rs._held_note(str(two), [OC])[0].startswith("head \n!")
+
+
 def test_the_set_aside_copy_stays_when_git_s_version_cannot_be_written(two, monkeypatch):
     rs._hold_project_config(str(two), "opencode")
     git(two, "checkout", "-q", "other")

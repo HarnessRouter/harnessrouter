@@ -1481,7 +1481,7 @@ def _held_follow_git(cwd: str, head: str, files: dict[str, tuple[bool, str]]) ->
                 with open(os.open(there, os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0)), "rb") as fh:
                     data = fh.read()
         if len(entries) == 1:                      # as the repository stores it, through no filter
-            r = _git(cwd, "cat-file", "blob", oid, raw=True)
+            r = _git(cwd, "cat-file", "blob", _git_oid(oid), raw=True)
             if r.returncode:
                 raise RuntimeError(r.stderr.decode(errors="replace").strip()[:160])
             data = r.stdout
