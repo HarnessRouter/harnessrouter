@@ -3607,6 +3607,33 @@ async def _replay_output_from_trace(base: str, resp_id: str, model: str, since_m
         return []
 
 
+def _cards_carried(output: list[dict], cards: dict | None) -> list[dict]:
+    """A turn's output rebuilt from its trace (_replay_output_from_trace), with the file cards the server that finished
+    it put on its answer (the translator's cards_item): the trace holds the runner's events only, so the stored answer
+    of a turn finished by another server had no card while its live stream did. The cards go on the message they were
+    put on: the turn's last item, when the cards' message had text; a message opened only for the cards is carried over
+    whole. A card the output already holds is not added twice."""
+    if not cards:
+        return output
+    part = next((p for p in cards.get("content") or [] if p.get("type") == "output_text"), None) or {}
+    have = {a.get("file_id") for o in output if o.get("type") == "message" for p in o.get("content") or []
+            for a in p.get("annotations") or [] if a.get("type") == "container_file_citation"}
+    new = [a for a in part.get("annotations") or []
+           if a.get("type") == "container_file_citation" and a.get("file_id") not in have]
+    if not new:
+        return output
+    last = output[-1] if output else None
+    if str(part.get("text") or "") and last and last.get("type") == "message":
+        content = list(last.get("content") or [])
+        i = next((n for n, p in enumerate(content) if p.get("type") == "output_text"), None)
+        if i is not None:
+            text = str(content[i].get("text") or "")
+            content[i] = {**content[i], "annotations": [*(content[i].get("annotations") or []),
+                                                        *({**a, "end_index": len(text)} for a in new)]}
+            return [*output[:-1], {**last, "content": content}]
+    return [*output, {**cards, "content": [{**part, "annotations": new}]}]
+
+
 async def _adopt_orphan_turn(sid: str, org: str, v: dict) -> bool:
     """Resume harvesting a RUNNING turn whose owning replica died (deploy / autoscale scale-in /
     crash) — the turn is still executing in its sandbox, but nobody is pulling its events into the
@@ -3773,8 +3800,11 @@ async def _adopt_orphan_turn(sid: str, org: str, v: dict) -> bool:
         # deliverable (a Stop that lands after the file is saved, an OOM at finalize) — skipping
         # collection threw those files away from the record while they sat in the workspace.
         produced = await _collect_produced(sid, set())
-    except Exception:  # noqa: BLE001
-        pass
+    except Exception as e:  # noqa: BLE001 — not collected: said so, never taken for a turn with no file
+        produced = _collection_failed(f"raised {type(e).__name__}")
+    # The session's changed-files record, as a turn's own end keeps it: a turn finished here left the previous turn's
+    # record standing, so ?changed=true answered that turn's files for this one.
+    await _changed_put(sid, produced, resp_id, org=org, fence=fence)
     # The turn's browser closes BEFORE the trace is finalized: its stop row (the vendor's stop
     # takes seconds) must be in the trace, and the first read of a finished trace caches the
     # chunks present at that moment for every later read. Closed from persist() it landed after
@@ -3812,9 +3842,10 @@ async def _adopt_orphan_turn(sid: str, org: str, v: dict) -> bool:
         # the turn's start, not this adoption's (the translator's created_at is the adoption time)
         stored["_created_ms"] = (_orig_rec or {}).get("_created_ms") or turn_since_ms or None
         if full_output:
-            # the trace holds the runner's events, not the gateway's own closing paragraph on files
-            # too large to attach (complete), so that paragraph is carried over onto the record
+            # the trace holds the runner's events, not the gateway's own file cards and closing paragraph on files
+            # too large to attach (complete), so both are carried over onto the record
             note = translator.note_item
+            full_output = _cards_carried(full_output, translator.cards_item)
             stored["output"] = full_output + ([note] if note and note not in full_output else [])
             if _status == "incomplete" and translator.input_request:
                 # ...and so is the question: its message and its item are the gateway's as well (§3.2)
@@ -9240,6 +9271,7 @@ class _RespTranslator:
         self.cur: dict | None = None
         self.any_text = False
         self.note_item: dict | None = None   # the answer's paragraph on files too large to attach (complete)
+        self.cards_item: dict | None = None  # the message the answer's file cards were put on (complete)
 
     def _ev(self, type_: str, **f) -> dict:
         e = {"type": type_, "sequence_number": self.seq, **f}
@@ -9480,6 +9512,8 @@ class _RespTranslator:
                 evs += self._open_message()
             self.cur["annotations"] = _file_citations(files, self.cur["text"])
         evs += self._close_cur()
+        if files:
+            self.cards_item = self.output[-1]   # for a record rebuilt from the trace, as note_item (_cards_carried)
         if big:
             evs += self._open_message()
             evs += self._handle("text", _too_large_note(big))
@@ -13491,15 +13525,28 @@ def _too_large_note(big: list[dict]) -> str:
 _PRODUCED_CONCURRENCY = 4
 
 
+class _Collected(list):
+    """A collection's files, and why the runner's listing could not be read when it could not (`failed`). An empty list
+    that failed is not a turn that made no file: nothing was acked, so the next collection lists those files again, and
+    the turn's changed-files record is not written from it (_changed_put)."""
+    failed = ""
+
+
+def _collection_failed(why: str) -> _Collected:
+    out = _Collected()
+    out.failed = why
+    return out
+
+
 async def _collect_produced(sid: str, exclude: set[str] | None = None) -> list[dict]:
     exclude = exclude or set()
     try:
         r = await _sandbox("/produced", sid, "GET")
         if r.status_code >= 400:
-            return []
+            return _collection_failed(f"refused {r.status_code}")
         items = (r.json() or {}).get("files") or []
-    except Exception:  # noqa: BLE001
-        return []
+    except Exception as e:  # noqa: BLE001
+        return _collection_failed(type(e).__name__)
     # The same two filters the selection below applies, for the same reason: the total is a count of
     # what the turn PRODUCED, so an internal name and an input file the caller attached are both out
     # of it. Counting the attachments made a one-file turn carrying one input report a total of 2,
@@ -13586,19 +13633,69 @@ async def _collect_produced(sid: str, exclude: set[str] | None = None) -> list[d
     return out
 
 
-async def _changed_put(sid: str, produced: list[dict]) -> None:
-    """Persist THIS turn's changed/created files as the session's "latest changed" set so
+async def _changed_put(sid: str, produced: list[dict], response_id: str = "", *, org: str = "", fence: int = 0) -> bool:
+    """Persist a turn's changed/created files as the session's "latest changed" set so
     GET /v1/sessions/{sid}/files?changed=true is durable + replica-independent (the live
-    sandbox is gone after the turn). Overwrites each turn = always the most recent run."""
+    sandbox is gone after the turn). Overwrites each turn = always the most recent run. A typed turn's end, a turn
+    finished by the server that took it over (_adopt_orphan_turn) and a call's turn that ran a command all keep it.
+
+    The record names its turn (`response_id`), so a reader never takes an earlier turn's files for this one's. It is not
+    written from a collection whose listing failed (_Collected.failed): "no file" written then would stand for this turn
+    while its files sit in the workspace for the next collection. With a fence, only the server that still holds the
+    session's lease writes it. A write that does not land is tried once more, since the runner's cursor has already moved
+    on. True when the record was written; what was not is in the log."""
+    total = _produced_total.pop(sid, None)
+    failed = str(getattr(produced, "failed", "") or "")
+    if failed:
+        print(f"[changed] sid={sid} not written: the collection failed ({failed})", flush=True)
+        return False
+    if fence and LEASE_MODE != "off" and control_store.enabled():
+        try:
+            held = await control_store.lease_still_held(org, sid, fence)
+        except Exception:  # noqa: BLE001 — unread is held, as for the checkpoint
+            held = True
+        if not held:
+            print(f"[changed] sid={sid} not written: another server holds the session (fence={fence})", flush=True)
+            return False
+    body = json.dumps({
+        "at": time.time(),
+        "response_id": response_id or None,
+        "produced": len(produced) if total is None else total,
+        "files": [{"path": f.get("filename"), "file_id": f.get("file_id"),
+                   "bytes": f.get("bytes")} for f in produced if f.get("file_id")],
+    }).encode()
+    why = ""
+    for _attempt in (1, 2):
+        try:
+            if await _blob_put(f"sessions/{sid}/changed.json", body, kb=RESP_BLOB_KB) is not False:
+                return True
+            why = "not stored"
+        except Exception as e:  # noqa: BLE001
+            why = type(e).__name__
+    print(f"[changed] sid={sid} not written, tried twice: {why}", flush=True)
+    return False
+
+
+async def _changed_read(sid: str, v: dict) -> tuple[dict, str]:
+    """The session's changed-files record, and why it is not the latest turn's when it is not ("" when it is, or when
+    there is none). A record older than the session's latest turn, and not of it, is an earlier turn's: its files are
+    never answered as the latest turn's (one still running, or whose files could not be listed, has no record yet). A
+    call's turn names its own response and is written after the turn it followed, so it stands."""
+    blob = await _blob_get(f"sessions/{sid}/changed.json", kb=RESP_BLOB_KB)
     try:
-        await _blob_put(f"sessions/{sid}/changed.json", json.dumps({
-            "at": time.time(),
-            "produced": _produced_total.pop(sid, len(produced)),
-            "files": [{"path": f.get("filename"), "file_id": f.get("file_id"),
-                       "bytes": f.get("bytes")} for f in produced if f.get("file_id")],
-        }).encode(), kb=RESP_BLOB_KB)
+        doc = (json.loads(blob) or {}) if blob else {}
+        rec_at = float(doc.get("at") or 0)
     except Exception:  # noqa: BLE001
-        pass
+        doc, rec_at = {}, 0.0
+    try:
+        turn_at = float(v.get("turn_at") or 0)
+    except (TypeError, ValueError):
+        turn_at = 0.0
+    named = str(doc.get("response_id") or "")
+    if turn_at and rec_at < turn_at and not (named and named == str(v.get("running_response_id") or "")):
+        running = str(v.get("turn_status") or "") in ("starting", "running")
+        return doc, "latest_turn_running" if running else "no_record_for_latest_turn"
+    return doc, ""
 
 
 def _file_citations(files: list[dict], text: str) -> list[dict]:
@@ -14634,7 +14731,9 @@ async def _resp_execute(translator: _RespTranslator, *, org: str, member: str, s
             break
     produced = (await _collect_produced(sid, {f.get("filename", "") for f in files_in})
                 if status in ("completed", "incomplete") else [])
-    await _changed_put(sid, produced)
+    # the record names this turn, and is written only while this turn still holds the session (a server that took the
+    # turn over writes its own: _adopt_orphan_turn)
+    await _changed_put(sid, produced, translator.resp_id, org=org, fence=int(rec.get("lease_fence") or 0))
     if rec.get("status") in ("starting", "running"):
         rec["status"] = "failed"
     # Thread the turn's token usage (the CLI's own report, captured by the translator) into the
@@ -17806,18 +17905,15 @@ async def session_workspace_files(sid: str, request: Request, changed: bool = Fa
       set across all turns, from the last checkpoint, and what an app has written since).
     - ?changed=true: only the files the agent created/modified in the MOST RECENT turn.
     """
-    await _owned_session(request, sid)   # V1C02-004: session-scoped files, org-owned only
+    _org, v = await _owned_session(request, sid)   # V1C02-004: session-scoped files, org-owned only
     if changed:
-        blob = await _blob_get(f"sessions/{sid}/changed.json", kb=RESP_BLOB_KB)
-        items = []
-        produced_n = 0
-        if blob:
-            try:
-                doc = json.loads(blob) or {}
-                items = [it for it in (doc.get("files") or []) if _ws_visible(str(it.get("path") or ""))]
-                produced_n = int(doc.get("produced") or 0)
-            except Exception:  # noqa: BLE001
-                items = []
+        doc, reason = await _changed_read(sid, v)
+        named = str(doc.get("response_id") or "") or None      # the turn the record is of; null before records named theirs
+        if reason:
+            return {"session_id": sid, "changed": True, "count": 0, "produced": 0, "files": [], "changed_for": named,
+                    "latest_response_id": str(v.get("running_response_id") or "") or None, "reason": reason}
+        items = [it for it in (doc.get("files") or []) if _ws_visible(str(it.get("path") or ""))]
+        produced_n = int(doc.get("produced") or 0)
         files = [{"object": "file", "id": it["file_id"], "container_id": sid,
                   "filename": it["path"].rsplit("/", 1)[-1],
                   "path": it["path"], "bytes": it.get("bytes"),
@@ -17827,7 +17923,8 @@ async def session_workspace_files(sid: str, request: Request, changed: bool = Fa
         files.sort(key=lambda f: f["path"])
         # `produced` is how many files the turn wrote in all; `count` is how many of them the
         # response captured (at most RESP_MAX_FILES), which is what this list can name.
-        return {"session_id": sid, "changed": True, "count": len(files), "produced": max(produced_n, len(files)), "files": files}
+        return {"session_id": sid, "changed": True, "count": len(files), "produced": max(produced_n, len(files)), "files": files,
+                "changed_for": named}
     tf = await _workspace_tar(sid)
     if tf is None and sid not in _APP_WRITE_AT:
         raise HTTPException(404, "no workspace for this session yet — run a task first")
@@ -17899,7 +17996,7 @@ async def session_files_archive(sid: str, request: Request, changed: bool = Fals
     - ?changed=true: only the files created/modified in the MOST RECENT turn
     - ?files=fid1,fid2: exactly those file ids (e.g. one specific turn's cited outputs)
     """
-    await _owned_session(request, sid)   # V1C02-004: session-scoped files, org-owned only
+    _org, v = await _owned_session(request, sid)   # V1C02-004: session-scoped files, org-owned only
     _reap_spool_dir()   # sweep ZIP temps/orphaned tars whose BackgroundTask cleanup was skipped
     want_ids = [f.strip() for f in files.split(",") if f.strip()] if files else None      # every id asked for
     # The ZIP is SPOOLED TO DISK, never built in RAM (HR-INF-015): whole-workspace mode streams
@@ -17942,11 +18039,8 @@ async def session_files_archive(sid: str, request: Request, changed: bool = Fals
                                     f"{len(missing)} of {len(want_ids)} files are no longer available: "
                                     + ", ".join(missing))
             elif changed:
-                blob = await _blob_get(f"sessions/{sid}/changed.json", kb=RESP_BLOB_KB)
-                try:
-                    items = ((json.loads(blob) or {}).get("files") or []) if blob else []
-                except Exception:  # noqa: BLE001
-                    items = []
+                doc, reason = await _changed_read(sid, v)
+                items = [] if reason else (doc.get("files") or [])       # the latest turn's, never an earlier one's
                 # "All" means all here too: the changed set is a named list of files, so one of
                 # them that cannot be read is refused with the names, not dropped from a zip
                 # handed over as if it held the whole turn's output.
@@ -34069,7 +34163,7 @@ async def _realtime_turn_end(call: str, rec: dict, session_id: str, rid: str, ou
     async with (st["lock"] if st else contextlib.nullcontext()):
         ran = st["ran"] if st else 0
         produced = await _collect_produced(session_id, set())
-        await _changed_put(session_id, produced)
+        await _changed_put(session_id, produced, rid)
         point = await _checkpoint(session_id, kept, response_id=rid)
         if st is not None and kept.get("checkpointed") is True:
             st["saved"] = ran
