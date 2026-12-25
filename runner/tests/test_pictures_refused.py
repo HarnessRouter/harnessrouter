@@ -1,6 +1,7 @@
 """A picture the model's provider refuses: the call goes once more without it, the model and the person are told, and nothing
 else about the turn changes. Each wire format the relay speaks, whole and streamed answers; the wordings are the providers'
 own (test_relay_images), Google's the one its API gives for a model without image input."""
+import contextvars
 import json
 import socket
 import sys
@@ -73,10 +74,11 @@ class _World:
         self.root = f"http://127.0.0.1:{self.up.server_address[1]}"
         self.turn(backend)
 
-    def turn(self, backend="deepagents", model=MODEL):
+    def turn(self, backend="deepagents", model=MODEL, session="s-pictures"):
         """Another turn of the same process."""
         self.rec = {"model": model, "routes": []}
-        token = server._TURN_THINKING.set({"asked": "", "applied": "", "routes": self.rec["routes"], "backend": backend})
+        token = server._TURN_THINKING.set({"asked": "", "applied": "", "routes": self.rec["routes"], "backend": backend,
+                                             "session": session})
         try:
             self.base, self.tok = (server._gemini_relay_route(self.root, "sk-key", model, model) if self.fmt == "google"
                                    else server._hermes_relay_route(self.root + "/v1", "sk-key"))
@@ -225,6 +227,29 @@ def test_a_kept_refusal_is_of_that_model(world, fmt):
     assert w.pictures() == [3, 0, 3] and w.note() is None
 
 
+def test_a_kept_refusal_is_of_that_conversation(world):
+    w = world("responses", [(400, NEMOTRON_SAYS)])
+    w.call(3)
+    w.turn(session="s-another")
+    w.call(3)
+    assert w.pictures() == [3, 0, 3] and w.note() is None
+    w.turn()
+    w.call(3)
+    assert w.pictures() == [3, 0, 3, 0]
+
+
+@pytest.mark.parametrize("own,after", [
+    ({"output": "s.png"}, {"output": "s.png", "images": server._IMAGE_TEXT_ONLY}), ({}, {"images": server._IMAGE_TEXT_ONLY}),
+    ({"images": ["s.png"]}, {"images": ["s.png"], "images_2": server._IMAGE_TEXT_ONLY}),
+    ({"images": 3, "images_2": None, "n": 1}, {"images": 3, "images_2": None, "n": 1, "images_3": server._IMAGE_TEXT_ONLY})])
+def test_a_line_in_a_functions_answer_never_takes_the_place_of_the_tools_own_field(own, after):
+    """Google's native shape, with a tool that answers `images` itself; two pictures in one answer are one line."""
+    part = {"inlineData": {"mimeType": "image/png", "data": "iVBO"}}
+    body = json.dumps({"contents": [{"parts": [{"functionResponse": {"name": "f", "response": own, "parts": [part, part]}}]}]})
+    once = server._fit_images(body.encode(), 0)
+    assert json.loads(once)["contents"][0]["parts"][0]["functionResponse"] == {"name": "f", "response": after}
+
+
 def test_a_smaller_limit_stays_and_refusals_no_longer_kept_are_let_go(monkeypatch):
     now = [1000.0]
     monkeypatch.setattr(server, "_IMAGES_CAP_SEEN", {})
@@ -304,9 +329,23 @@ def test_a_hermes_turn_ends_with_the_note(monkeypatch, tmp_path):
         monkeypatch, tmp_path, "pictures", rows, ["sh", "-c", "exit 0"])) == AFTER_THE_RESULT
 
 
-def test_a_started_turn_names_its_base_on_its_routes():
-    token = server._TURN_THINKING.set({"asked": "", "applied": "", "routes": [], "backend": "pi"})
+def test_a_started_turn_names_its_base_and_its_conversation_on_its_routes():
+    token = server._TURN_THINKING.set({"asked": "", "applied": "", "routes": [], "backend": "pi", "session": "s1"})
     try:
-        assert server._turn_route({"model": "m"}) == {"model": "m", "backend": "pi"}
+        assert server._turn_route({"model": "m"}) == {"model": "m", "backend": "pi", "session": "s1"}
     finally:
         server._TURN_THINKING.reset(token)
+
+
+def test_a_turn_is_started_with_its_own_conversation_on_its_routes(monkeypatch, tmp_path):
+    monkeypatch.setattr(server, "WORKSPACE_ROOT", str(tmp_path))
+    seen: list = []
+
+    def read(*_a):
+        seen.append(dict(server._TURN_THINKING.get()))
+        raise RuntimeError("far enough")
+    monkeypatch.setattr(server.tracecontext, "parse", read)
+    with pytest.raises(RuntimeError, match="far enough"):
+        contextvars.copy_context().run(server._start_turn, server.TurnReq(
+            backend="claude", provider="anthropic", model=MODEL, prompt="hi"), "s-started")
+    assert [(t["session"], t["backend"]) for t in seen] == [("s-started", "claude")]

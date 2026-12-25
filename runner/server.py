@@ -7433,6 +7433,8 @@ def _turn_route(flags: dict) -> dict:
         t["routes"].append(flags)
         if t.get("backend"):
             flags["backend"] = t["backend"]      # names the base on the relay's log lines
+        if t.get("session"):
+            flags["session"] = t["session"]      # whose conversation: what a refusal taught the relay is kept for it alone
     return flags
 
 
@@ -8019,14 +8021,14 @@ def _effort_shape_refused(data: bytes) -> bool:
 # that reads text only, the most recent N for a model that takes N (the earlier looks were already answered in
 # the conversation's own words), each one not sent replaced by a line that says so. Known limits apply before
 # the first call; a refusal that says the model takes no image, or names its limit, is learned for the
-# (upstream host, model) and the call goes once more, fitted. It is kept for _IMAGES_CAP_KEEP_S and then the
-# provider is asked again: without it every call of such a conversation would be sent twice, and kept for good a
+# (session, upstream host, model), the session being what this process knows of whose conversation it is, and the
+# call goes once more, fitted. It is kept for _IMAGES_CAP_KEEP_S and then the provider is asked again: without it every call of such a conversation would be sent twice, and kept for good a
 # model that takes images since would still get none. The person reads on the reply that the model did not see
 # them (_pictures_note); the harness's own conversation keeps them for the next model.
 _IMAGE_PARTS = {"input_image": "input_text", "image_url": "text", "image": "text"}   # image part -> its text part
 _IMAGES_NONE = frozenset({"qwen3.7-max", "glm-5.3", "nemotron-3.5-lightning", "nemotron-3-super"})
 _IMAGES_CAP_FAMILIES = ((re.compile(r"^(?:mistral|magistral|devstral|pixtral|ministral|codestral)\b"), 8),)  # Mistral's 8 a request
-_IMAGES_CAP_SEEN: dict[tuple[str, str], tuple[int, float]] = {}      # route -> (images it takes, until when that is kept)
+_IMAGES_CAP_SEEN: dict[tuple[str, ...], tuple[int, float]] = {}      # route -> (images it takes, until when that is kept)
 _IMAGES_CAP_KEEP_S = 3600.0
 _PICTURES_REFUSED: dict[tuple[str, str], int] = {}      # (base, model) -> refusals since the process started, for the log line
 _IMAGES_LIMIT_RE = re.compile(rb"(?:number of images|images?)\b[^0-9\"]{0,60}?(?:maximum|max|limit|more than|up to|at most)"
@@ -8059,20 +8061,20 @@ def _is_image_part(x: object) -> bool:
                for d in (x.get(k) for k in ("inlineData", "inline_data", "fileData", "file_data")))
 
 
-def _images_learned(route: tuple[str, str]) -> int | None:
+def _images_learned(route: tuple[str, ...]) -> int | None:
     """How many images a refusal said this route takes, while that is kept."""
     n, until = _IMAGES_CAP_SEEN.get(route, (None, 0.0))
     return n if until > time.monotonic() else None
 
 
-def _images_learn(route: tuple[str, str], allowed: int) -> None:
+def _images_learn(route: tuple[str, ...], allowed: int) -> None:
     now, known = time.monotonic(), _images_learned(route)
     for r in [r for r, (_n, until) in list(_IMAGES_CAP_SEEN.items()) if until <= now]:
         _IMAGES_CAP_SEEN.pop(r, None)
     _IMAGES_CAP_SEEN[route] = (allowed if known is None else min(allowed, known), now + _IMAGES_CAP_KEEP_S)
 
 
-def _image_cap(model: str, route: tuple[str, str]) -> int | None:
+def _image_cap(model: str, route: tuple[str, ...]) -> int | None:
     """How many images the model on this route takes in one call: 0, a number, or None (no known limit)."""
     bare = (model or "").strip().lower().rsplit("/", 1)[-1]
     learned = _images_learned(route)
@@ -8129,7 +8131,10 @@ def _fit_images(body: bytes, cap: int) -> bytes:
         parent[i] = {"type": kind, "text": said} if kind else {"text": said}
         if answer is not None:
             parent[i] = None
-            answer["response"] = {**(answer.get("response") if isinstance(answer.get("response"), dict) else {}), "images": said}
+            response = answer.get("response") if isinstance(answer.get("response"), dict) else {}
+            # under a name of its own: a tool's own field stays as the tool gave it
+            name = next(k for k in ("images", *(f"images_{n}" for n in range(2, len(response) + 3))) if response.get(k, said) == said)
+            answer["response"] = {**response, name: said}
     for parent, _i, answer in found[:over]:
         if answer is not None:
             parent[:] = [p for p in parent if p is not None]
@@ -9828,7 +9833,7 @@ class _HermesRelayHandler(http.server.BaseHTTPRequestHandler):
         # refused count learned below. Before the level, so the body kept without it is fitted too.
         # Google's native path names the model, its body does not
         image_model = str(flags.get("model") or "") if flags.get("google_native") else str(_body_model)
-        image_route = ((urllib.parse.urlsplit(base).hostname or "").lower(), image_model)
+        image_route = (str(flags.get("session") or ""), (urllib.parse.urlsplit(base).hostname or "").lower(), image_model)
         image_cap = _image_cap(image_model, image_route) if body is not None else None
         if image_cap is not None:
             fitted = _fit_images(body, image_cap)
@@ -24315,6 +24320,7 @@ def _start_turn(req: TurnReq, identifier: str = "") -> dict:
     effort = str(req.reasoning_effort or "").strip().lower()
     named = str(req.reasoning_route or "").strip().lower()
     turn_thinking = {"asked": effort if effort in reasoning.LEVELS else "", "applied": "", "routes": [], "backend": backend,
+                     "session": identifier,
                      "route": named if named in reasoning.ROUTES else ""}
     _TURN_THINKING.set(turn_thinking)
     # The caller's W3C trace context (#473). The CLI's environment carries it, so a tool in the turn
