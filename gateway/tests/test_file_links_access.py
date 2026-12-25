@@ -212,3 +212,13 @@ def test_encoded_steps_up_over_http_open_nothing(api, reads):
             r = api.get(url, headers=OWNER)   # the client sends the path as written: nothing resolves '..'
             assert r.status_code == 404, (url, r.status_code)
     assert reads == []
+
+
+def test_encoded_steps_up_open_nothing_through_a_share_link(api, reads):
+    token = "shr" + os.urandom(16).hex()
+    _task(shared="1", share_token=token)
+    assert api.get(f"/share/{token}/f/{FILE}").status_code == 200
+    n = len(reads)
+    for tail in ["%2e%2e", "%2e%2e/x", "..%2fx", "a/%2e%2e/%2e%2e/x", "a%2f..%2f..%2fx", ".%2e/x"]:
+        assert api.get(f"/share/{token}/f/{tail}").status_code == 404, tail
+    assert len(reads) == n

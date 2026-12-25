@@ -196,3 +196,9 @@ def test_an_old_turns_archive_leaves_a_dot_name_out_and_still_downloads(client, 
     r = _req(client, "GET", "/v1/sessions/s1/files/archive?changed=true")
     assert r.status_code == 200, r.text
     assert zipfile.ZipFile(io.BytesIO(r.content)).namelist() == ["report.md"]
+
+
+@pytest.mark.parametrize("tail", ["%2e%2e", "%2e%2e/x", "..%2fx", "a/%2e%2e/%2e%2e/x", "a%2f..%2f..%2fx", ".%2e/x"])
+def test_an_encoded_step_up_never_reaches_the_workspace(client, box, tail):  # noqa: F811
+    r = _req(client, "GET", f"/v1/sessions/s1/files/{tail}")
+    assert r.status_code == 404 and box == [], r.text
