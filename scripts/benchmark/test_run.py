@@ -6,6 +6,7 @@ a score. The usage convention exists because a cached read counted as input made
 read as 30x another on the same task (#209)."""
 import json
 import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -231,6 +232,7 @@ def test_spread_uses_only_counted_tasks():
     assert len({line.count("|") for line in empty.splitlines() if line.startswith("|")}) == 1
 
 
+RENDER_SCRIPT = Path(__file__).with_name("render.py")
 PUBLISHED_RESULTS = Path(__file__).resolve().parents[2] / "docs/benchmark-results.json"
 
 
@@ -246,10 +248,7 @@ def test_run_metadata_requires_the_published_sessions():
 
 
 def test_published_report_is_reproducible():
-    import subprocess
-
-    script = PUBLISHED_RESULTS.parents[1] / "scripts/benchmark/render.py"
-    md = subprocess.check_output([sys.executable, script, PUBLISHED_RESULTS], text=True)
+    md = subprocess.check_output([sys.executable, RENDER_SCRIPT, PUBLISHED_RESULTS], text=True)
     assert md == PUBLISHED_RESULTS.with_name("benchmark.md").read_text()
     method = md.split("### Method")[1].split("| Harness |")[0]
     for phrase in ("first 50 tasks", "each task once", "deepseek-v4.1-flash", "DeepSeek",
@@ -259,3 +258,27 @@ def test_published_report_is_reproducible():
                    "TASKS=first:50 WORKERS=2 TASK_CAP_S=900",
                    "python3 scripts/benchmark/render.py docs/benchmark-results.json > docs/benchmark.md"):
         assert phrase in method
+
+
+def test_published_metadata_stays_with_its_table_across_files(tmp_path):
+    other = tmp_path / "other.json"
+    other.write_text(json.dumps([_rec(provider="other")]))
+    output = tmp_path / "report.md"
+    with output.open("w") as report:
+        subprocess.run([sys.executable, RENDER_SCRIPT, PUBLISHED_RESULTS, other], stdout=report, check=True)
+
+    _, published, other_table = output.read_text().split("## Provider: ")
+    assert published.startswith("deepseek, pack: spreadsheetbench")
+    assert other_table.startswith("other, pack: spreadsheetbench")
+    for marker in ("### Method", "0.18.4", "### Run notes", "#214"):
+        assert marker in published
+        assert marker not in other_table
+
+
+def test_cli_notes_merge_with_published_notes():
+    md = subprocess.check_output([sys.executable, RENDER_SCRIPT, PUBLISHED_RESULTS,
+                                  "--note", "First note", "--note", "Second note"], text=True)
+    assert md.count("Run notes") == 1
+    notes = md.split("### Run notes")[1]
+    assert "#214" in notes
+    assert "- First note\n- Second note" in notes

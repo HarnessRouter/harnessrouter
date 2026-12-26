@@ -60,8 +60,7 @@ python3 scripts/benchmark/render.py docs/benchmark-results.json > docs/benchmark
 ```
 """
 
-PUBLISHED_NOTES = """## Run notes
-
+PUBLISHED_NOTES = """\
 - Two earlier columns are set aside: cline on 0.18.0 (36 of 50, input reported gross at 18.87M) and opencode before #216 (37 of 48, output reported as 81k of visible text).
 - The console proxy of both versions cut synchronous turns at five minutes (#214 open at the time); 20 runs went past it, were found in the session list and graded from the record.
 - Tasks 130-9 and 283-32 fail their own grader (a sheet name with commas; a whole-column range) and are left out of every row.
@@ -88,8 +87,7 @@ def runs(n: int) -> str:
     return "1 run" if n == 1 else f"{n} runs"
 
 
-def render(records: list[dict]) -> str:
-    published = is_published_run(records)
+def render(records: list[dict], *, run_notes=()) -> str:
     by = collections.defaultdict(list)
     for r in records:
         by[(r.get("provider", "?"), r.get("pack", "?"))].append(r)
@@ -99,6 +97,7 @@ def render(records: list[dict]) -> str:
            "the pack's own grader decides; every number is read from the turn record.", ""]
     for (prov, pack), rows in sorted(by.items()):
         out += [f"## Provider: {prov}, pack: {pack}", ""]
+        published = is_published_run(rows)
         if published:
             out.append(PUBLISHED_METHOD)
         out += ["Fresh input, cached input and output tokens are reported separately. Cached reads do not count as fresh input.", "",
@@ -171,8 +170,10 @@ def render(records: list[dict]) -> str:
             out += [f"- {f}" for f in findings] + [""]
         if errors:
             out += ["Runner errors (the run never produced a record to judge; re-run them):", ""] + [f"- {e}" for e in errors] + [""]
-    if published:
-        out.append(PUBLISHED_NOTES)
+        lines = PUBLISHED_NOTES.splitlines() if published else []
+        lines.extend(f"- {note}" for note in run_notes)
+        if lines:
+            out += ["### Run notes", "", *lines, ""]
     return "\n".join(out)
 
 
@@ -190,7 +191,4 @@ if __name__ == "__main__":
             continue
         data = json.load(open(a, encoding="utf-8"))
         recs += list(data.values()) if isinstance(data, dict) else list(data)
-    md = render(recs)
-    if notes:
-        md += "\n## Run notes\n\n" + "\n".join(f"- {n}" for n in notes) + "\n"
-    print(md)
+    print(render(recs, run_notes=notes))
