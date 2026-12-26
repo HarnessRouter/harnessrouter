@@ -7,9 +7,10 @@ read as 30x another on the same task (#209)."""
 import json
 import os
 import sys
+from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from render import render  # noqa: E402
+from render import render, wall_quartiles  # noqa: E402
 from run import foreign_connection, lookup_use, network_use, prompt_matches, provider_failure, provider_streak, tool_outcomes, usage_of  # noqa: E402
 
 
@@ -185,7 +186,7 @@ def test_wall_is_summed_and_failed_calls_are_a_rate():
     md = render([_rec(task="a", wall_s=10.0, tool_calls=3, tool_results=3, tool_failed=1),
                  _rec(task="b", wall_s=30.0, tool_calls=5, tool_results=5, tool_failed=1)])
     row = next(line for line in md.splitlines() if line.startswith("| opencode |"))
-    assert "| 40 s | 20 s | 8 | 2 (25%) |" in row, row
+    assert "| 40 s | 20 s | 15 s–25 s | 8 | 2 (25%) |" in row, row
     md = render([_rec(task="a", tool_results=3, tool_failed=1), {**_rec(task="b"), "tool_results": None, "tool_failed": None}])
     row = next(line for line in md.splitlines() if line.startswith("| opencode |"))
     assert "tool outcomes read on 1 of 2 runs" in row, row
@@ -211,3 +212,50 @@ def test_a_foreign_run_is_decided_before_its_session_is_cleaned_up():
     from run import run_task
     src = inspect.getsource(run_task)
     assert src.index("foreign_connection(rec, expect)") < src.index('api("DELETE", f"/v1/sessions/{sid}")', src.index("kept"))
+
+
+def test_inclusive_wall_quartiles_ignore_missing_times():
+    assert wall_quartiles([40, None, 10, 30, 20]) == (17.5, 25, 32.5)
+    assert wall_quartiles([10]) == (None, 10, None)
+    assert wall_quartiles([]) == (None, None, None)
+
+
+def test_spread_uses_only_counted_tasks():
+    md = render([_rec(task="a"), _rec(task="b", wall_s=30),
+                 _rec(task="c", wall_s=900, resolved=None),
+                 _rec(task="d", wall_s=600, network=["webfetch"])])
+    assert "| Median wall | Spread across tasks (Q1–Q3) |" in md
+    assert "| 20 s | 15 s–25 s |" in md
+    assert "0.18.4" not in md
+    empty = render([_rec(resolved=None)])
+    assert len({line.count("|") for line in empty.splitlines() if line.startswith("|")}) == 1
+
+
+PUBLISHED_RESULTS = Path(__file__).resolve().parents[2] / "docs/benchmark-results.json"
+
+
+def test_run_metadata_requires_the_published_sessions():
+    records = list(json.loads(PUBLISHED_RESULTS.read_text()).values())
+    records.reverse()
+    assert "0.18.4" in render(records)
+    for change in ({"sid": "another-session"}, {"model": "another-model"}):
+        md = render([{**records[0], **change}, *records[1:]])
+        assert "| Harness |" in md
+        for phrase in ("### Method", "0.18.4", "PROVIDER=deepseek", "## Run notes", "#214"):
+            assert phrase not in md
+
+
+def test_published_report_is_reproducible():
+    import subprocess
+
+    script = PUBLISHED_RESULTS.parents[1] / "scripts/benchmark/render.py"
+    md = subprocess.check_output([sys.executable, script, PUBLISHED_RESULTS], text=True)
+    assert md == PUBLISHED_RESULTS.with_name("benchmark.md").read_text()
+    method = md.split("### Method")[1].split("| Harness |")[0]
+    for phrase in ("first 50 tasks", "each task once", "deepseek-v4.1-flash", "DeepSeek",
+                   "0.18.0", "0.18.4", "#216", "Fresh input, cached input and output",
+                   "Dollars, credits, and run-to-run variance are not measured yet",
+                   "cannot pin CE versions or apply #216", "inclusive method",
+                   "TASKS=first:50 WORKERS=2 TASK_CAP_S=900",
+                   "python3 scripts/benchmark/render.py docs/benchmark-results.json > docs/benchmark.md"):
+        assert phrase in method
