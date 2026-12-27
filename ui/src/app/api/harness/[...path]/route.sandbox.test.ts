@@ -4,7 +4,8 @@
 // the gateway's own (GHSA-fx92).
 jest.mock('undici', () => ({ Agent: class { constructor() { /* no connection pool in a test */ } } }));
 jest.mock('@/lib/edition', () => ({ LOCAL_MEMBER: 'owner', LOCAL_ORG: 'local', SELF_HOSTED: true }));
-jest.mock('@/lib/selfhost-auth', () => ({ AUTH_DISABLED: false, SESSION_COOKIE: 'hr_session', sessionValid: async () => true }));
+jest.mock('@/lib/selfhost-auth', () => ({ AUTH_DISABLED: false, SESSION_COOKIE: 'hr_session' }));
+jest.mock('@/lib/selfhost-session', () => ({ signedIn: async () => 'yes', untilSignOut: (b: unknown) => b }));
 
 import { GET } from './proxy';
 import { PUBLIC_ARTIFACT_CSP } from '@/lib/public-artifact-response';

@@ -50,6 +50,7 @@ def ff(monkeypatch):
                 f.write(MP4_HEAD + b"\x00" * 64)
         return subprocess.CompletedProcess(cmd, 0, b"", b"")
     monkeypatch.setattr(media_plane.subprocess, "run", run)
+    monkeypatch.setattr(media_plane, "off_network", list)       # its own tests: test_converters_off_network.py
     monkeypatch.setattr(media_plane, "have_ffmpeg", lambda: True)
     return calls
 

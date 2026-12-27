@@ -4,8 +4,9 @@
 // make). Exactly GET and HEAD of the /api/harness/v1/media-input/ prefix are open; every other method there, the
 // media server's other routes and everything else under /api/harness still need a session.
 jest.mock('@/lib/selfhost-auth', () => ({
-  AUTH_DISABLED: false, SELF_HOSTED: true, SESSION_COOKIE: 'hr_selfhost', sessionValid: async () => false,
+  AUTH_DISABLED: false, SELF_HOSTED: true, SESSION_COOKIE: 'hr_selfhost',
 }));
+jest.mock('@/lib/selfhost-gate', () => ({ askSignedIn: async () => 'no' }));
 
 import { NextRequest } from 'next/server';
 import { middleware } from './middleware';
@@ -38,6 +39,7 @@ test.each([
   const res = await run(path, method);
   expect(passed(res)).toBe(false);
   expect(res.status).toBe(401);
+  expect(await res.json()).toEqual({ detail: 'Sign in to continue.' });
 });
 
 test('a page whose address holds the same words still sends a visitor to sign in', async () => {

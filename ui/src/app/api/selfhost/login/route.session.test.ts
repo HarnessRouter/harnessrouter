@@ -10,7 +10,7 @@ const env = { ...process.env };
 const cryptoDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'crypto');
 const store = mkdtempSync(join(tmpdir(), 'harnessrouter-login-'));
 let POST: typeof import('./route').POST;
-let sessionValid: typeof import('@/lib/selfhost-auth').sessionValid;
+let signedIn: typeof import('@/lib/selfhost-session').signedIn;
 
 beforeAll(async () => {
   process.env.NEXT_PUBLIC_HR_EDITION = 'selfhost';
@@ -22,7 +22,7 @@ beforeAll(async () => {
   Object.defineProperty(globalThis, 'crypto', { value: webcrypto, configurable: true });
   jest.resetModules();
   ({ POST } = await import('./route'));
-  ({ sessionValid } = await import('@/lib/selfhost-auth'));
+  ({ signedIn } = await import('@/lib/selfhost-session'));
 });
 
 afterAll(() => {
@@ -43,7 +43,7 @@ test.each(['alice', ' alice ', '\talice\t'])('%j signs in with a valid session',
   expect(await response.json()).toEqual({ ok: true });
   const cookie = response.headers.get('set-cookie');
   expect(cookie).toContain('; HttpOnly; SameSite=Lax; Secure');
-  expect(await sessionValid(cookie!.split(';')[0].split('=')[1])).toBe(true);
+  expect(await signedIn(cookie!.split(';')[0].split('=')[1])).toBe('yes');
 });
 
 test.each([

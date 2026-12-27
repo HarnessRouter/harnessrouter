@@ -4,8 +4,9 @@
 // the /api/harness/v1/tag/hooks/ prefix is open; every other address under /api/harness, the chat connections'
 // own management routes among them, still needs a session, and so do the pages.
 jest.mock('@/lib/selfhost-auth', () => ({
-  AUTH_DISABLED: false, SELF_HOSTED: true, SESSION_COOKIE: 'hr_selfhost', sessionValid: async () => false,
+  AUTH_DISABLED: false, SELF_HOSTED: true, SESSION_COOKIE: 'hr_selfhost',
 }));
+jest.mock('@/lib/selfhost-gate', () => ({ askSignedIn: async () => 'no' }));
 
 import { NextRequest } from 'next/server';
 import { middleware } from './middleware';

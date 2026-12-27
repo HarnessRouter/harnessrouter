@@ -274,6 +274,14 @@ came from:
 
 Saving also signs out every other browser. Yours stays signed in.
 
+**Log out** ends that browser's session on the server, not only in the browser: a copy of its cookie
+stops working too, and stays so after a restart. The data volume keeps the list
+(`/data/selfhost-signed-out.json`: a hash of each ended session's cookie, until the cookie would have
+run out by itself, at most a week). A voice call that is already open goes on until it is hung up.
+
+Going back to a version from before this? Change the password: sessions that began before the update and were
+logged out since would work there again until they run out.
+
 Forgot it? There is no reset email to send, so delete `/data/selfhost-auth.json` and restart. The
 instance falls back to `HR_AUTH_USER` / `HR_AUTH_PASSWORD`.
 
@@ -666,8 +674,9 @@ To add what is missing, give the harness an [environment](#environments): Python
 through `HR_BROWSER_CDP_URL`. The agent CLIs themselves are installed onto the volume on the first start, and
 `HR_BACKENDS` chooses which.
 
-**CPU, memory and disk.** HarnessRouter sets no CPU or memory limit of its own. Every task shares what the container
-is given, and a container gets the whole machine unless `docker run` limits it (`--cpus`, `--memory`). Disk is the
+**CPU, memory and disk.** HarnessRouter sets no CPU or memory limit of its own for a task. Making an office
+document's preview is stopped at 4 GiB of memory. Every task shares what the container is given, and a container gets
+the whole machine unless `docker run` limits it (`--cpus`, `--memory`). Disk is the
 `/data` volume's. Tasks run one per CPU core at once (at least two), and the rest wait their turn; set
 `HARNESS_GLOBAL_CONCURRENCY` to change the number. A process may hold 1,024 open files.
 

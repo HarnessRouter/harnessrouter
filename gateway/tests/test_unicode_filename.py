@@ -58,7 +58,7 @@ def test_a_preview_carries_any_filename(monkeypatch, filename):
 
 
 def test_an_archive_names_itself_the_same_way(monkeypatch, tmp_path):
-    monkeypatch.setattr(gw, "_owned_session", lambda request, sid: _async_value(None))
+    monkeypatch.setattr(gw, "_owned_session", lambda request, sid: _async_value(("org", {})))
     monkeypatch.setattr(gw, "_reap_spool_dir", lambda: None)
     monkeypatch.setattr(gw, "_WS_TAR_DIR", str(tmp_path))
     monkeypatch.setattr(gw, "_container_file_bytes",

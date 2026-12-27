@@ -145,9 +145,9 @@ jobs:
           rt="$RUNNER_TEMP/realtime-venv/bin"
           "$rt/pip" install -q --disable-pip-version-check --require-hashes --no-deps --only-binary=:all: -r docker/locks/realtime.lock.txt
           # what the lock left out is looked for before realtime_harness is imported: its stand-in for soxr then sits in sys.modules
-          "$rt/python" -c "import importlib.util as u; left = [m for m in ('soxr', 'num2words', 'docopt') if u.find_spec(m)]; assert not left, left; import realtime_harness, mcp, pipecat"
+          "$rt/python" -c "import importlib.util as u; left = [m for m in ('soxr', 'num2words', 'docopt') if u.find_spec(m)]; assert not left, left; import realtime_harness, realtime_harness.gemini, websockets, mcp, pipecat"
           "$rt/pip" install -q --disable-pip-version-check pytest pytest-asyncio
-          "$rt/python" -m pytest runner/tests/test_realtime_driver.py -q -rs -p no:cacheprovider
+          "$rt/python" -m pytest runner/tests/test_realtime_driver.py runner/tests/test_realtime_gemini_driver.py -q -rs -p no:cacheprovider
       # vibe is a binary the suite skips without. Its `wait` tool holds a turn for a message that cannot come, and the
       # runner refuses it through vibe's own hook file, so the pinned vibe runs here against a local recorder: a pin
       # that renames the tool or changes the hook format fails this step.
@@ -228,7 +228,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22      # the image's (Dockerfile): a test asks what this Node does with a proxy
           cache: npm
           cache-dependency-path: ui/package-lock.json
       # Mirrors the Dockerfile's install: .npmrc carries legacy-peer-deps, without which npm

@@ -6,7 +6,8 @@
 // caller having no session, it must add no trust of its own.
 jest.mock('undici', () => ({ Agent: class { constructor() { /* no connection pool in a test */ } } }));
 jest.mock('@/lib/edition', () => ({ LOCAL_MEMBER: 'owner', LOCAL_ORG: 'local', SELF_HOSTED: true }));
-jest.mock('@/lib/selfhost-auth', () => ({ AUTH_DISABLED: false, SESSION_COOKIE: 'hr_selfhost', sessionValid: async () => false }));
+jest.mock('@/lib/selfhost-auth', () => ({ AUTH_DISABLED: false, SESSION_COOKIE: 'hr_selfhost' }));
+jest.mock('@/lib/selfhost-session', () => ({ signedIn: async () => 'no', untilSignOut: (b: unknown) => b }));
 
 import { NextRequest } from 'next/server';
 

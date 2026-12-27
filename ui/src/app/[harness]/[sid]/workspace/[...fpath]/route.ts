@@ -20,7 +20,8 @@
 // box's key on the signed-in branch. The refusal is the gateway's own 404 for a missing file.
 import type { NextRequest } from 'next/server';
 import { LOCAL_MEMBER, LOCAL_ORG, SELF_HOSTED } from '@/lib/edition';
-import { AUTH_DISABLED, SESSION_COOKIE, sessionValid } from '@/lib/selfhost-auth';
+import { AUTH_DISABLED, SESSION_COOKIE, TRY_AGAIN, type SignedIn } from '@/lib/selfhost-auth';
+import { signedIn } from '@/lib/selfhost-session';
 import { notFoundResponse, plainSegments, publicShareResponseHeaders } from '@/lib/public-artifact-response';
 
 export const dynamic = 'force-dynamic';
@@ -28,9 +29,9 @@ export const dynamic = 'force-dynamic';
 const GATEWAY = (process.env.HARNESS_GATEWAY_URL || 'https://api.harnessrouter.ai').replace(/\/$/, '');
 const INTERNAL_KEY = process.env.HARNESS_INTERNAL_KEY || '';
 
-async function signedIn(req: NextRequest): Promise<boolean> {
-  if (!SELF_HOSTED || !INTERNAL_KEY) return false;
-  return AUTH_DISABLED || sessionValid(req.cookies?.get(SESSION_COOKIE)?.value);
+async function memberOf(req: NextRequest): Promise<SignedIn> {
+  if (!SELF_HOSTED || !INTERNAL_KEY) return 'no';
+  return AUTH_DISABLED ? 'yes' : signedIn(req.cookies?.get(SESSION_COOKIE)?.value);
 }
 
 export async function GET(req: NextRequest,
@@ -39,7 +40,13 @@ export async function GET(req: NextRequest,
   const file = fpath || [];
   if (!file.length || !plainSegments([harness, sid, ...file])) return notFoundResponse('file not found', true);
   const path = file.map(encodeURIComponent).join('/');
-  const member = await signedIn(req);
+  const session = await memberOf(req);
+  if (session === 'unknown') {
+    return new Response(JSON.stringify({ detail: TRY_AGAIN }), {
+      status: 503, headers: publicShareResponseHeaders(new Headers({ 'content-type': 'application/json', 'retry-after': '5' }), true),
+    });
+  }
+  const member = session === 'yes';
   const target = member
     ? `${GATEWAY}/a/${encodeURIComponent(sid)}/${path}`
     : `${GATEWAY}/w/${encodeURIComponent(harness)}/${encodeURIComponent(sid)}/workspace/${path}`;

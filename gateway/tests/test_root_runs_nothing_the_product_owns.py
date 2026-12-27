@@ -59,6 +59,14 @@ def test_nothing_on_the_volume_is_followed_by_a_chown_or_a_chmod_of_root():
     assert EP.index('root_file "$HR_INITIAL_PASSWORD_FILE"') < EP.index('> "$HR_INITIAL_PASSWORD_FILE"')
 
 
+def test_the_console_s_own_files_on_the_volume_are_its_own_and_for_nobody_else_to_read():
+    """The stored sign-in, and the list of signed-out sessions: after a volume is copied or restored too."""
+    line = EP[EP.index('find "$DATA_DIR" -maxdepth 1 -type f -links 1 '):]; line = line[:line.index("{} +\n")]
+    for name in ("selfhost-auth.json", "selfhost-signed-out.json"):
+        assert f"-name {name} " in line, name
+    assert '-exec chown "$PRODUCT:$PRODUCT" {} + -exec chmod 600' in line
+
+
 def _helpers(tmp_path):
     """The entrypoint's two helpers, run for real, with a stand-in for chown so this works without root."""
     start = EP.index("root_dir() {"); end = EP.index("\n}\n", EP.index("root_file() {")) + 3

@@ -13,6 +13,8 @@ import os
 import pathlib
 import sys
 
+import pytest
+
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 os.environ.setdefault("HR_BACKING", "local")
 import app as gw  # noqa: E402
@@ -22,6 +24,16 @@ import realtime_backend  # noqa: E402
 
 MODEL = "gpt-realtime-2.1"
 GEMINI = "gemini-3.8-live"
+
+
+@pytest.fixture(autouse=True)
+def _no_skills_of_the_image(tmp_path, monkeypatch):
+    """The image's own skills are whatever the machine has in its folder. Here it has none, wherever the tests run."""
+    monkeypatch.setattr(gw, "_BUILTIN_SKILLS_DIR", str(tmp_path / "no-built-in-skills"))
+    read = gw._builtin_skills           # some tests put their own in its place
+    read.cache_clear()
+    yield
+    read.cache_clear()
 
 
 def test_each_model_is_on_the_one_provider_that_serves_it_and_nowhere_else():

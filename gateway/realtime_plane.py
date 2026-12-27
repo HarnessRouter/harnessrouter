@@ -177,6 +177,8 @@ SWEEP_EVERY_S = 60               # a call nobody hung up on the gateway's side e
 SPEND_CHECKS = 32
 SPEND_READ_S = 5.0
 END_CLAIM_S = 30 * 86400         # how long the claim that one replica meters a call is kept
+HANG_UP_S = 300                  # how long a hang-up during a call's placing is remembered, longer than a placing takes
+HUNG_UP = "This call was hung up while it was being placed."
 KIND = "realtime"
 METRIC = "media.usd"
 LIVE, ENDED = "live", "done"
@@ -247,6 +249,7 @@ pause = asyncio.sleep                                # the pace's wait (tests pa
 claim_pause = asyncio.sleep                          # the wait for the claim, a little at a time
 UPSTREAM_CLAIM_S = 30            # the most a claim on a call's credential count is held, should its holder die
 MINT_CLAIM_S = 60                # the most a claim on a call's minting -> live commit is held, should its holder die
+MINT_WRITE_S = 30                # the most a start that broke off waits, under that claim, for its write of "live" to end
 # Dollars per million tokens, OpenAI's published Standard prices for gpt-realtime-2.1 (re-read 2026-12-02): what a
 # relayed call is billed by, from the usage the provider reports for each turn. Text in 4.00, cached 0.40, out 24.00;
 # audio in 32.00, cached 0.40, out 64.00; image in 5.00, cached 0.50. Azure's Global meters are the same figures.
@@ -2157,6 +2160,11 @@ class Ports:
 WORKSPACE_WAIT_S = 90.0
 
 
+# a revoked key's call that is being marked live just then: asked again this often, this many times
+KEY_END_TRIES, KEY_END_STEP_S = 6, 2.0
+_key_end_wait = asyncio.sleep
+
+
 class Service:
     def __init__(self, provider: Provider, ports: Ports):
         self.provider, self.ports = provider, ports
@@ -2232,6 +2240,8 @@ class Service:
                "rt_open": "1", "rt_provider": str(getattr(self.provider, "name", "")), "rt_relayed": "1" if relayed else "0",
                # the session (task) the call belongs to, and the response its first turn follows
                "session_id": session_id, "rt_prev": prev or "",
+               # the API key that placed it, so revoking that key ends it (end_calls_of_key)
+               **({"rt_key": str(p.get("key_id") or "")[:128]} if p.get("via") == "api_key" and p.get("key_id") else {}),
                **({"rt_max_cost_usd": repr(cap)} if cap is not None else {}),
                **({"rt_brain_model": brain_of(hv)} if live_call else {})}
         # the record first: no call is minted that nothing would meter
@@ -2317,7 +2327,7 @@ class Service:
                 # what the call's thread opens with: the skills it left out, and why (CallStream, ports.turns)
                 **({"rt_notice": note} if note else {})}
         # Only a call still minting, open, and within its deadline becomes live; the claim orders this with settle().
-        claim, mine, recorded = f"realtime-mint::{sid}", False, False
+        claim, mine, recorded, writing = f"realtime-mint::{sid}", False, False, None
         try:
             mine = await self.ports.lock(claim, MINT_CLAIM_S)
         except Exception:  # noqa: BLE001 — claim store did not answer: cannot safely mark live
@@ -2327,11 +2337,12 @@ class Service:
                 cur = await self._read_mint(sid)
                 still_minting = bool(cur) and str(cur.get("status")) == "minting" and str(cur.get("rt_open")) == "1"
                 if still_minting and clock() < deadline:
-                    recorded = bool(await self.ports.put(sid, live))
+                    writing = asyncio.ensure_future(self.ports.put(sid, live))
+                    recorded = bool(await asyncio.shield(writing))
                 if bool(cur) and str(cur.get("status")) == "minting" and not recorded:
                     await self._put_unstarted(sid)
         except BaseException:
-            await asyncio.shield(asyncio.create_task(self._end_minted(sid, minted.ref)))
+            await asyncio.shield(asyncio.create_task(self._broken_off(sid, minted.ref, writing)))
             raise
         finally:
             if mine:
@@ -2343,6 +2354,9 @@ class Service:
             raise _err(503, "server_error", msg)
         rec.update(live)
         await self.ports.card(session_id, {**rec, "id": sid})
+        if await self._hung_up(session_id):
+            await self._end_unjoined(sid, session_id, rec, minted.ref)
+            raise _err(409, "call_ended", HUNG_UP, "session_id")
         offered, left = list(kit.get("offered") or []), list(kit.get("left_out") or [])
         print(f"[realtime] started sid={sid} harness={hid} provider={self.provider.name} model={model} tools={len(names)} "
               f"max_minutes={minutes}" + (f" max_cost_usd={cap} limit_minutes={round(limit, 3)}" if cap is not None else "")
@@ -2374,6 +2388,19 @@ class Service:
         except Exception as e:  # noqa: BLE001 — the secret is not handed out either way
             print(f"[realtime] provider end failed sid={sid}: {type(e).__name__}", flush=True)
 
+    async def _broken_off(self, sid: str, ref: dict, writing: asyncio.Future | None) -> None:
+        """The request ended while its call was being marked live: nobody has its credential, so it is ended, and closed
+        on its record with nothing to bill, whether or not that write went through (it is let finish first, for
+        MINT_WRITE_S at most: one that lands later still is ended by the sweep at the call's limit)."""
+        await self._end_minted(sid, ref)
+        if writing is not None:
+            await asyncio.wait([writing], timeout=MINT_WRITE_S)
+            if writing.done() and not writing.cancelled():
+                writing.exception()                    # said by the request already
+        cur = await self._read_mint(sid)
+        if cur and str(cur.get("status")) in ("minting", LIVE):
+            await self._put_unstarted(sid)
+
     async def _read_mint(self, sid: str) -> dict | None:
         try:
             return await self.ports.get(sid)
@@ -2382,7 +2409,8 @@ class Service:
 
     async def _put_unstarted(self, sid: str) -> None:
         try:
-            if not await self.ports.put(sid, {"status": "failed", "rt_open": "0", "rt_end_reason": "not started"}):
+            if not await self.ports.put(sid, {"status": "failed", "rt_open": "0", "rt_end_reason": "not started",
+                                              "rt_billed_by": "none"}):
                 print(f"[realtime] unstarted call record not closed sid={sid}", flush=True)
         except Exception as e:  # noqa: BLE001 — the sweep closes it once its deadline passes
             print(f"[realtime] unstarted call record not closed sid={sid}: {type(e).__name__}", flush=True)
@@ -2397,6 +2425,57 @@ class Service:
             await self.ports.unlock(claim)
         except Exception as e:  # noqa: BLE001 — the claim lapses on its own within MINT_CLAIM_S
             print(f"[realtime] mint claim not let go sid={sid}: {type(e).__name__}", flush=True)
+
+    # ── a hang-up while the call is being placed ──
+    # Until the voice service has named the call there is nothing to end there, and the session names no call. One claim
+    # per session says which came first, across replicas: taken by the hang-up, the placing finds it taken once its call
+    # is named and ends it; taken by the placing, the hang-up finds it taken, reads the session again and ends the call.
+    async def placing(self, session_id: str) -> None:
+        """A call is being placed on a session from here on: a hang-up of an earlier one is not this one's."""
+        try:
+            await self.ports.unlock(f"realtime-hangup::{session_id}")
+        except Exception:  # noqa: BLE001
+            raise _err(503, "server_error", "The call could not be checked just now. Try again in a moment.") from None
+
+    async def _hung_up(self, session_id: str) -> bool:
+        """The placing's side, once: whether the call it has just placed was hung up meanwhile. From here on a hang-up
+        finds the call live."""
+        try:
+            return not await self.ports.lock(f"realtime-hangup::{session_id}", HANG_UP_S)
+        except Exception as e:  # noqa: BLE001 — unread: the call goes on, and its caller can still end it
+            print(f"[realtime] a hang-up during placing could not be read: {type(e).__name__}", flush=True)
+            return False
+
+    async def hang_up_placing(self, session_id: str, strict: bool = False) -> bool:
+        """The hang-up's side, on a session with no live call: True when it is remembered for a call being placed there
+        (with none, it lapses); False when the placing is past its look, so the session is to be read again. One that
+        cannot be kept is refused with `strict` (its caller asks again), else said in the log and the rest goes on."""
+        try:
+            return await self.ports.lock(f"realtime-hangup::{session_id}", HANG_UP_S)
+        except Exception as e:  # noqa: BLE001
+            print(f"[realtime] a hang-up during placing could not be kept: {type(e).__name__}", flush=True)
+            if strict:
+                raise _err(503, "server_error", "The call could not be ended just now. Try again in a moment.") from None
+            return True
+
+    async def _end_unjoined(self, sid: str, session_id: str, rec: dict, ref: dict) -> None:
+        """End a call hung up before its credential was handed out: once, whoever else ends it, and nothing is billed."""
+        claim = f"realtime-end::{sid}"
+        try:
+            if not await self.ports.lock(claim, END_CLAIM_S):
+                return                                 # another closer has it
+        except Exception as e:  # noqa: BLE001 — ended all the same: nobody can join it
+            print(f"[realtime] the end's claim could not be taken sid={sid}: {type(e).__name__}", flush=True)
+        try:
+            await self.provider.end(ref)
+        except Exception as e:  # noqa: BLE001 — the connect token is never handed out either way
+            print(f"[realtime] provider end failed sid={sid}: {type(e).__name__}", flush=True)
+        ended = {"status": "failed", "rt_open": "0", "rt_end_reason": "hung up while placing", "rt_billed_by": "none",
+                 "rt_ended_at": str(clock())}
+        if not await self.ports.put(sid, ended):
+            await self.ports.unlock(claim)             # still open on its record: the sweep ends it
+        await self.ports.card(session_id, {**rec, **ended, "id": sid})
+        print(f"[realtime] a call was hung up while it was being placed sid={sid}: ended once it was named", flush=True)
 
     async def _memory(self, hid: str, call: str, who: dict | None, context: str) -> str | None:
         """The Memory section of this call's instructions (ports.memory), "" for none: a call whose section could not be
@@ -2450,7 +2529,7 @@ class Service:
             raise _err(503, "server_error", "The call could not be read just now. Try again.") from None
         if (not v or str(v.get("tenant") or "") != str(p.get("org") or "") or str(v.get("status") or "") == "deleted"
                 or not await self.ports.reach(p, v)):
-            raise _err(404, "session_not_found", "No session with that id.", "session_id")
+            raise _err(404, "session_not_found", "This session doesn't exist, or it was deleted.", "session_id")
         return str(v.get("rt_call") or "")
 
     async def live_call(self, session: dict | None) -> dict | None:
@@ -2470,14 +2549,14 @@ class Service:
 
     async def _own(self, p: dict, sid: str) -> dict:
         if not _SID_RE.match(sid or ""):
-            raise _err(404, "session_not_found", "No session with that id.", "session_id")
+            raise _err(404, "session_not_found", "This session doesn't exist, or it was deleted.", "session_id")
         try:
             v = await self.ports.get(sid)
         except Exception:  # noqa: BLE001 — unread is not absent
             raise _err(503, "server_error", "The call could not be read just now. Try again.") from None
         if (not v or str(v.get("kind") or "") != KIND or str(v.get("tenant") or "") != str(p.get("org") or "")
                 or str(v.get("status") or "") == "deleted" or not await self.ports.reach(p, v)):
-            raise _err(404, "session_not_found", "No session with that id.", "session_id")
+            raise _err(404, "session_not_found", "This session doesn't exist, or it was deleted.", "session_id")
         return {**v, "id": sid}
 
     # ── tool calls ──
@@ -2590,9 +2669,12 @@ class Service:
         """Hang up the call `sid` names (a call, or the session it belongs to). A session with no call live is
         answered with what its last call came to, or nothing: ending twice is ending once."""
         call = await self.call_of(p, sid)
-        if not call:
-            return {"minutes": 0.0, "spend_usd": 0.0}
-        v = await self._own(p, call)
+        v = await self._own(p, call) if call else {}
+        if str(v.get("status")) != LIVE and (call != sid or str(v.get("status")) == "minting"):
+            # none live: one being placed on the session now is ended as soon as it is named
+            if not await self.hang_up_placing(sid if call != sid else str(v.get("session_id") or sid), strict=True):
+                call = await self.call_of(p, sid)
+                v = await self._own(p, call) if call else {}
         if str(v.get("status")) == ENDED:
             return {"minutes": _f(v.get("rt_minutes")), "spend_usd": _f(v.get("spend_usd")), **_live_parts(v)}
         if str(v.get("status")) != LIVE:
@@ -2717,6 +2799,17 @@ class Service:
         sweep found it. A mint that never finished is closed with nothing to bill: its secret reached nobody.
         None when there was nothing to meter, or 409 while the call's mint commit holds its claim. `v` may be
         the session's record rather than the call's: the call it names is the one settled."""
+        if v and reason == "deleted":
+            # a call is being placed on the session now: ended as soon as it is named, or, live since `v` was read, read again
+            # and ended below (a call deleted by its own id is settled under its own claim, below)
+            kept = True
+            if str(v.get("kind")) != KIND and str(v.get("backend")) == KIND:
+                kept = await self.hang_up_placing(sid)
+            if not kept:
+                try:
+                    v = await self.ports.get(sid) or v
+                except Exception:  # noqa: BLE001 — unread: the sweep meters it at its limit
+                    return None
         if v and str(v.get("kind")) != KIND and _SID_RE.match(str(v.get("rt_call") or "")):
             call = str(v["rt_call"])
             try:
@@ -2756,6 +2849,33 @@ class Service:
             return await self._finish({**cur, "id": sid}, _time_up(cur) if past else reason)
         past = clock() >= _f(v.get("rt_deadline"))
         return await self._finish({**v, "id": sid}, _time_up(v) if past else reason)
+
+    async def end_calls_of_key(self, key_id: str) -> int:
+        """End and bill every open call the API key `key_id` placed: called when that key is revoked. All of them at once,
+        so that none waits for another. Then the open calls are read again, for one that was being marked live and one
+        whose record came after the first look: at least twice, until none is left, at most KEY_END_TRIES times."""
+        if not key_id:
+            return 0
+        n = 0
+        for again in range(KEY_END_TRIES):
+            if again:
+                await _key_end_wait(KEY_END_STEP_S)
+            try:
+                due = [v for v in await self.ports.live()
+                       if _SID_RE.match(str(v.get("id") or "")) and str(v.get("rt_key") or "") == key_id
+                       and str(v.get("status")) in (LIVE, "minting")]
+            except Exception:  # noqa: BLE001 — unread is not none: looked at again
+                if again + 1 == KEY_END_TRIES:
+                    raise
+                continue
+            if again and not due:
+                break
+            for out in await asyncio.gather(*(self.settle(str(v["id"]), v, "key_revoked") for v in due), return_exceptions=True):
+                if isinstance(out, dict):
+                    n += 1
+                elif isinstance(out, Exception) and not isinstance(out, HTTPException):
+                    print(f"[realtime] a revoked key's call was not ended: {type(out).__name__}", flush=True)
+        return n
 
     async def sweep(self, open_calls: list[dict] | None = None) -> int:
         """Meter every open call its caller will not end: one past its limit (metered at its limit, the most it

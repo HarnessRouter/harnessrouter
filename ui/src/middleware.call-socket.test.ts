@@ -4,8 +4,9 @@
 // open; and none takes the console's sign-in along.
 const mockAuth = { signedIn: false };
 jest.mock('@/lib/selfhost-auth', () => ({
-  AUTH_DISABLED: false, SELF_HOSTED: true, SESSION_COOKIE: 'hr_selfhost', sessionValid: async () => mockAuth.signedIn,
+  AUTH_DISABLED: false, SELF_HOSTED: true, SESSION_COOKIE: 'hr_selfhost',
 }));
+jest.mock('@/lib/selfhost-gate', () => ({ askSignedIn: async () => (mockAuth.signedIn ? 'yes' : 'no') }));
 
 import { NextRequest } from 'next/server';
 import { middleware } from './middleware';

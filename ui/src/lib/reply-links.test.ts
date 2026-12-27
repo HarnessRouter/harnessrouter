@@ -28,3 +28,12 @@ test('a ./ in the link resolves to the exact file the task made', () => {
   expect(replyFilePath('/workspace/./src/index.ts', two)).toBe('src/index.ts');
   expect(replyFilePath('./reports/Makefile', made)).toBe('reports/Makefile');
 });
+
+test("a link names only a file inside the task's folder", () => {
+  for (const known of [[], ['reports/Makefile', 'x.txt']])
+    for (const x of ['/workspace/../../settings', 'sandbox:/workspace/../x.txt', '/workspace/%2e%2e/x.txt', '/workspace/reports/../../x.txt',
+      '../x.txt', '/workspace/..', '/workspace/a/%2E%2E%2Fx.txt', '/workspace/.', '/workspace/./../x.txt'])
+      expect(replyFilePath(x, known)).toBe('');
+  expect(replyFilePath('/workspace/a..b/x.txt')).toBe('a..b/x.txt');
+  expect(replyFilePath('/workspace/.env.example')).toBe('.env.example');
+});

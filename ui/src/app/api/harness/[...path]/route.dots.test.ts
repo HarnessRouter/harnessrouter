@@ -8,7 +8,8 @@
 jest.mock('undici', () => ({ Agent: class { constructor() { /* no connection pool in a test */ } } }));
 const mockEdition = { selfHosted: false };
 jest.mock('@/lib/edition', () => ({ get SELF_HOSTED() { return mockEdition.selfHosted; }, LOCAL_ORG: 'local', LOCAL_MEMBER: 'local@localhost' }));
-jest.mock('@/lib/selfhost-auth', () => ({ AUTH_DISABLED: false, SESSION_COOKIE: 'hr_selfhost', sessionValid: async () => true }));
+jest.mock('@/lib/selfhost-auth', () => ({ AUTH_DISABLED: false, SESSION_COOKIE: 'hr_selfhost' }));
+jest.mock('@/lib/selfhost-session', () => ({ signedIn: async () => 'yes', untilSignOut: (b: unknown) => b }));
 
 import { GET } from './proxy';
 
@@ -35,7 +36,7 @@ function call(raw: string) {
 const sent = () => urls.map((u) => new URL(u).pathname);
 const refused = async (res: Response) => {
   expect(res.status).toBe(404);
-  expect(await res.json()).toEqual({ detail: 'not found' });
+  expect(await res.json()).toEqual({ detail: 'This address isn\'t valid.' });
   expect(res.headers.get('x-content-type-options')).toBe('nosniff');
   expect(global.fetch).not.toHaveBeenCalled();
 };

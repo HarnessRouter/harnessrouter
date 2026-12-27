@@ -5,7 +5,8 @@
 // workspace keeps it, and a cookie that is not a workspace id is not sent on.
 jest.mock('undici', () => ({ Agent: class { constructor() { /* no connection pool in a test */ } } }));
 jest.mock('@/lib/edition', () => ({ LOCAL_MEMBER: 'owner', LOCAL_ORG: 'local', SELF_HOSTED: true }));
-jest.mock('@/lib/selfhost-auth', () => ({ AUTH_DISABLED: false, SESSION_COOKIE: 'hr_session', sessionValid: async () => true }));
+jest.mock('@/lib/selfhost-auth', () => ({ AUTH_DISABLED: false, SESSION_COOKIE: 'hr_session' }));
+jest.mock('@/lib/selfhost-session', () => ({ signedIn: async () => 'yes', untilSignOut: (b: unknown) => b }));
 
 import { GET } from './proxy';
 

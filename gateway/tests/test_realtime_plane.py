@@ -255,6 +255,50 @@ def test_a_call_whose_record_cannot_be_marked_live_is_not_started_and_its_secret
     assert w.records[sid2]["status"] == "failed" and w.records[sid2]["rt_open"] == "0" and w.posted == []
 
 
+def _hung_up_at_the_mint(w):
+    """The provider names the call only after its caller hung up. The list it returns gets each end it is told of."""
+    real, ends = w.svc.provider.mint, []
+
+    async def mint(spec):
+        assert await w.svc.hang_up_placing(spec.session_id)
+        return await real(spec)
+
+    async def end(ref):
+        ends.append(ref)
+    w.svc.provider.mint, w.svc.provider.end = mint, end
+    return ends
+
+
+def test_a_hung_up_calls_end_that_cannot_be_written_is_left_to_the_sweep(w):
+    ends, put = _hung_up_at_the_mint(w), w.svc.ports.put
+
+    async def no_end(sid, props):
+        return False if props.get("rt_end_reason") == "hung up while placing" else await put(sid, props)
+    w.svc.ports.put = no_end
+    e = _refused(w.create)
+    (sid,) = w.records
+    assert e.status_code == 409 and SECRET not in str(e.detail) and len(ends) == 1 and w.posted == []
+    assert f"realtime-end::{sid}" not in w.locks                        # the sweep can still end it
+
+
+def test_a_hung_up_call_another_closer_is_ending_is_told_to_end_once(w):
+    ends, put = _hung_up_at_the_mint(w), w.svc.ports.put
+
+    async def taken(sid, props):
+        if props.get("status") == "live":
+            w.locks.add(f"realtime-end::{sid}")
+        return await put(sid, props)
+    w.svc.ports.put = taken
+    assert _refused(w.create).status_code == 409 and ends == []
+
+
+def test_a_hang_up_that_cannot_be_kept_is_refused_never_answered_as_done(w):
+    sid = w.create()["session_id"]
+    w.records[sid]["status"] = "minting"
+    w.lock_fails = True
+    assert _refused(lambda: w.end(sid)).status_code == 503
+
+
 def test_an_end_whose_record_cannot_be_written_posts_nothing_and_can_be_asked_again(w):
     sid = w.create()["session_id"]
     w.now[0] = T0 + 60
@@ -762,3 +806,70 @@ def test_mint_claim_contention_store_errors_and_cancellation(w, monkeypatch):
         (sid_new,) = [k for k in w.records if k not in seen]
         assert len(ended) == before + 1 and f"realtime-mint::{sid_new}" not in w.locks
         w.svc.ports.put = real_put
+
+
+@pytest.mark.parametrize("landed", ["before the break", "after the break"])
+def test_a_call_whose_request_breaks_off_while_it_is_marked_live_is_closed_and_never_billed(w, monkeypatch, landed):
+    ended, real_put = _track_end(w, monkeypatch), w.svc.ports.put
+    order = []
+
+    async def run():
+        reached, go = asyncio.Event(), asyncio.Event()
+
+        async def put(sid, props):
+            if props.get("status") != rp.LIVE:
+                return await real_put(sid, props)
+            if landed == "before the break":
+                await real_put(sid, props)
+            reached.set()
+            await go.wait()
+            if landed == "after the break":
+                await real_put(sid, props)
+            order.append("written")
+            return True
+
+        w.svc.ports.put = put
+        task = asyncio.create_task(w.svc.create(P, HID, HV, rp.SessionBody(max_minutes=5)))
+        await reached.wait()
+        task.cancel()
+        for _ in range(5):
+            await asyncio.sleep(0)
+        go.set()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    asyncio.run(run())
+    w.svc.ports.put = real_put
+    (sid, rec), = w.records.items()
+    assert order == ["written"] and len(ended) == 1
+    assert (rec["status"], rec["rt_open"], rec["rt_billed_by"]) == ("failed", "0", "none")
+    assert f"realtime-mint::{sid}" not in w.locks
+    w.now[0] = T0 + 600.0
+    assert asyncio.run(w.svc.sweep()) == 0 and w.posted == []
+
+
+def test_a_broken_off_start_waits_only_so_long_for_its_write(w, monkeypatch):
+    assert rp.MINT_WRITE_S < rp.MINT_CLAIM_S
+    monkeypatch.setattr(rp, "MINT_WRITE_S", 0.02)
+    ended, real_put = _track_end(w, monkeypatch), w.svc.ports.put
+
+    async def run():
+        reached, never = asyncio.Event(), asyncio.Event()
+
+        async def put(sid, props):
+            if props.get("status") == rp.LIVE:
+                reached.set()
+                await never.wait()
+            return await real_put(sid, props)
+
+        w.svc.ports.put = put
+        task = asyncio.create_task(w.svc.create(P, HID, HV, rp.SessionBody(max_minutes=5)))
+        await reached.wait()
+        task.cancel()
+        done, _ = await asyncio.wait([task], timeout=5)
+        assert done and task.cancelled()
+
+    asyncio.run(run())
+    (sid, rec), = w.records.items()
+    assert len(ended) == 1 and (rec["status"], rec["rt_open"], rec["rt_billed_by"]) == ("failed", "0", "none")
+    assert f"realtime-mint::{sid}" not in w.locks

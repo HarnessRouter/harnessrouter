@@ -1,22 +1,18 @@
-// The self-hosted session cookie: minting and verifying. Edge-safe on purpose.
+// The self-hosted session cookie: minting it, and whether its signature and its time are good.
+// Edge-safe on purpose: the middleware runs without a filesystem, so nothing here may bring node:fs along.
 //
-// This module runs in the middleware, which Next.js bundles for the Edge runtime — no filesystem,
-// and (verified, not assumed) no visibility into environment variables a Node route mutates after
-// the server started. So the middleware can only ever know the credentials the process BOOTED
-// with, and everything here is built around that fact rather than around wishing it away.
+// This is half of the answer to "is this signed in". The other half is whether the session was signed out, which
+// selfhost-session.ts knows; that is the one to ask. Only it and the middleware's way to it call `cookieExpiry`.
 //
 // The signing key is `HR_SESSION_KEY`, which the entrypoint derives from whatever the credentials
 // are at boot: the stored credential file if the operator has changed them, otherwise
 // HR_AUTH_USER/HR_AUTH_PASSWORD. Because the key IS the credentials, a changed password cannot
-// verify against an old cookie — which is what makes "change the password" a real answer to
-// "someone else has my password". Making that true at runtime is why changing credentials
+// verify against an old cookie, which is what makes "change the password" a real answer to
+// "someone else has my password". The key is read once, at start-up, so changing credentials
 // restarts the console process (see the profile route and the entrypoint's supervisor loop).
 //
 // Reading and writing the credential file lives in selfhost-credentials.ts, which is Node-only.
-// The split is deliberate: importing that module from here would drag node:fs into the Edge
-// bundle and fail the build — a failure that is much better than a gate that silently degrades.
 export const SESSION_COOKIE = 'hr_selfhost';
-const VERSION = 'v1';
 
 export const AUTH_DISABLED = process.env.HR_AUTH_DISABLED === '1';
 export const SELF_HOSTED = process.env.NEXT_PUBLIC_HR_EDITION === 'selfhost';
@@ -86,7 +82,9 @@ export function sameSecret(a: string, b: string): boolean {
  *  otherwise changing your own password would sign you out of the tab you changed it in. */
 export async function mintSessionWith(key: string): Promise<string> {
   const expires = Date.now() + SESSION_TTL_MS;
-  const body = `${VERSION}.${expires}`;
+  // the random part makes each sign-in a session of its own, also two in the same millisecond
+  const own = Array.from(crypto.getRandomValues(new Uint8Array(16))).map((b) => b.toString(16).padStart(2, '0')).join('');
+  const body = `v2.${expires}.${own}`;
   return `${body}.${await hmac(body, key)}`;
 }
 
@@ -94,13 +92,17 @@ export function mintSession(): Promise<string> {
   return mintSessionWith(bootSessionKey());
 }
 
-export async function sessionValid(token: string | undefined): Promise<boolean> {
-  if (!token) return false;
-  const parts = token.split('.');
-  if (parts.length !== 3 || parts[0] !== VERSION) return false;
-  const [, expiresRaw, sig] = parts;
+/** 'unknown': the cookie is good, but whether its session was signed out can't be read. Not signed in, for this request. */
+export type SignedIn = 'yes' | 'no' | 'unknown';
+
+/** What a request hears then. Nobody is let through on it, and the cookie is kept. */
+export const TRY_AGAIN = 'Try again in a moment.';
+
+/** When a cookie with a good signature runs out, or 0 when it has, or is not one of ours. `v1.<expires>.<signature>`
+ *  is the form from before each session had a random part; those stay good until they run out. */
+export async function cookieExpiry(token: string): Promise<number> {
+  const [, body, expiresRaw] = /^(v1\.(\d+)|v2\.(\d+)\.[0-9a-f]{32})\.[0-9a-f]{64}$/.exec(token)?.filter((x) => x !== undefined) || [];
   const expires = Number(expiresRaw);
-  if (!Number.isFinite(expires) || Date.now() > expires) return false;
-  // Verify the signature LAST but always — an expired cookie and a forged one both just fail.
-  return sameSecret(sig, await hmac(`${VERSION}.${expiresRaw}`, bootSessionKey()));
+  if (!body || !Number.isFinite(expires) || Date.now() > expires) return 0;
+  return sameSecret(token.slice(body.length + 1), await hmac(body, bootSessionKey())) ? expires : 0;
 }

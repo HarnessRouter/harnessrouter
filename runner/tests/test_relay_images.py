@@ -71,7 +71,7 @@ def test_the_known_limits_by_model_and_the_learned_ones_by_route(monkeypatch):
     assert server._image_cap("nvidia/nemotron-3-super", route) == 0
     assert server._image_cap("mistral/mistral-medium-3.5", route) == 8
     assert server._image_cap("openai/gpt-6.1-sol", route) is None
-    server._IMAGES_CAP_SEEN[route] = 4
+    server._images_learn(route, 4)
     assert server._image_cap("alibaba/qwen3.8-max", route) == 4
 
 

@@ -202,3 +202,23 @@ def test_more_variables_than_a_harness_takes_and_the_kit_is_not_put_on_it(world,
         _put_on("vars", hid)
     assert e.value.detail["code"] == "too_many_env" and store[hid]["kit"] == "" and len(json.loads(store[hid]["env"])) == gw._ENV_MAX - 1
 
+
+
+def test_a_setup_too_full_for_the_kits_variables_is_told_how_many_to_remove(world, monkeypatch):
+    store, _, _, _ = world
+    _with(monkeypatch, _kit({f"KIT{i}": "1" for i in range(10)}))
+    hid = _own_harness(store, {f"V{i}": "1" for i in range(60)})
+    with pytest.raises(HTTPException) as e:
+        _put_on("vars", hid)
+    said = e.value.detail["message"]
+    assert e.value.detail["code"] == "too_many_env" and "60 variables of its own" in said and "brings 10 more" in said
+    assert f"Remove {70 - gw._ENV_MAX} of its variables" in said and "was not added" not in said
+    assert store[hid]["kit"] == "" and len(json.loads(store[hid]["env"])) == 60
+
+
+def test_a_variable_a_setup_has_from_before_a_name_was_refused_does_not_keep_the_kit_off(world, monkeypatch):
+    store, _, _, _ = world
+    _with(monkeypatch, _kit(OFF))
+    hid = _own_harness(store, {"HR_OLD": "1"})
+    _put_on("vars", hid)
+    assert store[hid]["kit"] == "vars" and json.loads(store[hid]["env"]) == {"HR_OLD": "1", **OFF}

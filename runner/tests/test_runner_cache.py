@@ -6,7 +6,6 @@ the filling steps as whoever runs the suite, and check what the runner can check
 a turn is handed. Real omp and real npm runs are skipped unless HR_TEST_OMP_BIN or HR_TEST_NPX=1 is given."""
 from __future__ import annotations
 
-import json
 import os
 import pathlib
 import stat
@@ -192,6 +191,43 @@ def test_an_npx_server_not_pinned_to_an_exact_version_runs_through_npx_as_before
     _fake_npm(cache)
     assert rs._npx_from_cache(["-y", spec]) is None
     assert not rs._CACHE_FILLING and not (cache["root"] / "npx").exists()
+
+
+def _npm_that_fails(cache, code: int, errors: str) -> None:
+    _script(cache["bin"] / "npm", f"import sys\nsys.stderr.write({errors!r})\nsys.exit({code})\n")
+
+
+def _not_filled(cache, capsys, name: str) -> str:
+    assert rs._npx_from_cache(["-y", f"{name}@1.2.3"]) is None
+    assert _settled("npx/" + rs.hashlib.sha256(f"{name}@1.2.3".encode()).hexdigest()[:24]) == ""
+    return capsys.readouterr().out.strip()
+
+
+@pytest.mark.parametrize("line,said", [
+    ("npm error code E404", "npm exit 1, E404"), ("npm ERR! code ENOTFOUND", "npm exit 1, ENOTFOUND"),
+    ("npm error code EINTEGRITY", "npm exit 1, EINTEGRITY"), ("npm error code ETIMEDOUT", "npm exit 1, ETIMEDOUT"),
+    ("npm error code SOMEBODYS_OWN_WORD", "npm exit 1, no known error code"), ("", "npm exit 1, no known error code")])
+def test_a_package_npm_could_not_fetch_is_said_with_npms_exit_and_error_code(cache, capsys, line, said):
+    _npm_that_fails(cache, 1, f"npm warn something\n{line}\nnpm error more\n")
+    out = _not_filled(cache, capsys, "some-server")
+    assert out.endswith(f"not filled: RuntimeError: the filling step left nothing usable ({said})"), out
+
+
+def test_nothing_npm_writes_reaches_the_log(cache, capsys):
+    """An address with sign-in details, in every place npm has for text, and where its code would be."""
+    secret = "https://ana:s3cret-word@registry.example.com/some-server"
+    _npm_that_fails(cache, 7, f"npm error code {secret}\nnpm error code E401 {secret}\nnpm error 401 Unauthorized - GET {secret}\n"
+                              f"npm error code TOKENs3cret\nnpm error code TOKENABCDEF123\n{secret}\n")
+    out = _not_filled(cache, capsys, "some-server")
+    assert out.endswith("(npm exit 7, no known error code)"), out
+    for word in ("ana", "s3cret", "registry.example.com", "Unauthorized", "TOKEN"):
+        assert word not in out
+
+
+def test_an_npm_that_does_not_end_is_said_as_that(cache, capsys, monkeypatch):
+    monkeypatch.setattr(rs, "_CACHE_FILL_TIMEOUT", 0.5)
+    _script(cache["bin"] / "npm", "import time\ntime.sleep(30)\n")
+    assert _not_filled(cache, capsys, "some-server").endswith("(npm stopped after 0.5 s)")
 
 
 def test_the_plugin_launcher_runs_the_runners_install(cache, tmp_path):

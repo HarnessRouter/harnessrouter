@@ -18,8 +18,9 @@
 //                                     page, which stores them on the data volume and wins.
 //   HR_AUTH_DISABLED=1                no gate at all. Only for a box nobody else can reach.
 import { NextResponse, type NextRequest } from 'next/server';
-import { AUTH_DISABLED, SELF_HOSTED, SESSION_COOKIE, sessionValid } from '@/lib/selfhost-auth';
+import { AUTH_DISABLED, SELF_HOSTED, SESSION_COOKIE } from '@/lib/selfhost-auth';
 import { isApiKeyCall, refusal } from '@/lib/selfhost-access';
+import { askSignedIn } from '@/lib/selfhost-gate';
 import { movedTo } from '@/components/hrui/moved';
 
 export async function middleware(req: NextRequest) {
@@ -39,7 +40,7 @@ export async function middleware(req: NextRequest) {
     return NextResponse.redirect(to, 307);
   }
 
-  const no = await refusal(req);
+  const no = await refusal(req, askSignedIn);
   if (no) return no;
 
   // What goes on from here is a copy of the body that ends at MIDDLEWARE_BODY_MAX, so a longer one is refused and never
@@ -60,7 +61,7 @@ const CALL_HEADERS = ['host', 'connection', 'upgrade', 'sec-websocket-key', 'sec
  *  would stay open until its client gave up. Neither takes the console's sign-in along, a cookie or a key. */
 async function carrySocket(req: NextRequest, path: string): Promise<NextResponse> {
   const open = path === CALL_PATH
-    && (AUTH_DISABLED || isApiKeyCall(req, path) || await sessionValid(req.cookies.get(SESSION_COOKIE)?.value));
+    && (AUTH_DISABLED || isApiKeyCall(req, path) || await askSignedIn(req.cookies.get(SESSION_COOKIE)?.value) === 'yes');
   const to = new URL(`http://127.0.0.1:${Number(process.env.HR_REALTIME_HARNESS_PORT) || 8790}/v1/realtime/connect`);
   const token = req.nextUrl.searchParams.get('token');
   if (open && token) to.searchParams.set('token', token);

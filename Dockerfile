@@ -240,6 +240,8 @@ RUN useradd -m -u 10001 agent \
                   /app/runner/gemini_preload.cjs \
                   /app/runner/zcode_preload.cjs \
     && chmod 0555 /app/runner/prompt_argv.so \
+    && echo 'File conversions in this image go through the conversion helper, or do not run (gateway/media_plane.py).' > /app/conversions-use-the-helper \
+    && chmod 0444 /app/conversions-use-the-helper \
     && mkdir -p /app/runner/cline_start && chmod 0555 /app/runner/cline_start \
     && python -m compileall -q /app/gateway /app/runner \
     && chown -R agent:agent /data /home/agent /app/ui/.next/cache \

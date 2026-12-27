@@ -4,6 +4,7 @@ import {
   AUTH_DISABLED, SELF_HOSTED, SESSION_COOKIE, SESSION_TTL_MS, mintSession,
 } from '@/lib/selfhost-auth';
 import { credentialsValid } from '@/lib/selfhost-credentials';
+import { dropExpired } from '@/lib/selfhost-session';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -30,6 +31,7 @@ export async function POST(req: NextRequest) {
     return Response.json(REJECT, { status: 401 });
   }
 
+  dropExpired();
   const res = Response.json({ ok: true });
   const secure = req.nextUrl.protocol === 'https:' ? '; Secure' : '';
   res.headers.set('set-cookie',

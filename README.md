@@ -377,6 +377,8 @@ Uploads copy harness configuration, not provider keys, sessions, or generated fi
 
 The Gateway and Runner listen on loopback inside the container. Sessions use separate workspaces and operating-system users, not separate containers. The Console is the entry point for both UI and API.
 
+In the container, every document and video conversion runs as an operating-system user of its own. When you run HarnessRouter from source, conversions run under your own account; use the container for files you don't trust.
+
 See [configuration](docs/self-hosting-guide.md#configuration), [upgrades and backups](docs/self-hosting-guide.md#restarts-upgrades-and-backups), and [public deployment with TLS](docs/self-hosting-guide.md#putting-it-on-a-public-url).
 
 <a id="unified-harness-protocol"></a>

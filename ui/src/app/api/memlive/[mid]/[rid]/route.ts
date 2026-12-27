@@ -4,7 +4,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { LOCAL_MEMBER, LOCAL_ORG, SELF_HOSTED } from '@/lib/edition';
 import { hub, MAX_UPDATE_BYTES, Refused, type Who } from '@/lib/memlive/hub';
-import { AUTH_DISABLED, SESSION_COOKIE, sessionValid } from '@/lib/selfhost-auth';
+import { AUTH_DISABLED, SESSION_COOKIE, TRY_AGAIN } from '@/lib/selfhost-auth';
+import { onSignOut, signedIn } from '@/lib/selfhost-session';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 86_400;
@@ -12,10 +13,14 @@ export const maxDuration = 86_400;
 const CONN = /^[A-Za-z0-9-]{8,64}$/;
 const ID = /^[A-Za-z0-9._:-]{1,200}$/;
 
-async function whoOf(req: NextRequest): Promise<Who | null> {
+const cookieOf = (req: NextRequest) => req.cookies.get(SESSION_COOKIE)?.value;
+
+/** Who this is, or the refusal. */
+async function whoOf(req: NextRequest): Promise<Who | NextResponse> {
   const key = process.env.HARNESS_INTERNAL_KEY || '';
-  if (!SELF_HOSTED || !key) return null;
-  if (!(AUTH_DISABLED || await sessionValid(req.cookies.get(SESSION_COOKIE)?.value))) return null;
+  if (!SELF_HOSTED || !key) return say(401, 'Sign in again.');
+  const session = AUTH_DISABLED ? 'yes' : await signedIn(cookieOf(req));
+  if (session !== 'yes') return session === 'unknown' ? say(503, TRY_AGAIN) : say(401, 'Sign in again.');
   const headers: Record<string, string> = { 'x-harness-internal': key, 'x-harness-org': LOCAL_ORG, 'x-harness-member': LOCAL_MEMBER };
   const [ws, isDefault] = (req.cookies.get('hr_workspace')?.value || '').split('|');
   if (ws && /^[A-Za-z0-9._-]{1,128}$/.test(ws)) {
@@ -30,19 +35,21 @@ const refusal = (e: unknown) => (e instanceof Refused ? say(e.status, e.message 
 
 export async function GET(req: NextRequest, ctx: { params: Promise<{ mid: string; rid: string }> }) {
   const who = await whoOf(req);
-  if (!who) return say(401, 'Sign in again.');
+  if (who instanceof NextResponse) return who;
   const { mid, rid } = await ctx.params;
   const c = req.nextUrl.searchParams.get('c') || '';
   if (!ID.test(mid) || !ID.test(rid) || !CONN.test(c)) return say(400, 'Not a record.');
 
   const text = new TextEncoder();
   let leave: (() => void) | null = null;
+  let signedOut: (() => void) | null = null;
   let closed = false;
   let out: ReadableStreamDefaultController<Uint8Array> | null = null;
   const finish = () => {
     if (closed) return;
     closed = true;
     leave?.();
+    signedOut?.();
     try { out?.close(); } catch { /* the reader has gone */ }
   };
   const send = (event: string, data: unknown) => {
@@ -63,6 +70,11 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ mid: string
     return refusal(e);
   }
   if (req.signal.aborted) { leave(); return new Response(null, { status: 204 }); }
+  const cookie = cookieOf(req);
+  if (!AUTH_DISABLED && cookie) {
+    signedOut = onSignOut(cookie, finish);
+    if (closed) signedOut();
+  }
   return new Response(stream, {
     headers: { 'content-type': 'text/event-stream', 'cache-control': 'no-cache, no-transform', 'x-accel-buffering': 'no' },
   });
@@ -74,7 +86,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ mid: strin
   const host = req.headers.get('x-forwarded-host') || req.headers.get('host');
   if (origin && host && new URL(origin).host !== host) return say(403, 'Not from this console.');
   const who = await whoOf(req);
-  if (!who) return say(401, 'Sign in again.');
+  if (who instanceof NextResponse) return who;
   const { mid, rid } = await ctx.params;
   const raw = await req.text();
   if (raw.length > MAX_UPDATE_BYTES * 1.4) return say(413, 'Too much at once.');

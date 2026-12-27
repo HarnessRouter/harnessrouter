@@ -74,9 +74,12 @@ import re
 import shutil
 import signal
 import subprocess
+import sys
 import tempfile
 import time
 import uuid
+
+import conversion_helper
 
 try:
     import resource         # Unix only: the address-space cap every ffmpeg runs under (bounded ffmpeg, below)
@@ -1983,7 +1986,12 @@ def _verified(kind: str, head: bytes, size: int, measure) -> dict:
         # A PICTURE HAS A SIZE AND IT IS MEASURABLE, so it is measured — an imported reference
         # used to report 0x0, which is a number nobody can act on standing in for one anybody
         # could have read off the file.
-        probed = measure(ext)
+        try:
+            probed = measure(ext)
+        except ConversionRefused:
+            if want != "image":
+                raise
+            probed = {}             # a picture is whole without its size, and may be paid for: kept, not measured
         if want != "image" and not probed.get("seconds"):
             # A file whose duration cannot be read cannot be cut, timed or summed. Refusing is the
             # honest answer; a zero-length shot in a timeline is not.
@@ -2182,13 +2190,112 @@ def ffmpeg_env() -> dict:
     return {**helper_env(), "MALLOC_ARENA_MAX": "2"}
 
 
+# ── who starts a converter ────────────────────────────────────────────────────────────────────────────────────────────
+# In the image, not this process: the conversion helper (conversion_helper.py), which runs each job as a user of its own and
+# with no network. There the functions below that need a converter (probe_file, grab_frame, assemble, and app.py's
+# _convert_to_pdf) ask it, and the job it starts calls the same functions again (IN_A_JOB), so a command is built in one place.
+# Two things say so, and either is enough: the file named below, root's, made in the Dockerfile; and the folder of the helper's
+# socket, which docker/entrypoint.sh makes as root before it starts the helper or this process, for an image with a Dockerfile
+# of its own and our entrypoint. With one of them a converter is never started from the gateway, whatever does or doesn't
+# answer; no setting changes that. Run from source there is neither: converters start here, through runner/no_network.py where
+# that works, else as they always did.
+_ROOT = pathlib.Path(__file__).resolve().parents[1]
+_LAUNCHER = _ROOT / "runner" / "no_network.py"
+_IMAGE = _ROOT / "conversions-use-the-helper"
+IN_A_JOB = False                           # conversion_job.py sets it, in its own process
+_FILTER_HOLDS: list[bool] = []             # [True] once the launcher has proven its filter here; a bad answer is not kept
+NOT_RUNNING = ("This file could not be converted because the conversion service isn't running. Restart HarnessRouter and "
+               "try again.")
+NOT_WITH_THESE_SETTINGS = "Files can't be converted with this server's settings. The server's log says why."
+NOT_CONVERTED = "This file was not converted, because the conversion could not be kept off the network. Try again."
+TOO_MUCH_MEMORY = {"office_pdf": "This document needs too much memory to preview.",
+                   "frame": "This clip needs too much memory to read a frame from it.",
+                   "measure": "This file needs too much memory to be checked."}
+NotDone = conversion_helper.NotDone
+
+
+class ConversionRefused(MediaError):
+    """No converter was started, and the sentence says why: NOT_RUNNING, NOT_WITH_THESE_SETTINGS or NOT_CONVERTED."""
+
+
+class NeedsMemory(ConversionRefused):
+    """The converter was stopped at its memory limit (conversion_helper.JOBS); the sentence is its kind's, in TOO_MUCH_MEMORY."""
+
+
+def _in_the_image() -> bool:
+    """Whether the image's file or the helper's folder is there. One that can't be looked at counts as there."""
+    for path in (_IMAGE, os.path.dirname(conversion_helper.SOCKET)):
+        try:
+            os.lstat(path)
+        except FileNotFoundError:
+            continue
+        except OSError:
+            pass
+        return True
+    return False
+
+
+def _nobody_answers() -> str:
+    """Why the helper doesn't: it stopped for good, which docker/entrypoint.sh wrote down beside the socket, or it isn't running."""
+    stopped = os.path.join(os.path.dirname(conversion_helper.SOCKET), conversion_helper.STOPPED)
+    return NOT_WITH_THESE_SETTINGS if os.path.lexists(stopped) else NOT_RUNNING
+
+
+def through_helper() -> bool:
+    return not IN_A_JOB and _in_the_image()
+
+
+def ask_helper(job: str, paths: list[str], params: dict, out: str | None = None) -> dict:
+    """One job of the helper's: what it says of the result, which is written to `out`. ConversionRefused when nothing was
+    started, or it was stopped at its memory limit; NotDone when the conversion itself came to nothing."""
+    try:
+        return conversion_helper.ask(job, paths, params, out)
+    except conversion_helper.NotRunning as e:
+        print(f"[media] a file was not converted: the conversion service did not answer ({e})", flush=True)
+        raise ConversionRefused(_nobody_answers()) from e
+    except NotDone as e:
+        if e.why == "refused":
+            raise ConversionRefused(NOT_RUNNING) from e
+        if e.why == "no_network_block":
+            raise ConversionRefused(NOT_CONVERTED) from e
+        if e.why == "too_much_memory" and job in TOO_MUCH_MEMORY:
+            raise NeedsMemory(TOO_MUCH_MEMORY[job]) from e
+        raise
+
+
+def _filter_holds() -> bool:
+    if not _FILTER_HOLDS:
+        try:
+            ok = subprocess.run([sys.executable, "-I", str(_LAUNCHER), "--check"], stdin=subprocess.DEVNULL,
+                                capture_output=True, timeout=20, check=False).returncode == 0
+        except (OSError, subprocess.SubprocessError):
+            ok = False
+        if not ok:
+            return False
+        _FILTER_HOLDS.append(True)
+    return True
+
+
+def off_network(cmd: list[str]) -> list[str]:
+    """The command line that starts a converter from this process. In a job it is the command itself: the helper started the
+    whole job off the network. From the gateway in the image there is none. A blocking call: off the event loop."""
+    if IN_A_JOB:
+        return list(cmd)
+    if _in_the_image():
+        raise ConversionRefused(NOT_RUNNING)
+    if _filter_holds():
+        return [sys.executable, "-I", str(_LAUNCHER), "--", shutil.which(cmd[0]) or cmd[0], *cmd[1:]]      # it starts a path, not a name
+    return list(cmd)
+
+
 def _run(cmd: list[str], timeout: float) -> subprocess.CompletedProcess:
     """THE one way this process starts ffmpeg or ffprobe: every input confined (confined), threads held, address space
-    capped when a cap is set (see above), and none of the gateway's settings or keys in its environment."""
+    capped when a cap is set (see above), no network (off_network), and none of the gateway's settings or keys in its
+    environment."""
     kw: dict = {}
     if resource is not None and FFMPEG_MAX_BYTES > 0:
         kw["preexec_fn"] = _address_cap(FFMPEG_MAX_BYTES)
-    p = subprocess.run(bounded(confined(cmd)), capture_output=True, timeout=timeout, check=False,
+    p = subprocess.run(off_network(bounded(confined(cmd))), capture_output=True, timeout=timeout, check=False,
                        env=ffmpeg_env(), **kw)
     if resource is not None and cmd and cmd[0] == "ffmpeg":
         try:   # the largest any child of this process has been, so far (Linux: KiB): what the cap will be set from
@@ -2211,6 +2318,16 @@ def grab_frame(path: str, seconds: float | None = None) -> bytes:
     if not have_ffmpeg():
         raise ExportRefused("This deployment cannot read a frame out of a clip — ffmpeg is not "
                             "installed.")
+    if through_helper():
+        out = path + ".frame.jpg"
+        try:
+            ask_helper("frame", [path], {} if seconds is None else {"seconds": float(seconds)}, out)
+            return pathlib.Path(out).read_bytes()
+        except NotDone as e:
+            raise ExportRefused(e.words or "That clip's frame could not be read.") from e
+        finally:
+            with contextlib.suppress(OSError):
+                os.unlink(out)
     dur = float(probe_file(path).get("seconds") or 0.0)
     if seconds is None:
         # Not the very last presentation timestamp: seeking exactly to the end lands past the
@@ -2238,6 +2355,11 @@ def probe_file(path: str) -> dict:
     """{seconds, width, height, has_audio} for a file on disk, or {} when it cannot be read."""
     if not have_ffmpeg():
         return {}
+    if through_helper():
+        try:
+            return ask_helper("measure", [path], {})
+        except NotDone:
+            return {}
     p = _run(["ffprobe", "-v", "error", "-print_format", "json", "-show_format", "-show_streams",
               path], timeout=60)
     if p.returncode != 0:
@@ -2389,6 +2511,41 @@ def _overlay_xy(pos: str, scale: float) -> tuple[str, str]:
     return x, y
 
 
+def _assembled_by_helper(shots: list[dict], audio: list[dict], overlays: list[dict], fps: int, resolution: str,
+                         out_path: str) -> dict:
+    """assemble(), asked of the helper: each file by its place in the list, and only the parts a job knows."""
+    paths: list[str] = []
+    known = conversion_helper.PARAMS["film"]
+
+    def rows(given: list[dict], spec: dict) -> list[dict]:
+        out = []
+        for g in given:
+            row = {}
+            for k, kind in spec.items():
+                if k == "file" or g.get(k) is None:
+                    continue
+                if k == "pos":
+                    row[k] = g[k] if g[k] in OVERLAY_POS else "center"       # what _overlay_xy makes of an unknown one
+                elif k == "text":
+                    if g[k]:
+                        row[k] = str(g[k])
+                else:
+                    row[k] = bool(g[k]) if kind is bool else float(g[k])
+            if "text" not in row:
+                row["file"] = len(paths)
+                paths.append(g["path"])
+            out.append(row)
+        return out
+    params = {"fps": fps, "resolution": resolution, "shots": rows(shots, known["shots"][0]),
+              "audio": rows(audio or [], known["audio"][0]), "overlays": rows(overlays, known["overlays"][0])}
+    try:
+        return ask_helper("film", paths, params, out_path)
+    except NotDone as e:
+        if e.why in ("too_large", "too_much_memory"):
+            raise FilmTooLarge(FILM_TOO_LARGE) from e
+        raise ExportRefused(e.words or "The film could not be assembled." + (" It took too long." if e.why == "too_long" else "")) from e
+
+
 def assemble(shots: list[dict], audio: list[dict], *, fps: int, resolution: str,
              out_path: str, overlays: list[dict] | None = None, on_progress=None) -> dict:
     """Cut the shots together into one file. Returns {seconds, width, height, bytes}.
@@ -2415,6 +2572,8 @@ def assemble(shots: list[dict], audio: list[dict], *, fps: int, resolution: str,
     W, H = parse_size(resolution)
     if not W or not H:
         raise ExportRefused(f"{resolution!r} is not a resolution this can render.")
+    if through_helper():
+        return _assembled_by_helper(shots, audio, overlays or [], fps, f"{W}x{H}", out_path)
 
     inputs: list[str] = []
     filters: list[str] = []

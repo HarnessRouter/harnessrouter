@@ -43,8 +43,6 @@ import types
 import pathlib
 import shutil
 import socket
-import signal
-import subprocess
 import tarfile
 import tempfile
 import typing
@@ -61,6 +59,7 @@ from pydantic_core import PydanticCustomError
 
 import backing               # pluggable graph/blob/secret stores (vg | local)
 import body_ceiling          # a request body read whole, held to its door's most as it arrives
+import office_pdf
 import media_plane           # the media plane (capability catalog, provider adapters, ffmpeg)
 import plugs_plane           # the plugs surface: the vendor tools behind the hosted plugs server
 import realtime_plane        # voice calls on a harness: the provider's session mint, the tool bridge and the meter
@@ -3608,6 +3607,33 @@ async def _replay_output_from_trace(base: str, resp_id: str, model: str, since_m
         return []
 
 
+def _cards_carried(output: list[dict], cards: dict | None) -> list[dict]:
+    """A turn's output rebuilt from its trace (_replay_output_from_trace), with the file cards the server that finished
+    it put on its answer (the translator's cards_item): the trace holds the runner's events only, so the stored answer
+    of a turn finished by another server had no card while its live stream did. The cards go on the message they were
+    put on: the turn's last item, when the cards' message had text; a message opened only for the cards is carried over
+    whole. A card the output already holds is not added twice."""
+    if not cards:
+        return output
+    part = next((p for p in cards.get("content") or [] if p.get("type") == "output_text"), None) or {}
+    have = {a.get("file_id") for o in output if o.get("type") == "message" for p in o.get("content") or []
+            for a in p.get("annotations") or [] if a.get("type") == "container_file_citation"}
+    new = [a for a in part.get("annotations") or []
+           if a.get("type") == "container_file_citation" and a.get("file_id") not in have]
+    if not new:
+        return output
+    last = output[-1] if output else None
+    if str(part.get("text") or "") and last and last.get("type") == "message":
+        content = list(last.get("content") or [])
+        i = next((n for n, p in enumerate(content) if p.get("type") == "output_text"), None)
+        if i is not None:
+            text = str(content[i].get("text") or "")
+            content[i] = {**content[i], "annotations": [*(content[i].get("annotations") or []),
+                                                        *({**a, "end_index": len(text)} for a in new)]}
+            return [*output[:-1], {**last, "content": content}]
+    return [*output, {**cards, "content": [{**part, "annotations": new}]}]
+
+
 async def _adopt_orphan_turn(sid: str, org: str, v: dict) -> bool:
     """Resume harvesting a RUNNING turn whose owning replica died (deploy / autoscale scale-in /
     crash) — the turn is still executing in its sandbox, but nobody is pulling its events into the
@@ -3774,8 +3800,11 @@ async def _adopt_orphan_turn(sid: str, org: str, v: dict) -> bool:
         # deliverable (a Stop that lands after the file is saved, an OOM at finalize) — skipping
         # collection threw those files away from the record while they sat in the workspace.
         produced = await _collect_produced(sid, set())
-    except Exception:  # noqa: BLE001
-        pass
+    except Exception as e:  # noqa: BLE001 — not collected: said so, never taken for a turn with no file
+        produced = _collection_failed(f"raised {type(e).__name__}")
+    # The session's changed-files record, as a turn's own end keeps it: a turn finished here left the previous turn's
+    # record standing, so ?changed=true answered that turn's files for this one.
+    await _changed_put(sid, produced, resp_id, org=org, fence=fence)
     # The turn's browser closes BEFORE the trace is finalized: its stop row (the vendor's stop
     # takes seconds) must be in the trace, and the first read of a finished trace caches the
     # chunks present at that moment for every later read. Closed from persist() it landed after
@@ -3813,9 +3842,10 @@ async def _adopt_orphan_turn(sid: str, org: str, v: dict) -> bool:
         # the turn's start, not this adoption's (the translator's created_at is the adoption time)
         stored["_created_ms"] = (_orig_rec or {}).get("_created_ms") or turn_since_ms or None
         if full_output:
-            # the trace holds the runner's events, not the gateway's own closing paragraph on files
-            # too large to attach (complete), so that paragraph is carried over onto the record
+            # the trace holds the runner's events, not the gateway's own file cards and closing paragraph on files
+            # too large to attach (complete), so both are carried over onto the record
             note = translator.note_item
+            full_output = _cards_carried(full_output, translator.cards_item)
             stored["output"] = full_output + ([note] if note and note not in full_output else [])
             if _status == "incomplete" and translator.input_request:
                 # ...and so is the question: its message and its item are the gateway's as well (§3.2)
@@ -5571,8 +5601,11 @@ _PROVIDER_MODEL_REFUSED_RE = re.compile(r"model_not_found|model_not_allowed|mode
                                         r"not enabled|access denied|permission denied|does not exist or you do not have access)", re.I)
 # "retry after 20s", "Retry-After: 20", "try again in 1.5s", "please retry in 20 seconds", "try again in 120ms",
 # and a longer wait in hours, minutes and seconds, as OpenAI writes it: "Please try again in 7m12s."
-_PROVIDER_RETRY_AFTER_RE = re.compile(r"(?:retry[ _-]?after|(?:try again|retry) in)\W{0,3}(?:(\d+)h)?(?:(\d+)m)?"
-                                      r"(\d+(?:\.\d+)?)\s*(ms|milliseconds?|s|secs?|seconds?|m|mins?|minutes?)?\b", re.I)
+_DURATION_UNITS = r"milliseconds?|ms|hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s"
+_PROVIDER_RETRY_AFTER_RE = re.compile(r"(?:retry[ _-]?after|(?:try again|retry) in)\W{0,3}"
+                                      rf"((?:\d+(?:\.\d+)?\s*(?:{_DURATION_UNITS})(?![a-z])\s*){{1,4}}|\d+(?:\.\d+)?(?!\w))",
+                                      re.I)
+_DURATION_PART_RE = re.compile(rf"(\d+(?:\.\d+)?)\s*(?:({_DURATION_UNITS})(?![a-z]))?", re.I)
 # What each one is called in a failed response's error.detail.reason, and whether running the task again can succeed.
 _PROVIDER_FAILURE_REASONS = {"refused": ("provider_key_refused", False), "model": ("provider_model_refused", False),
                              "quota": ("provider_quota_exhausted", False), "rate_limit": ("provider_rate_limited", True)}
@@ -5621,9 +5654,12 @@ def _provider_retry_after(err: str) -> float | None:
     m = _PROVIDER_RETRY_AFTER_RE.search((err or "").split("\n", 1)[0])
     if not m:
         return None
-    h, mn, n, unit = m.group(1), m.group(2), float(m.group(3)), (m.group(4) or "s").lower()
-    n = n / 1000 if unit.startswith("ms") or unit.startswith("milli") else n * 60 if unit.startswith("m") else n
-    return int(h or 0) * 3600 + int(mn or 0) * 60 + n
+    total = 0.0
+    for part in _DURATION_PART_RE.finditer(m.group(1)):
+        n, unit = float(part.group(1)), (part.group(2) or "s").lower()
+        total += (n / 1000 if unit.startswith(("ms", "milli")) else n * 3600 if unit.startswith("h")
+                  else n * 60 if unit.startswith("m") else n)
+    return round(total, 3)
 
 
 def _provider_failure_detail(err: str, kind: str = "", extra: dict | None = None) -> dict:
@@ -7241,12 +7277,12 @@ async def _owned_session(request: Request, sid: str) -> tuple[str, dict]:
     org = p.get("org", "")
     v = await _vertex_get(sid)
     if not v or str(v.get("tenant") or "") != org or str(v.get("status")) == "deleted":
-        raise uhp_error(404, "session_not_found", "No session with that id.", "session_id")
+        raise uhp_error(404, "session_not_found", "This session doesn't exist, or it was deleted.", "session_id")
     if not _scope_keeps(p, v.get("workspace")):
-        raise uhp_error(404, "session_not_found", "No session with that id.", "session_id")   # another workspace's
+        raise uhp_error(404, "session_not_found", "This session doesn't exist, or it was deleted.", "session_id")   # another workspace's
     c = p.get("calibration")
     if c and str(v.get("harness_id") or "") != str(c.get("inner") or ""):
-        raise uhp_error(404, "session_not_found", "No session with that id.", "session_id")   # not its harness's
+        raise uhp_error(404, "session_not_found", "This session doesn't exist, or it was deleted.", "session_id")   # not its harness's
     return org, v
 
 
@@ -7334,6 +7370,9 @@ async def cancel_session(sid: str, request: Request) -> dict:
     runner_turn_id, so any replica can do it), mark the session cancelled in the
     vertex + manifest, and broadcast a terminal event so open Workbenches settle."""
     org, v = await _owned_session(request, sid)
+    if (str(v.get("backend") or "") == realtime_plane.KIND and not await REALTIME.live_call(v)
+            and not await REALTIME.hang_up_placing(sid)):
+        v = await _vertex_get(sid) or v                 # a call was placed on the task just now: read again, it is live
     if str(v.get("rt_call") or "") and await REALTIME.live_call(v):
         # a call live on the task: Stop hangs it up, as its end route does (metered, its last turns kept)
         figures = await REALTIME.end(await _principal(request), sid)
@@ -7542,7 +7581,7 @@ async def delete_trace(sid: str, request: Request) -> dict:
     org = str(p.get("org") or "")
     v = await _vertex_get(sid)
     if not v or str(v.get("tenant") or "") != org or not _scope_keeps(p, v.get("workspace")):
-        raise uhp_error(404, "session_not_found", "No session with that id.", "session_id")
+        raise uhp_error(404, "session_not_found", "This session doesn't exist, or it was deleted.", "session_id")
     # A tombstoned session may be deleted again. A card of it can outlive the first delete (a
     # follow-up that reached the tombstone rewrote the card as "?", 2026-09-07), and this button
     # is the only way a person has to remove it; refusing the second delete with 404 left the
@@ -9232,6 +9271,7 @@ class _RespTranslator:
         self.cur: dict | None = None
         self.any_text = False
         self.note_item: dict | None = None   # the answer's paragraph on files too large to attach (complete)
+        self.cards_item: dict | None = None  # the message the answer's file cards were put on (complete)
 
     def _ev(self, type_: str, **f) -> dict:
         e = {"type": type_, "sequence_number": self.seq, **f}
@@ -9472,6 +9512,8 @@ class _RespTranslator:
                 evs += self._open_message()
             self.cur["annotations"] = _file_citations(files, self.cur["text"])
         evs += self._close_cur()
+        if files:
+            self.cards_item = self.output[-1]   # for a record rebuilt from the trace, as note_item (_cards_carried)
         if big:
             evs += self._open_message()
             evs += self._handle("text", _too_large_note(big))
@@ -9861,7 +9903,7 @@ async def _input_response_accept(org: str, prev_id: str, prev_rec: dict | None, 
     answers = _answer_check(rid_q, spec, item)
     taken = await _input_request_settle(org, prev_id, prev_rec, "answered", claim=True)
     if taken is None:                    # deleted while the answer was taken: what the same request is told after the delete
-        raise uhp_error(404, "session_not_found", "No session with that id.")
+        raise uhp_error(404, "session_not_found", "This session doesn't exist, or it was deleted.")
     if not taken:
         raise uhp_error(409, "input_not_pending", "That input request was already answered.",
                         "input.input_request_id", {"input_request_id": rid_q, "state": "answered"})
@@ -10477,6 +10519,9 @@ _VENDOR_MODELS: dict[str, dict[str, str]] = {
         # (read 2026-12-09 18:47Z). OpenRouter lists only meta/muse-ember-1.1:free, no paid id (_OPENROUTER_NO_CHANNEL).
         "muse-ember-1.1":     "meta/muse-ember-1.1",
         "muse-ember-1.0":     "meta/muse-ember",          # OpenRouter and Vercel both, no versioned name
+        # kimi-k3.2-flash and hunyuan-4.1-flash added 2026-12-25: moonshotai/kimi-k3.2-flash and tencent/hy4.1-flash on
+        # OpenRouter's /api/v1/models and Vercel's /v1/models, both read that day.
+        "kimi-k3.2-flash":    "moonshotai/kimi-k3.2-flash",
         "kimi-k3.1-pro":      "moonshotai/kimi-k3.1-pro",
         "qwen3.8-2.4t-a95b":  "qwen/qwen3.8-2.4t-a95b",
         "qwen3.8-omni-flash": "qwen/qwen3.8-omni-flash",
@@ -10491,6 +10536,7 @@ _VENDOR_MODELS: dict[str, dict[str, str]] = {
         # and Vercel (their /v1/models, read 2026-12-01); TokenRouter's public /api/pricing lists neither.
         "step-5":             "stepfun/step-5",
         "step-5-preview":     "stepfun/step-5-preview",
+        "hunyuan-4.1-flash":  "tencent/hy4.1-flash",
         "hunyuan-4":          "tencent/hy4",
         "hunyuan-4-flash":    "tencent/hy4-flash",
         "mimo-v2.6-pro":      "xiaomi/mimo-v2.6-pro",
@@ -10658,6 +10704,8 @@ _TOKENROUTER_NO_CHANNEL = {
     # never be measured there; OpenRouter and Vercel served all three (tencent/hy4*) and ran them on both of 0.44.0's
     # bases. Richard's call (2026-12-07): off TokenRouter, taken from the vendors that serve them.
     "hunyuan-4", "hunyuan-4-flash",
+    # 2026-12-25: its public /api/pricing lists neither kimi-k3.2-flash nor hy4.1-flash; OpenRouter and Vercel list both.
+    "kimi-k3.2-flash", "hunyuan-4.1-flash",
     # qwen3.8-max: TokenRouter lists qwen/qwen3.8-max and SERVES qwen3.8-max-vl, another model (2026-12-07: the
     # 0.44.0 matrix's zcode row flagged SUBSTITUTED, then a direct call answered "model": "qwen3.8-max-vl"; the
     # bare id is 404). Vercel serves alibaba/qwen3.8-max and OpenRouter its dated qwen3.8-max-0902, each as itself.
@@ -11013,7 +11061,7 @@ _MODEL_ORDER: tuple[str, ...] = (
     # DeepSeek
     "deepseek-v4.1-flash-1214", "deepseek-v4.1-flash", "deepseek-v4-pro", "deepseek-v4-flash",
     # Moonshot
-    "kimi-k3.1-pro", "kimi-k3", "kimi-k2.7-code",
+    "kimi-k3.2-flash", "kimi-k3.1-pro", "kimi-k3", "kimi-k2.7-code",
     # Alibaba
     "qwen4-max", "qwen3.8-max", "qwen4-35b-a3b", "qwen3.8-2.4t-a95b", "qwen3.8-flash", "qwen3.8-omni-flash", "qwen3.8-27b",
     "qwen3.7-max", "qwen3.7-plus", "qwen3.7-flash",
@@ -11024,7 +11072,7 @@ _MODEL_ORDER: tuple[str, ...] = (
     # StepFun
     "step-5", "step-5-preview", "step-3.7-flash",
     # Tencent
-    "hunyuan-4", "hunyuan-4-flash", "hunyuan-3",
+    "hunyuan-4.1-flash", "hunyuan-4", "hunyuan-4-flash", "hunyuan-3",
     # MiniMax
     "minimax-m4", "minimax-m3.1-flash", "minimax-m3",
     # NVIDIA
@@ -11467,6 +11515,23 @@ _MODEL_CATALOG: dict[str, dict] = {
     # subquadratic/subq-savant-1.5, particle-ai/particle-1 and upstage/solar-pro-4 and solar-mini-4.5 (families not
     # carried here), and the -batch and :batch serving variants.
     #
+    # The 2026-12-25 additions, read that day from each vendor's own pages and from the aggregators' own lists (OpenRouter's
+    # /api/v1/models, Vercel's /v1/models, TokenRouter's public /api/pricing, LLMTR's /v1/models):
+    #   kimi-k3.2-flash (Moonshot, on the aggregators since 2026-12-25): $0.30 in / $1.20 out, cached $0.006, cache write
+    #     $0.30 (Vercel's list; the first three are Moonshot's own, https://platform.kimi.ai/docs/guide/kimi-k3-2-flash-quickstart).
+    #     1,048,576-token context; text, image and video in; function calling; thinking always on (runner/reasoning.py: no
+    #     "none"). Moonshot's own platform serves it on request only that day.
+    #   hunyuan-4.1-flash (Tencent, Hy4.1 flash, on the aggregators since 2026-12-23, open weights): $0.07 in / $0.281 out,
+    #     cached $0.003, the same as hunyuan-4-flash (https://www.tencentcloud.com/document/product/1300/78937). OpenRouter
+    #     lists half of it that day, and Tencent's page names no promotion for it. 1M-token context, 64K out; text and image
+    #     in; function calling. Tencent's own API serves it under the id hy4-flash since 2026-12-24 14:00 Beijing time
+    #     (https://www.tencentcloud.com/announce/detail/101657); OpenRouter and Vercel keep the two apart, so hunyuan-4-flash stays.
+    #     Both: openrouter and vercel, with tools. TokenRouter's and LLMTR's lists carry neither.
+    # kimi-k3.2-flash is offered where kimi-k3.1-pro is and hunyuan-4.1-flash where hunyuan-4 is, each just before it, except
+    # on vimax, which offers only what its own film run measured. No default changed. Read and not added:
+    # mindlab/macaron-v1.1-venti-ultra and -max (Alibaba Model Studio, a family not carried here) and assemblyai's
+    # speech-to-text models.
+    #
     # Retiring, still served and left in place, each with its vendor's announced date and replacement
     # (read 2026-11-29):
     #   gemini-3.5-flash: deprecated on the Gemini API 2026-10-08, where Google answers it with
@@ -11531,12 +11596,12 @@ _MODEL_CATALOG: dict[str, dict] = {
                           # frontier US+China set, served via the TokenRouter/OpenRouter
                           # integrations (2026-07-22: each probe-verified through the hermes
                           # CLI on the TokenRouter connection)
-                          "gemini-3.6-flash", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-4-neon", "gemini-helium", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-3.1-pro-preview", "gemini-3-flash-preview", "deepseek-v4-pro", "deepseek-v4-flash", "kimi-k3.1-pro", "kimi-k3", "glm-5.4", "glm-5.3", "glm-5.3-flashx", "glm-5.3-flash",
+                          "gemini-3.6-flash", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-4-neon", "gemini-helium", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-3.1-pro-preview", "gemini-3-flash-preview", "deepseek-v4-pro", "deepseek-v4-flash", "kimi-k3.2-flash", "kimi-k3.1-pro", "kimi-k3", "glm-5.4", "glm-5.3", "glm-5.3-flashx", "glm-5.3-flash",
                           "qwen3.7-max", "qwen4-max", "qwen3.8-max", "kimi-k2.7-code",
                           "mistral-5-flash", "mistral-5-nano", "mistral-large-4", "mistral-medium-3.5", "step-5", "step-5-preview", "step-3.7-flash", "mimo-v2.6-pro", "mimo-v2.6-flash", "seed-2.1-turbo", "seed-2.0-lite", "seed-2.0-mini", "minimax-m4", "minimax-m3",
                           "nemotron-3-ultra", "hunyuan-3", "ling-3.2-flash", "ling-3.0-flash",
                           "qwen3.7-flash",
-                         "deepseek-v4.1-flash-1214", "deepseek-v4.1-flash", "qwen3.8-flash", "qwen3.8-omni-flash", "qwen4-35b-a3b", "qwen3.8-2.4t-a95b", "qwen3.8-27b", "qwen3.7-plus", "hunyuan-4", "hunyuan-4-flash", "nemotron-3.5-lightning", "nemotron-3-super", "grok-4.7", "grok-4.6", "grok-4.5", "grok-4.3", "grok-4.20", "muse-wonder-1.0", "muse-spark-1.3", "muse-spark-1.2", "muse-spark-1.1", "muse-ember-1.1", "muse-ember-1.0", "muse-glimmer-1.5", "muse-glimmer-30b", "llama-4-maverick", "llama-3.3-70b"]},
+                         "deepseek-v4.1-flash-1214", "deepseek-v4.1-flash", "qwen3.8-flash", "qwen3.8-omni-flash", "qwen4-35b-a3b", "qwen3.8-2.4t-a95b", "qwen3.8-27b", "qwen3.7-plus", "hunyuan-4.1-flash", "hunyuan-4", "hunyuan-4-flash", "nemotron-3.5-lightning", "nemotron-3-super", "grok-4.7", "grok-4.6", "grok-4.5", "grok-4.3", "grok-4.20", "muse-wonder-1.0", "muse-spark-1.3", "muse-spark-1.2", "muse-spark-1.1", "muse-ember-1.1", "muse-ember-1.0", "muse-glimmer-1.5", "muse-glimmer-30b", "llama-4-maverick", "llama-3.3-70b"]},
     # pi (earendil-works pi coding agent) is multi-family the same way hermes is: the CLI's
     # unified LLM layer runs either family natively and anything OpenAI/Anthropic-compatible
     # through a custom provider. The list grew the same way hermes's did — a model is added when
@@ -11561,10 +11626,10 @@ _MODEL_CATALOG: dict[str, dict] = {
                        "gpt-5.4", "gpt-5.4-mini", "gpt-5.2", "gpt-5.3-codex",
                        "claude-opus-5.6", "claude-opus-5.5", "claude-opus-5", "claude-fable-5", "claude-fable-5-2", "claude-fable-5-1", "claude-opus-4.8", "claude-sonnet-5.6", "claude-sonnet-5.5", "claude-sonnet-5",
                        "claude-opus-4.7", "claude-sonnet-4.6", "claude-haiku-5.5", "claude-haiku-4.5",
-                       "gemini-3.6-flash", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-4-neon", "gemini-helium", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-3.1-pro-preview", "gemini-3-flash-preview", "kimi-k3.1-pro", "kimi-k3", "glm-5.4", "glm-5.3", "glm-5.3-flashx", "glm-5.3-flash", "kimi-k2.7-code",
+                       "gemini-3.6-flash", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-4-neon", "gemini-helium", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-3.1-pro-preview", "gemini-3-flash-preview", "kimi-k3.2-flash", "kimi-k3.1-pro", "kimi-k3", "glm-5.4", "glm-5.3", "glm-5.3-flashx", "glm-5.3-flash", "kimi-k2.7-code",
                        "qwen3.7-max", "qwen4-max", "qwen3.8-max",
                        "mistral-5-flash", "mistral-5-nano", "mistral-large-4", "mistral-medium-3.5", "step-5", "step-5-preview", "step-3.7-flash", "mimo-v2.6-pro", "mimo-v2.6-flash", "seed-2.1-turbo", "seed-2.0-lite", "seed-2.0-mini",
-                         "deepseek-v4.1-flash-1214", "deepseek-v4.1-flash", "qwen3.8-flash", "qwen3.8-omni-flash", "qwen4-35b-a3b", "qwen3.8-2.4t-a95b", "qwen3.8-27b", "qwen3.7-plus", "hunyuan-4", "hunyuan-4-flash", "nemotron-3.5-lightning", "nemotron-3-super", "grok-4.7", "grok-4.6", "grok-4.5", "grok-4.3", "grok-4.20", "muse-wonder-1.0", "muse-spark-1.3", "muse-spark-1.2", "muse-spark-1.1", "muse-ember-1.1", "muse-ember-1.0", "muse-glimmer-1.5", "muse-glimmer-30b", "llama-4-maverick", "llama-3.3-70b"]},
+                         "deepseek-v4.1-flash-1214", "deepseek-v4.1-flash", "qwen3.8-flash", "qwen3.8-omni-flash", "qwen4-35b-a3b", "qwen3.8-2.4t-a95b", "qwen3.8-27b", "qwen3.7-plus", "hunyuan-4.1-flash", "hunyuan-4", "hunyuan-4-flash", "nemotron-3.5-lightning", "nemotron-3-super", "grok-4.7", "grok-4.6", "grok-4.5", "grok-4.3", "grok-4.20", "muse-wonder-1.0", "muse-spark-1.3", "muse-spark-1.2", "muse-spark-1.1", "muse-ember-1.1", "muse-ember-1.0", "muse-glimmer-1.5", "muse-glimmer-30b", "llama-4-maverick", "llama-3.3-70b"]},
     # opencode reaches every model the same way pi does: one OpenAI-compatible (or Messages, or
     # Responses) client pointed at our relay, with the package chosen per turn from the model
     # family (see _opencode_config, which mirrors _pi_models_json). The serving paths are
@@ -11577,12 +11642,12 @@ _MODEL_CATALOG: dict[str, dict] = {
                             "gpt-5.4", "gpt-5.4-mini", "gpt-5.2", "gpt-5.3-codex",
                             "claude-opus-5.6", "claude-opus-5.5", "claude-opus-5", "claude-fable-5", "claude-fable-5-2", "claude-fable-5-1", "claude-opus-4.8", "claude-sonnet-5.6", "claude-sonnet-5.5", "claude-sonnet-5",
                             "claude-opus-4.7", "claude-sonnet-4.6", "claude-haiku-5.5", "claude-haiku-4.5",
-                            "gemini-3.6-flash", "deepseek-v4-pro", "deepseek-v4-flash", "kimi-k3.1-pro", "kimi-k3", "glm-5.4", "glm-5.3", "glm-5.3-flashx", "glm-5.3-flash",
+                            "gemini-3.6-flash", "deepseek-v4-pro", "deepseek-v4-flash", "kimi-k3.2-flash", "kimi-k3.1-pro", "kimi-k3", "glm-5.4", "glm-5.3", "glm-5.3-flashx", "glm-5.3-flash",
                             "kimi-k2.7-code", "qwen3.7-max", "qwen4-max", "qwen3.8-max",
                             "mistral-5-flash", "mistral-5-nano", "mistral-large-4", "mistral-medium-3.5", "step-5", "step-5-preview", "step-3.7-flash", "mimo-v2.6-pro", "mimo-v2.6-flash", "seed-2.1-turbo", "seed-2.0-lite", "seed-2.0-mini",
                           # the Gemini family beyond 3.6-flash, offered so the matrix can measure it here
                           "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-4-neon", "gemini-helium", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-3.1-pro-preview", "gemini-3-flash-preview",
-                          "deepseek-v4.1-flash-1214", "deepseek-v4.1-flash", "qwen3.8-flash", "qwen3.8-omni-flash", "qwen4-35b-a3b", "qwen3.8-2.4t-a95b", "qwen3.8-27b", "qwen3.7-plus", "hunyuan-4", "hunyuan-4-flash", "nemotron-3.5-lightning", "nemotron-3-super", "grok-4.7", "grok-4.6", "grok-4.5", "grok-4.3", "grok-4.20", "muse-wonder-1.0", "muse-spark-1.3", "muse-spark-1.2", "muse-spark-1.1", "muse-ember-1.1", "muse-ember-1.0", "muse-glimmer-1.5", "muse-glimmer-30b", "llama-4-maverick", "llama-3.3-70b"]},
+                          "deepseek-v4.1-flash-1214", "deepseek-v4.1-flash", "qwen3.8-flash", "qwen3.8-omni-flash", "qwen4-35b-a3b", "qwen3.8-2.4t-a95b", "qwen3.8-27b", "qwen3.7-plus", "hunyuan-4.1-flash", "hunyuan-4", "hunyuan-4-flash", "nemotron-3.5-lightning", "nemotron-3-super", "grok-4.7", "grok-4.6", "grok-4.5", "grok-4.3", "grok-4.20", "muse-wonder-1.0", "muse-spark-1.3", "muse-spark-1.2", "muse-spark-1.1", "muse-ember-1.1", "muse-ember-1.0", "muse-glimmer-1.5", "muse-glimmer-30b", "llama-4-maverick", "llama-3.3-70b"]},
     # qwen-code speaks OPENAI_BASE_URL/OPENAI_API_KEY at the same relays; serving paths are pi's.
     # Measured on the self-hosted instance, 2026-09-06 support matrix (five scenarios per pair):
     # every row below passed on TokenRouter, Vercel and Azure OpenAI. gpt-5.3-codex is NOT here:
@@ -11616,10 +11681,10 @@ _MODEL_CATALOG: dict[str, dict] = {
                   "gemini-3.1-flash-lite", "gemini-3-flash-preview", "grok-4.7", "grok-4.6", "grok-4.5", "grok-4.3",
                   "grok-4.20", "muse-wonder-1.0", "muse-spark-1.3", "muse-spark-1.2",
                   "muse-spark-1.1", "muse-ember-1.1", "muse-ember-1.0", "muse-glimmer-1.5", "muse-glimmer-30b", "llama-3.3-70b", "deepseek-v4.1-flash-1214", "deepseek-v4.1-flash",
-                  "deepseek-v4-pro", "deepseek-v4-flash", "kimi-k3.1-pro", "kimi-k3", "kimi-k2.7-code",
+                  "deepseek-v4-pro", "deepseek-v4-flash", "kimi-k3.2-flash", "kimi-k3.1-pro", "kimi-k3", "kimi-k2.7-code",
                   "qwen4-max", "qwen3.8-max", "qwen3.8-flash", "qwen3.8-omni-flash", "qwen4-35b-a3b", "qwen3.8-2.4t-a95b", "qwen3.8-27b", "qwen3.7-max", "qwen3.7-plus",
                   "glm-5.4", "glm-5.3", "glm-5.3-flashx", "glm-5.3-flash", "mistral-5-flash", "mistral-5-nano", "mistral-large-4", "mistral-medium-3.5", "step-5", "step-5-preview", "step-3.7-flash", "mimo-v2.6-pro", "mimo-v2.6-flash", "seed-2.1-turbo", "seed-2.0-lite", "seed-2.0-mini",
-                  "hunyuan-4", "hunyuan-4-flash", "nemotron-3.5-lightning", "nemotron-3-super"]},
+                  "hunyuan-4.1-flash", "hunyuan-4", "hunyuan-4-flash", "nemotron-3.5-lightning", "nemotron-3-super"]},
     # kimi (Kimi Code CLI): the same relay reach as qwen and cline (OpenAI chat/completions through the
     # loopback relay), so the list is qwen's, reordered to put the kimi family first as its home family.
     #
@@ -11642,9 +11707,9 @@ _MODEL_CATALOG: dict[str, dict] = {
                  "gemini-3.1-flash-lite", "gemini-3-flash-preview", "grok-4.7", "grok-4.6", "grok-4.5", "grok-4.3",
                  "grok-4.20", "muse-wonder-1.0", "muse-spark-1.3", "muse-spark-1.2",
                  "muse-spark-1.1", "muse-ember-1.1", "muse-ember-1.0", "muse-glimmer-1.5", "muse-glimmer-30b", "llama-3.3-70b", "deepseek-v4.1-flash-1214", "deepseek-v4.1-flash",
-                 "deepseek-v4-pro", "deepseek-v4-flash", "kimi-k3.1-pro", "kimi-k3", "kimi-k2.7-code", "qwen4-max", "qwen3.8-max",
+                 "deepseek-v4-pro", "deepseek-v4-flash", "kimi-k3.2-flash", "kimi-k3.1-pro", "kimi-k3", "kimi-k2.7-code", "qwen4-max", "qwen3.8-max",
                  "qwen3.8-flash", "qwen3.8-omni-flash", "qwen4-35b-a3b", "qwen3.8-2.4t-a95b", "qwen3.8-27b", "qwen3.7-max", "qwen3.7-plus", "glm-5.4", "glm-5.3",
-                 "glm-5.3-flashx", "glm-5.3-flash", "mistral-5-flash", "mistral-5-nano", "mistral-large-4", "mistral-medium-3.5", "step-5", "step-5-preview", "step-3.7-flash", "mimo-v2.6-pro", "mimo-v2.6-flash", "seed-2.1-turbo", "seed-2.0-lite", "seed-2.0-mini", "hunyuan-4", "hunyuan-4-flash",
+                 "glm-5.3-flashx", "glm-5.3-flash", "mistral-5-flash", "mistral-5-nano", "mistral-large-4", "mistral-medium-3.5", "step-5", "step-5-preview", "step-3.7-flash", "mimo-v2.6-pro", "mimo-v2.6-flash", "seed-2.1-turbo", "seed-2.0-lite", "seed-2.0-mini", "hunyuan-4.1-flash", "hunyuan-4", "hunyuan-4-flash",
                  "nemotron-3.5-lightning", "nemotron-3-super"]},
     # minimax (MiniMax Code): the same relay reach as kimi — OpenAI chat/completions through the
     # loopback relay, the id sent to the provider verbatim (captured at a stub: the config's model key
@@ -11675,9 +11740,9 @@ _MODEL_CATALOG: dict[str, dict] = {
                     "gemini-3.1-flash-lite", "gemini-3-flash-preview", "grok-4.7", "grok-4.6", "grok-4.5", "grok-4.3",
                     "grok-4.20", "muse-wonder-1.0", "muse-spark-1.3", "muse-spark-1.2",
                     "muse-spark-1.1", "muse-ember-1.1", "muse-ember-1.0", "muse-glimmer-1.5", "muse-glimmer-30b", "llama-3.3-70b", "deepseek-v4.1-flash-1214", "deepseek-v4.1-flash",
-                    "deepseek-v4-pro", "deepseek-v4-flash", "kimi-k3.1-pro", "kimi-k3", "kimi-k2.7-code", "qwen4-max", "qwen3.8-max",
+                    "deepseek-v4-pro", "deepseek-v4-flash", "kimi-k3.2-flash", "kimi-k3.1-pro", "kimi-k3", "kimi-k2.7-code", "qwen4-max", "qwen3.8-max",
                     "qwen3.8-flash", "qwen3.8-omni-flash", "qwen4-35b-a3b", "qwen3.8-2.4t-a95b", "qwen3.8-27b", "qwen3.7-max", "qwen3.7-plus", "glm-5.4", "glm-5.3",
-                    "glm-5.3-flashx", "glm-5.3-flash", "mistral-5-flash", "mistral-5-nano", "mistral-large-4", "mistral-medium-3.5", "step-5", "step-5-preview", "step-3.7-flash", "mimo-v2.6-pro", "mimo-v2.6-flash", "seed-2.1-turbo", "seed-2.0-lite", "seed-2.0-mini", "hunyuan-4", "hunyuan-4-flash",
+                    "glm-5.3-flashx", "glm-5.3-flash", "mistral-5-flash", "mistral-5-nano", "mistral-large-4", "mistral-medium-3.5", "step-5", "step-5-preview", "step-3.7-flash", "mimo-v2.6-pro", "mimo-v2.6-flash", "seed-2.1-turbo", "seed-2.0-lite", "seed-2.0-mini", "hunyuan-4.1-flash", "hunyuan-4", "hunyuan-4-flash",
                     "nemotron-3.5-lightning", "nemotron-3-super"]},
     # grok (Grok Build): the same relay reach as kimi (one custom chat/completions model through the
     # loopback relay), so the list is kimi's, xAI's own family (its default) included. The id
@@ -11695,9 +11760,9 @@ _MODEL_CATALOG: dict[str, dict] = {
                  "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-4-neon", "gemini-helium", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-3.1-pro-preview",
                  "gemini-3.1-flash-lite", "gemini-3-flash-preview", "muse-wonder-1.0", "muse-spark-1.3", "muse-spark-1.2",
                  "muse-spark-1.1", "muse-ember-1.1", "muse-ember-1.0", "muse-glimmer-1.5", "muse-glimmer-30b", "llama-3.3-70b", "deepseek-v4.1-flash-1214", "deepseek-v4.1-flash",
-                 "deepseek-v4-pro", "deepseek-v4-flash", "kimi-k3.1-pro", "kimi-k3", "kimi-k2.7-code", "qwen4-max", "qwen3.8-max",
+                 "deepseek-v4-pro", "deepseek-v4-flash", "kimi-k3.2-flash", "kimi-k3.1-pro", "kimi-k3", "kimi-k2.7-code", "qwen4-max", "qwen3.8-max",
                  "qwen3.8-flash", "qwen3.8-omni-flash", "qwen4-35b-a3b", "qwen3.8-2.4t-a95b", "qwen3.8-27b", "qwen3.7-max", "qwen3.7-plus", "glm-5.4", "glm-5.3",
-                 "glm-5.3-flashx", "glm-5.3-flash", "mistral-5-flash", "mistral-5-nano", "mistral-large-4", "mistral-medium-3.5", "step-5", "step-5-preview", "step-3.7-flash", "mimo-v2.6-pro", "mimo-v2.6-flash", "seed-2.1-turbo", "seed-2.0-lite", "seed-2.0-mini", "hunyuan-4", "hunyuan-4-flash",
+                 "glm-5.3-flashx", "glm-5.3-flash", "mistral-5-flash", "mistral-5-nano", "mistral-large-4", "mistral-medium-3.5", "step-5", "step-5-preview", "step-3.7-flash", "mimo-v2.6-pro", "mimo-v2.6-flash", "seed-2.1-turbo", "seed-2.0-lite", "seed-2.0-mini", "hunyuan-4.1-flash", "hunyuan-4", "hunyuan-4-flash",
                  "nemotron-3.5-lightning", "nemotron-3-super"]},
     # openhands: the same relay reach as kimi and qwen (litellm's openai provider through the
     # loopback relay), so the list is theirs. Measured 2026-09-18/19: the Vercel column ran 49 of
@@ -11718,9 +11783,9 @@ _MODEL_CATALOG: dict[str, dict] = {
                       "gemini-3.1-flash-lite", "gemini-3-flash-preview", "grok-4.7", "grok-4.6", "grok-4.5", "grok-4.3",
                       "grok-4.20", "muse-wonder-1.0", "muse-spark-1.3", "muse-spark-1.2",
                       "muse-spark-1.1", "muse-ember-1.1", "muse-ember-1.0", "muse-glimmer-1.5", "muse-glimmer-30b", "llama-3.3-70b", "deepseek-v4.1-flash-1214", "deepseek-v4.1-flash",
-                      "deepseek-v4-pro", "deepseek-v4-flash", "kimi-k3.1-pro", "kimi-k3", "kimi-k2.7-code", "qwen4-max", "qwen3.8-max",
+                      "deepseek-v4-pro", "deepseek-v4-flash", "kimi-k3.2-flash", "kimi-k3.1-pro", "kimi-k3", "kimi-k2.7-code", "qwen4-max", "qwen3.8-max",
                       "qwen3.8-flash", "qwen3.8-omni-flash", "qwen4-35b-a3b", "qwen3.8-2.4t-a95b", "qwen3.8-27b", "qwen3.7-max", "qwen3.7-plus", "glm-5.4", "glm-5.3",
-                      "glm-5.3-flashx", "glm-5.3-flash", "mistral-5-flash", "mistral-5-nano", "mistral-large-4", "mistral-medium-3.5", "step-5", "step-5-preview", "step-3.7-flash", "mimo-v2.6-pro", "mimo-v2.6-flash", "seed-2.1-turbo", "seed-2.0-lite", "seed-2.0-mini", "hunyuan-4", "hunyuan-4-flash",
+                      "glm-5.3-flashx", "glm-5.3-flash", "mistral-5-flash", "mistral-5-nano", "mistral-large-4", "mistral-medium-3.5", "step-5", "step-5-preview", "step-3.7-flash", "mimo-v2.6-pro", "mimo-v2.6-flash", "seed-2.1-turbo", "seed-2.0-lite", "seed-2.0-mini", "hunyuan-4.1-flash", "hunyuan-4", "hunyuan-4-flash",
                       "nemotron-3.5-lightning", "nemotron-3-super"]},
     # cheetahclaws: the same relay reach as kimi and openhands (OpenAI chat/completions through the
     # loopback relay), so the list is theirs. OFFERED, NOT YET MEASURED on these connections: the
@@ -11745,9 +11810,9 @@ _MODEL_CATALOG: dict[str, dict] = {
                          # within the ten-minute limit, twice (0.34.0-rc.7, 2026-10-15): not offered.
                          "muse-glimmer-1.5", "muse-glimmer-30b",
                          "llama-3.3-70b", "deepseek-v4.1-flash-1214", "deepseek-v4.1-flash", "deepseek-v4-pro", "deepseek-v4-flash",
-                         "kimi-k3.1-pro", "kimi-k3", "kimi-k2.7-code", "qwen4-max", "qwen3.8-max", "qwen3.8-flash", "qwen3.8-omni-flash", "qwen4-35b-a3b", "qwen3.8-2.4t-a95b", "qwen3.8-27b",
+                         "kimi-k3.2-flash", "kimi-k3.1-pro", "kimi-k3", "kimi-k2.7-code", "qwen4-max", "qwen3.8-max", "qwen3.8-flash", "qwen3.8-omni-flash", "qwen4-35b-a3b", "qwen3.8-2.4t-a95b", "qwen3.8-27b",
                          "qwen3.7-max", "qwen3.7-plus", "glm-5.4", "glm-5.3", "glm-5.3-flashx", "glm-5.3-flash", "mistral-5-flash", "mistral-5-nano", "mistral-large-4", "mistral-medium-3.5",
-                         "step-5", "step-5-preview", "step-3.7-flash", "mimo-v2.6-pro", "mimo-v2.6-flash", "seed-2.1-turbo", "seed-2.0-lite", "seed-2.0-mini", "hunyuan-4", "hunyuan-4-flash", "nemotron-3.5-lightning",
+                         "step-5", "step-5-preview", "step-3.7-flash", "mimo-v2.6-pro", "mimo-v2.6-flash", "seed-2.1-turbo", "seed-2.0-lite", "seed-2.0-mini", "hunyuan-4.1-flash", "hunyuan-4", "hunyuan-4-flash", "nemotron-3.5-lightning",
                          "nemotron-3-super"]},
     # agentzero (Agent Zero v2.13): the same relay reach as openhands (chat/completions through the
     # loopback relay), so the list is openhands'. OFFERED SO THE MATRIX CAN MEASURE IT HERE, not
@@ -11765,9 +11830,9 @@ _MODEL_CATALOG: dict[str, dict] = {
                         "gpt-5.4", "gpt-5.4-mini", "gpt-5.2",
                         "claude-opus-5.6", "claude-opus-5.5", "claude-opus-5", "claude-fable-5", "claude-fable-5-2", "claude-fable-5-1", "claude-opus-4.8", "claude-sonnet-5.6", "claude-sonnet-5.5", "claude-sonnet-5",
                         "claude-opus-4.7", "claude-sonnet-4.6", "claude-haiku-5.5", "claude-haiku-4.5",
-                        "gemini-3.6-flash", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-4-neon", "gemini-helium", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-3.1-pro-preview", "gemini-3-flash-preview", "deepseek-v4-pro", "deepseek-v4-flash", "kimi-k3.1-pro", "kimi-k3",
+                        "gemini-3.6-flash", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-4-neon", "gemini-helium", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-3.1-pro-preview", "gemini-3-flash-preview", "deepseek-v4-pro", "deepseek-v4-flash", "kimi-k3.2-flash", "kimi-k3.1-pro", "kimi-k3",
                         "kimi-k2.7-code", "mistral-5-flash", "mistral-5-nano", "mistral-large-4", "mistral-medium-3.5", "step-5", "step-5-preview", "step-3.7-flash", "mimo-v2.6-pro", "mimo-v2.6-flash", "seed-2.1-turbo", "seed-2.0-lite", "seed-2.0-mini", "glm-5.4", "glm-5.3", "glm-5.3-flashx", "glm-5.3-flash",
-                         "deepseek-v4.1-flash-1214", "deepseek-v4.1-flash", "qwen3.8-flash", "qwen3.8-omni-flash", "qwen4-35b-a3b", "qwen3.8-2.4t-a95b", "qwen3.8-27b", "qwen3.7-plus", "hunyuan-4", "hunyuan-4-flash", "nemotron-3.5-lightning", "nemotron-3-super", "grok-4.7", "grok-4.6", "grok-4.5", "grok-4.3", "grok-4.20", "muse-wonder-1.0", "muse-spark-1.3", "muse-spark-1.2", "muse-spark-1.1", "muse-ember-1.1", "muse-ember-1.0", "muse-glimmer-1.5", "muse-glimmer-30b", "llama-4-maverick", "llama-3.3-70b"]},
+                         "deepseek-v4.1-flash-1214", "deepseek-v4.1-flash", "qwen3.8-flash", "qwen3.8-omni-flash", "qwen4-35b-a3b", "qwen3.8-2.4t-a95b", "qwen3.8-27b", "qwen3.7-plus", "hunyuan-4.1-flash", "hunyuan-4", "hunyuan-4-flash", "nemotron-3.5-lightning", "nemotron-3-super", "grok-4.7", "grok-4.6", "grok-4.5", "grok-4.3", "grok-4.20", "muse-wonder-1.0", "muse-spark-1.3", "muse-spark-1.2", "muse-spark-1.1", "muse-ember-1.1", "muse-ember-1.0", "muse-glimmer-1.5", "muse-glimmer-30b", "llama-4-maverick", "llama-3.3-70b"]},
     # cline: same relay reach as opencode/qwen (openai-compatible through the loopback relay,
     # shape repair in flight). Every row below completed a real turn through the gateway against
     # the live provider, substitution-checked, in the 2026-08-30 sweep (22/24; the two absentees
@@ -11787,20 +11852,20 @@ _MODEL_CATALOG: dict[str, dict] = {
                          "gpt-5.5", "gpt-5.4-mini", "gpt-5.2", "claude-opus-5.6", "claude-opus-5.5", "claude-opus-5",
                          "claude-fable-5", "claude-fable-5-2", "claude-fable-5-1", "claude-opus-4.8", "claude-sonnet-5.6", "claude-sonnet-5.5", "claude-sonnet-5", "claude-opus-4.7",
                          "claude-sonnet-4.6", "claude-haiku-5.5", "claude-haiku-4.5", "deepseek-v4-pro", "deepseek-v4-flash",
-                         "kimi-k3.1-pro", "kimi-k3", "kimi-k2.7-code", "qwen3.7-max", "qwen4-max", "qwen3.8-max",
+                         "kimi-k3.2-flash", "kimi-k3.1-pro", "kimi-k3", "kimi-k2.7-code", "qwen3.7-max", "qwen4-max", "qwen3.8-max",
                          "mistral-5-flash", "mistral-5-nano", "mistral-large-4", "mistral-medium-3.5", "step-5", "step-5-preview", "step-3.7-flash", "mimo-v2.6-pro", "mimo-v2.6-flash", "seed-2.1-turbo", "seed-2.0-lite", "seed-2.0-mini", "glm-5.4", "glm-5.3", "glm-5.3-flashx", "glm-5.3-flash",
                           # the Gemini family beyond 3.6-flash, offered so the matrix can measure it here
                           "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-4-neon", "gemini-helium", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-3.1-pro-preview", "gemini-3-flash-preview",
-                          "deepseek-v4.1-flash-1214", "deepseek-v4.1-flash", "qwen3.8-flash", "qwen3.8-omni-flash", "qwen4-35b-a3b", "qwen3.8-2.4t-a95b", "qwen3.8-27b", "qwen3.7-plus", "hunyuan-4", "hunyuan-4-flash", "nemotron-3.5-lightning", "nemotron-3-super", "grok-4.7", "grok-4.6", "grok-4.5", "grok-4.3", "grok-4.20", "muse-wonder-1.0", "muse-spark-1.3", "muse-spark-1.2", "muse-spark-1.1", "muse-ember-1.1", "muse-ember-1.0", "muse-glimmer-1.5", "muse-glimmer-30b", "llama-4-maverick", "llama-3.3-70b"]},
+                          "deepseek-v4.1-flash-1214", "deepseek-v4.1-flash", "qwen3.8-flash", "qwen3.8-omni-flash", "qwen4-35b-a3b", "qwen3.8-2.4t-a95b", "qwen3.8-27b", "qwen3.7-plus", "hunyuan-4.1-flash", "hunyuan-4", "hunyuan-4-flash", "nemotron-3.5-lightning", "nemotron-3-super", "grok-4.7", "grok-4.6", "grok-4.5", "grok-4.3", "grok-4.20", "muse-wonder-1.0", "muse-spark-1.3", "muse-spark-1.2", "muse-spark-1.1", "muse-ember-1.1", "muse-ember-1.0", "muse-glimmer-1.5", "muse-glimmer-30b", "llama-4-maverick", "llama-3.3-70b"]},
     "pi": {"default": "gpt-6.1-sol",
            "models": ["gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-astra", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5",
                       "gpt-5.4", "gpt-5.4-mini", "gpt-5.2", "gpt-5.3-codex",
                       "claude-opus-5.6", "claude-opus-5.5", "claude-opus-5", "claude-fable-5", "claude-fable-5-2", "claude-fable-5-1", "claude-opus-4.8", "claude-sonnet-5.6", "claude-sonnet-5.5", "claude-sonnet-5",
                       "claude-opus-4.7", "claude-sonnet-4.6", "claude-haiku-5.5", "claude-haiku-4.5",
-                      "gemini-3.6-flash", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-4-neon", "gemini-helium", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-3.1-pro-preview", "gemini-3-flash-preview", "deepseek-v4-pro", "deepseek-v4-flash", "kimi-k3.1-pro", "kimi-k3",
+                      "gemini-3.6-flash", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-4-neon", "gemini-helium", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-3.1-pro-preview", "gemini-3-flash-preview", "deepseek-v4-pro", "deepseek-v4-flash", "kimi-k3.2-flash", "kimi-k3.1-pro", "kimi-k3",
                       "kimi-k2.7-code", "qwen3.7-max", "qwen4-max", "qwen3.8-max",
                       "mistral-5-flash", "mistral-5-nano", "mistral-large-4", "mistral-medium-3.5", "step-5", "step-5-preview", "step-3.7-flash", "mimo-v2.6-pro", "mimo-v2.6-flash", "seed-2.1-turbo", "seed-2.0-lite", "seed-2.0-mini", "glm-5.4", "glm-5.3", "glm-5.3-flashx", "glm-5.3-flash",
-                         "deepseek-v4.1-flash-1214", "deepseek-v4.1-flash", "qwen3.8-flash", "qwen3.8-omni-flash", "qwen4-35b-a3b", "qwen3.8-2.4t-a95b", "qwen3.8-27b", "qwen3.7-plus", "hunyuan-4", "hunyuan-4-flash", "nemotron-3.5-lightning", "nemotron-3-super", "grok-4.7", "grok-4.6", "grok-4.5", "grok-4.3", "grok-4.20", "muse-wonder-1.0", "muse-spark-1.3", "muse-spark-1.2", "muse-spark-1.1", "muse-ember-1.1", "muse-ember-1.0", "muse-glimmer-1.5", "muse-glimmer-30b", "llama-4-maverick", "llama-3.3-70b"]},
+                         "deepseek-v4.1-flash-1214", "deepseek-v4.1-flash", "qwen3.8-flash", "qwen3.8-omni-flash", "qwen4-35b-a3b", "qwen3.8-2.4t-a95b", "qwen3.8-27b", "qwen3.7-plus", "hunyuan-4.1-flash", "hunyuan-4", "hunyuan-4-flash", "nemotron-3.5-lightning", "nemotron-3-super", "grok-4.7", "grok-4.6", "grok-4.5", "grok-4.3", "grok-4.20", "muse-wonder-1.0", "muse-spark-1.3", "muse-spark-1.2", "muse-spark-1.1", "muse-ember-1.1", "muse-ember-1.0", "muse-glimmer-1.5", "muse-glimmer-30b", "llama-4-maverick", "llama-3.3-70b"]},
     # gemini backend only speaks the native Google API (Path A: Gemini API Key), so unlike every
     # row above it cannot serve the whole cross-vendor catalogue through a relay — only Google's
     # own models, direct from Google. gemini-3.6-flash is live-turn verified (2026-09-06, a
@@ -11871,11 +11936,11 @@ _MODEL_CATALOG: dict[str, dict] = {
                          "gemini-3.6-flash", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.5-flash",
                          "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-4-neon", "gemini-helium", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-3.1-pro-preview",
                          "gemini-3-flash-preview",
-                         "deepseek-v4-pro", "deepseek-v4-flash", "kimi-k3.1-pro", "kimi-k3", "kimi-k2.7-code",
+                         "deepseek-v4-pro", "deepseek-v4-flash", "kimi-k3.2-flash", "kimi-k3.1-pro", "kimi-k3", "kimi-k2.7-code",
                          "qwen3.7-max", "qwen4-max", "qwen3.8-max", "mistral-5-flash", "mistral-5-nano", "mistral-large-4", "mistral-medium-3.5", "step-5", "step-5-preview", "step-3.7-flash", "mimo-v2.6-pro", "mimo-v2.6-flash", "seed-2.1-turbo", "seed-2.0-lite", "seed-2.0-mini",
                          "glm-5.4", "glm-5.3", "glm-5.3-flashx", "glm-5.3-flash",
                          "hunyuan-3", "ling-3.2-flash", "ling-3.0-flash", "minimax-m4", "minimax-m3", "nemotron-3-ultra", "qwen3.7-flash",
-                         "deepseek-v4.1-flash-1214", "deepseek-v4.1-flash", "qwen3.8-flash", "qwen3.8-omni-flash", "qwen4-35b-a3b", "qwen3.8-2.4t-a95b", "qwen3.8-27b", "qwen3.7-plus", "hunyuan-4", "hunyuan-4-flash", "nemotron-3.5-lightning", "nemotron-3-super", "grok-4.7", "grok-4.6", "grok-4.5", "grok-4.3", "grok-4.20", "muse-wonder-1.0", "muse-spark-1.3", "muse-spark-1.2", "muse-spark-1.1", "muse-ember-1.1", "muse-ember-1.0", "muse-glimmer-1.5", "muse-glimmer-30b", "llama-4-maverick", "llama-3.3-70b"]},
+                         "deepseek-v4.1-flash-1214", "deepseek-v4.1-flash", "qwen3.8-flash", "qwen3.8-omni-flash", "qwen4-35b-a3b", "qwen3.8-2.4t-a95b", "qwen3.8-27b", "qwen3.7-plus", "hunyuan-4.1-flash", "hunyuan-4", "hunyuan-4-flash", "nemotron-3.5-lightning", "nemotron-3-super", "grok-4.7", "grok-4.6", "grok-4.5", "grok-4.3", "grok-4.20", "muse-wonder-1.0", "muse-spark-1.3", "muse-spark-1.2", "muse-spark-1.1", "muse-ember-1.1", "muse-ember-1.0", "muse-glimmer-1.5", "muse-glimmer-30b", "llama-4-maverick", "llama-3.3-70b"]},
 }
 _MODEL_CATALOG["omp"]["models"] = list(_MODEL_CATALOG["pi"]["models"])   # pi's reach, see the omp entry
 # kilo (Kilo CLI) is an opencode fork: the same ai-sdk packages chosen per turn by the same function
@@ -12397,6 +12462,7 @@ _TAKES_PICTURES = {m: page.format(m=m, v=m.partition("-")[2].replace(".", "-")) 
     ("https://huggingface.co/meta-llama/Llama-4-Maverick-17B-128E-Instruct", ("llama-4-maverick",)),
     ("https://api-docs.deepseek.com/updates", ("deepseek-v4.1-flash-1214", "deepseek-v4.1-flash")),
     ("https://platform.kimi.ai/docs/guide/use-kimi-vision-model", ("kimi-k3.1-pro", "kimi-k3")),
+    ("https://platform.kimi.ai/docs/guide/kimi-k3-2-flash-quickstart", ("kimi-k3.2-flash",)),
     ("https://huggingface.co/moonshotai/Kimi-K2.7-Code", ("kimi-k2.7-code",)),
     ("https://docs.z.ai/guides/llm/glm-5.4", ("glm-5.4",)),
     ("https://docs.z.ai/guides/vlm/glm-5.3-flash", ("glm-5.3-flash", "glm-5.3-flashx")),
@@ -12411,6 +12477,7 @@ _TAKES_PICTURES = {m: page.format(m=m, v=m.partition("-")[2].replace(".", "-")) 
     ("https://docs.mistral.ai/models/model-cards/mistral-medium-3-5-26-04", ("mistral-medium-3.5",)),
     ("https://docs.byteplus.com/en/docs/modelark/model-list", ("seed-2.1-turbo", "seed-2.0-lite", "seed-2.0-mini")),
     ("https://platform.stepfun.ai/docs/en/guides/models/{m}", ("step-5", "step-5-preview", "step-3.7-flash")),
+    ("https://huggingface.co/tencent/Hy4.1-flash", ("hunyuan-4.1-flash",)),
     ("https://huggingface.co/tencent/Hy4", ("hunyuan-4",)),
     ("https://huggingface.co/tencent/Hy4-flash", ("hunyuan-4-flash",)),
     ("https://mimo.mi.com/docs/en-US/quick-start/usage-guide/multimodal-understanding/image-understanding",
@@ -13483,15 +13550,28 @@ def _too_large_note(big: list[dict]) -> str:
 _PRODUCED_CONCURRENCY = 4
 
 
+class _Collected(list):
+    """A collection's files, and why the runner's listing could not be read when it could not (`failed`). An empty list
+    that failed is not a turn that made no file: nothing was acked, so the next collection lists those files again, and
+    the turn's changed-files record is not written from it (_changed_put)."""
+    failed = ""
+
+
+def _collection_failed(why: str) -> _Collected:
+    out = _Collected()
+    out.failed = why
+    return out
+
+
 async def _collect_produced(sid: str, exclude: set[str] | None = None) -> list[dict]:
     exclude = exclude or set()
     try:
         r = await _sandbox("/produced", sid, "GET")
         if r.status_code >= 400:
-            return []
+            return _collection_failed(f"refused {r.status_code}")
         items = (r.json() or {}).get("files") or []
-    except Exception:  # noqa: BLE001
-        return []
+    except Exception as e:  # noqa: BLE001
+        return _collection_failed(type(e).__name__)
     # The same two filters the selection below applies, for the same reason: the total is a count of
     # what the turn PRODUCED, so an internal name and an input file the caller attached are both out
     # of it. Counting the attachments made a one-file turn carrying one input report a total of 2,
@@ -13578,19 +13658,73 @@ async def _collect_produced(sid: str, exclude: set[str] | None = None) -> list[d
     return out
 
 
-async def _changed_put(sid: str, produced: list[dict]) -> None:
-    """Persist THIS turn's changed/created files as the session's "latest changed" set so
+async def _changed_put(sid: str, produced: list[dict], response_id: str = "", *, org: str = "", fence: int = 0) -> bool:
+    """Persist a turn's changed/created files as the session's "latest changed" set so
     GET /v1/sessions/{sid}/files?changed=true is durable + replica-independent (the live
-    sandbox is gone after the turn). Overwrites each turn = always the most recent run."""
+    sandbox is gone after the turn). Overwrites each turn = always the most recent run. A typed turn's end, a turn
+    finished by the server that took it over (_adopt_orphan_turn) and a call's turn that ran a command all keep it.
+
+    The record names its turn (`response_id`), so a reader never takes an earlier turn's files for this one's. It is not
+    written from a collection whose listing failed (_Collected.failed): "no file" written then would stand for this turn
+    while its files sit in the workspace for the next collection. With a fence, only the server that still holds the
+    session's lease writes it. A write that does not land is tried once more, since the runner's cursor has already moved
+    on. True when the record was written; what was not is in the log."""
+    total = _produced_total.pop(sid, None)
+    failed = str(getattr(produced, "failed", "") or "")
+    if failed:
+        print(f"[changed] sid={sid} not written: the collection failed ({failed})", flush=True)
+        return False
+    if fence and LEASE_MODE != "off" and control_store.enabled():
+        try:
+            held = await control_store.lease_still_held(org, sid, fence)
+        except Exception:  # noqa: BLE001 — unread is held, as for the checkpoint
+            held = True
+        if not held:
+            print(f"[changed] sid={sid} not written: another server holds the session (fence={fence})", flush=True)
+            return False
+    body = json.dumps({
+        "at": time.time(),
+        "response_id": response_id or None,
+        "produced": len(produced) if total is None else total,
+        "files": [{"path": f.get("filename"), "file_id": f.get("file_id"),
+                   "bytes": f.get("bytes")} for f in produced if f.get("file_id")],
+    }).encode()
+    why = ""
+    for _attempt in (1, 2):
+        try:
+            if await _blob_put(f"sessions/{sid}/changed.json", body, kb=RESP_BLOB_KB) is not False:
+                return True
+            why = "not stored"
+        except Exception as e:  # noqa: BLE001
+            why = type(e).__name__
+    print(f"[changed] sid={sid} not written, tried twice: {why}", flush=True)
+    return False
+
+
+_NO_LATEST_FILES = {"latest_turn_running": "The latest turn is still running. Its files are listed when it ends.",
+                    "no_record_for_latest_turn": "There is no list of files for the latest turn. The whole workspace can be downloaded instead."}
+
+
+async def _changed_read(sid: str, v: dict) -> tuple[dict, str]:
+    """The session's changed-files record, and why it is not the latest turn's when it is not ("" when it is, or when
+    there is none). A record older than the session's latest turn, and not of it, is an earlier turn's: its files are
+    never answered as the latest turn's (one still running, or whose files could not be listed, has no record yet). A
+    call's turn names its own response and is written after the turn it followed, so it stands."""
+    blob = await _blob_get(f"sessions/{sid}/changed.json", kb=RESP_BLOB_KB)
     try:
-        await _blob_put(f"sessions/{sid}/changed.json", json.dumps({
-            "at": time.time(),
-            "produced": _produced_total.pop(sid, len(produced)),
-            "files": [{"path": f.get("filename"), "file_id": f.get("file_id"),
-                       "bytes": f.get("bytes")} for f in produced if f.get("file_id")],
-        }).encode(), kb=RESP_BLOB_KB)
+        doc = (json.loads(blob) or {}) if blob else {}
+        rec_at = float(doc.get("at") or 0)
     except Exception:  # noqa: BLE001
-        pass
+        doc, rec_at = {}, 0.0
+    try:
+        turn_at = float(v.get("turn_at") or 0)
+    except (TypeError, ValueError):
+        turn_at = 0.0
+    named = str(doc.get("response_id") or "")
+    if turn_at and rec_at < turn_at and not (named and named == str(v.get("running_response_id") or "")):
+        running = str(v.get("turn_status") or "") in ("starting", "running")
+        return doc, "latest_turn_running" if running else "no_record_for_latest_turn"
+    return doc, ""
 
 
 def _file_citations(files: list[dict], text: str) -> list[dict]:
@@ -13682,7 +13816,7 @@ async def _branch_source(rid: str, org: str, harness_id: str, caller: dict) -> d
     if (not rec or rec.get("_deleted") or rec.get("_org") != org or not vertex or vertex.get("tenant") != org
             or vertex.get("status") == "deleted" or not _scope_keeps(caller, vertex.get("workspace"))
             or str(vertex.get("harness_id") or "") != harness_id):
-        raise uhp_error(404, "session_not_found", "No session with that id.")
+        raise uhp_error(404, "session_not_found", "This session doesn't exist, or it was deleted.")
     try:
         point = await _branch_point_of(rid, rec, strict=True)
     except Exception as error:
@@ -13977,14 +14111,14 @@ async def _resp_resolve_session(org: str, member: str, prev: str | None, backend
         if v and str(v.get("tenant") or "") == org and str(v.get("status") or "") != "deleted":
             if caller is not None and not _scope_keeps(caller, v.get("workspace")):
                 # another workspace's conversation: the same answer as an id that does not exist
-                raise uhp_error(404, "session_not_found", "No session with that id.")
+                raise uhp_error(404, "session_not_found", "This session doesn't exist, or it was deleted.")
             return await _continue(sid, v)
         if v:
             # a leaked/stored id of another org's session must not let a caller continue it; nor a
             # deleted one of this org's: a tombstone is final, and a follow-up that reached one ran,
             # billed, and rewrote the task's card as if it were live (2026-09-07)
-            raise uhp_error(404, "session_not_found", "No session with that id.")
-        raise uhp_error(404, "session_not_found", "No session with that id.")
+            raise uhp_error(404, "session_not_found", "This session doesn't exist, or it was deleted.")
+        raise uhp_error(404, "session_not_found", "This session doesn't exist, or it was deleted.")
     sid = new_sid or "hsess" + uuid.uuid4().hex
     created = time.time()
     inv = _inv_ts(created)
@@ -14626,7 +14760,9 @@ async def _resp_execute(translator: _RespTranslator, *, org: str, member: str, s
             break
     produced = (await _collect_produced(sid, {f.get("filename", "") for f in files_in})
                 if status in ("completed", "incomplete") else [])
-    await _changed_put(sid, produced)
+    # the record names this turn, and is written only while this turn still holds the session (a server that took the
+    # turn over writes its own: _adopt_orphan_turn)
+    await _changed_put(sid, produced, translator.resp_id, org=org, fence=int(rec.get("lease_fence") or 0))
     if rec.get("status") in ("starting", "running"):
         rec["status"] = "failed"
     # Thread the turn's token usage (the CLI's own report, captured by the translator) into the
@@ -14768,7 +14904,7 @@ async def _principal(request: Request) -> dict:
     # nothing that resolves a caller ever takes it: not as a key, and not beside the internal key, which a
     # console in front of this gateway can attach to a request it relays.
     if _broker_token(request).startswith(memory_relay.PREFIX):
-        raise HTTPException(401, "A memory service's credential reaches the model relay and nothing else.")
+        raise HTTPException(401, "This credential can't be used here.")
     if INTERNAL_KEY and h.get("x-harness-internal", "") == INTERNAL_KEY:
         hdr = {"org": h.get("x-harness-org", ""), "member": h.get("x-harness-member", ""),
                "workspace": h.get("x-harness-workspace", ""),
@@ -14785,14 +14921,14 @@ async def _principal(request: Request) -> dict:
                           flush=True)
                 if HR_IDENTITY_MODE == "enforce":
                     if not ver["org"]:
-                        raise HTTPException(401, "no active organization in session")
+                        raise HTTPException(401, "Your sign-in has no organization chosen. Choose one and try again.")
                     return {**hdr, "org": ver["org"], "member": ver["member"]}
                 return hdr
             _identity_obs.bump("jwt_invalid")
             if HR_IDENTITY_MODE == "enforce":
                 # Key + a PRESENT-but-unverifiable Authorization: refuse — otherwise a browser
                 # could ride the BFF's key with junk auth and self-asserted identity headers.
-                raise HTTPException(401, "invalid session token")
+                raise HTTPException(401, "Your sign-in is no longer valid. Sign in again.")
             return hdr
         # No Authorization at all: service-to-service (engine executor) — header identity
         # stands on key possession. The BFF never sends key-without-auth after LIVE-B.
@@ -14804,7 +14940,7 @@ async def _principal(request: Request) -> dict:
         if tok.startswith("hrc_"):
             c = _verify_calibration_token(tok)
             if not c:
-                raise HTTPException(401, "calibration credential invalid or expired")
+                raise HTTPException(401, "This credential is not valid or has expired.")
             if not _calibration_route_allowed(request.method, request.url.path, c["inner"]):
                 raise uhp_error(403, "forbidden", "This credential drives one harness: it starts that "
                                 "harness's runs, reads them, and publishes its package. Nothing else.")
@@ -14812,7 +14948,7 @@ async def _principal(request: Request) -> dict:
         p = await _key_principal(tok)
         if p:
             return p
-    raise HTTPException(401, "missing or invalid API key")
+    raise HTTPException(401, "The API key is missing or not valid.")
 
 
 async def _owned_org(request: Request, org: str) -> dict:
@@ -15585,7 +15721,7 @@ async def create_response(body: CreateResponseBody, request: Request):
         raise uhp_error(404, "response_not_found", "No response with that id.", "previous_response_id")
     if _cal and not branching and str(meta.get("session_id") or "") and not await _calibration_holds_session(
             _calibration_inner(principal), str(meta.get("session_id") or "")):
-        raise uhp_error(404, "session_not_found", "No session with that id.", "metadata.session_id")
+        raise uhp_error(404, "session_not_found", "This session doesn't exist, or it was deleted.", "metadata.session_id")
     # Request idempotency: the durable control store is the SINGLE authority (create_item = atomic
     # reservation). No in-process/blob/Redis fallback — a keyed request without the store fails
     # closed (503), never runs a divergent degraded path. idem_sha_v/idem_rhash are computed here
@@ -16745,6 +16881,11 @@ def _content_disposition(kind: str, filename: str) -> str:
             f"filename*=UTF-8''{urllib.parse.quote(name, safe='')}")
 
 
+# What a person reads beside a file that didn't open (the console's preview shows a refusal's own sentence): no id, path or name
+# in it, and the same whether the file is missing, kept from view or not theirs.
+_FILE_GONE = "This file isn't available. It may have been moved or deleted."
+
+
 def _artifact_headers(media: str, fname: str) -> dict:
     # Browser-renderable types serve INLINE so html/css/js/img/pdf render directly (relative
     # asset urls in an html page resolve to sibling paths under the same route prefix).
@@ -16782,10 +16923,10 @@ def _preview_media(path: str, media: str, data: bytes) -> str:
 async def _serve_workspace_path(sid: str, path: str, *, public: bool = False) -> Response:
     path = path.lstrip("/")
     if not path or not _ws_visible(path):
-        raise HTTPException(404, "file not found")
+        raise HTTPException(404, _FILE_GONE)
     got = await _container_file_bytes(sid, _wf_id(path))
     if not got:
-        raise HTTPException(404, "file not found")
+        raise HTTPException(404, _FILE_GONE)
     data, media, fname = got
     media = _preview_media(path, media, data)
     headers = _artifact_headers(media, fname)
@@ -16808,7 +16949,7 @@ async def workspace_by_path(harness_id: str, sid: str, path: str) -> Response:
     instead, #594.) harness_id is part of the address, not the auth — the sid is the lookup key.
     This route never reads a caller: a sign-in sent here changes nothing."""
     if not await _session_shared(sid):
-        raise HTTPException(404, "file not found")
+        raise HTTPException(404, _FILE_GONE)
     return await _serve_workspace_path(sid, path, public=True)
 
 
@@ -16854,7 +16995,7 @@ async def set_session_share(sid: str, request: Request, body: ShareBody | None =
     p = await _principal(request)
     v = await _vertex_get(sid)
     if not v or str(v.get("tenant") or "") != p.get("org") or not _scope_keeps(p, v.get("workspace")):
-        raise uhp_error(404, "session_not_found", "No session with that id.", "session_id")
+        raise uhp_error(404, "session_not_found", "This session doesn't exist, or it was deleted.", "session_id")
     if body is None or body.enabled:
         token = str(v.get("share_token") or "") or ("shr" + uuid.uuid4().hex)
         await _vertex_upsert(sid, {"share_token": token, "shared": "1",
@@ -16874,7 +17015,7 @@ async def revoke_session_share(sid: str, request: Request) -> dict:
     p = await _principal(request)
     v = await _vertex_get(sid)
     if not v or str(v.get("tenant") or "") != p.get("org") or not _scope_keeps(p, v.get("workspace")):
-        raise uhp_error(404, "session_not_found", "No session with that id.", "session_id")
+        raise uhp_error(404, "session_not_found", "This session doesn't exist, or it was deleted.", "session_id")
     await _vertex_upsert(sid, {"shared": "0"})
     _SHARE_TOKEN_CACHE.clear()
     return _share_out(False, str(v.get("share_token") or "")) | {"deleted": True}
@@ -16885,7 +17026,7 @@ async def get_session_share(sid: str, request: Request) -> dict:
     p = await _principal(request)
     v = await _vertex_get(sid)
     if not v or str(v.get("tenant") or "") != p.get("org") or not _scope_keeps(p, v.get("workspace")):
-        raise uhp_error(404, "session_not_found", "No session with that id.", "session_id")
+        raise uhp_error(404, "session_not_found", "This session doesn't exist, or it was deleted.", "session_id")
     return _share_out(str(v.get("shared") or "") == "1", str(v.get("share_token") or ""))
 
 
@@ -17793,18 +17934,15 @@ async def session_workspace_files(sid: str, request: Request, changed: bool = Fa
       set across all turns, from the last checkpoint, and what an app has written since).
     - ?changed=true: only the files the agent created/modified in the MOST RECENT turn.
     """
-    await _owned_session(request, sid)   # V1C02-004: session-scoped files, org-owned only
+    _org, v = await _owned_session(request, sid)   # V1C02-004: session-scoped files, org-owned only
     if changed:
-        blob = await _blob_get(f"sessions/{sid}/changed.json", kb=RESP_BLOB_KB)
-        items = []
-        produced_n = 0
-        if blob:
-            try:
-                doc = json.loads(blob) or {}
-                items = [it for it in (doc.get("files") or []) if _ws_visible(str(it.get("path") or ""))]
-                produced_n = int(doc.get("produced") or 0)
-            except Exception:  # noqa: BLE001
-                items = []
+        doc, reason = await _changed_read(sid, v)
+        named = str(doc.get("response_id") or "") or None      # the turn the record is of; null before records named theirs
+        if reason:
+            return {"session_id": sid, "changed": True, "count": 0, "produced": 0, "files": [], "changed_for": named,
+                    "latest_response_id": str(v.get("running_response_id") or "") or None, "reason": reason}
+        items = [it for it in (doc.get("files") or []) if _ws_visible(str(it.get("path") or ""))]
+        produced_n = int(doc.get("produced") or 0)
         files = [{"object": "file", "id": it["file_id"], "container_id": sid,
                   "filename": it["path"].rsplit("/", 1)[-1],
                   "path": it["path"], "bytes": it.get("bytes"),
@@ -17814,7 +17952,8 @@ async def session_workspace_files(sid: str, request: Request, changed: bool = Fa
         files.sort(key=lambda f: f["path"])
         # `produced` is how many files the turn wrote in all; `count` is how many of them the
         # response captured (at most RESP_MAX_FILES), which is what this list can name.
-        return {"session_id": sid, "changed": True, "count": len(files), "produced": max(produced_n, len(files)), "files": files}
+        return {"session_id": sid, "changed": True, "count": len(files), "produced": max(produced_n, len(files)), "files": files,
+                "changed_for": named}
     tf = await _workspace_tar(sid)
     if tf is None and sid not in _APP_WRITE_AT:
         raise HTTPException(404, "no workspace for this session yet — run a task first")
@@ -17886,7 +18025,7 @@ async def session_files_archive(sid: str, request: Request, changed: bool = Fals
     - ?changed=true: only the files created/modified in the MOST RECENT turn
     - ?files=fid1,fid2: exactly those file ids (e.g. one specific turn's cited outputs)
     """
-    await _owned_session(request, sid)   # V1C02-004: session-scoped files, org-owned only
+    _org, v = await _owned_session(request, sid)   # V1C02-004: session-scoped files, org-owned only
     _reap_spool_dir()   # sweep ZIP temps/orphaned tars whose BackgroundTask cleanup was skipped
     want_ids = [f.strip() for f in files.split(",") if f.strip()] if files else None      # every id asked for
     # The ZIP is SPOOLED TO DISK, never built in RAM (HR-INF-015): whole-workspace mode streams
@@ -17929,11 +18068,10 @@ async def session_files_archive(sid: str, request: Request, changed: bool = Fals
                                     f"{len(missing)} of {len(want_ids)} files are no longer available: "
                                     + ", ".join(missing))
             elif changed:
-                blob = await _blob_get(f"sessions/{sid}/changed.json", kb=RESP_BLOB_KB)
-                try:
-                    items = ((json.loads(blob) or {}).get("files") or []) if blob else []
-                except Exception:  # noqa: BLE001
-                    items = []
+                doc, reason = await _changed_read(sid, v)
+                if reason:                  # never an earlier turn's files
+                    raise uhp_error(404, "file_not_found", _NO_LATEST_FILES[reason])
+                items = doc.get("files") or []
                 # "All" means all here too: the changed set is a named list of files, so one of
                 # them that cannot be read is refused with the names, not dropped from a zip
                 # handed over as if it held the whole turn's output.
@@ -18334,7 +18472,7 @@ async def container_file_content(container_id: str, file_id: str, request: Reque
     await _owned_session(request, container_id)   # V1C02-004: container_id IS the session id
     got = await _container_file_bytes(container_id, file_id)
     if got is None:
-        raise HTTPException(404, "file not found")
+        raise HTTPException(404, _FILE_GONE)
     data, media, fname = got
     return Response(content=data, media_type=media,
                     headers={"Content-Disposition": _content_disposition("attachment", fname)})
@@ -18343,63 +18481,23 @@ async def container_file_content(container_id: str, file_id: str, request: Reque
 # Office types with no faithful browser renderer → convert to PDF server-side (LibreOffice) so the
 # UI can preview them inline. docx/xlsx render client-side; this covers pptx/ppt/odp (+ doc/xls).
 _PDF_CONVERTIBLE = {"pptx", "ppt", "pptm", "odp", "doc", "docx", "odt", "rtf", "xls", "xlsx", "xlsm", "ods"}
-_SOFFICE = shutil.which("soffice") or shutil.which("libreoffice")
-# The profile each conversion gets, so that a preview fetches nothing a document links to. A picture inside the document is
-# shown as ever. Measured on LibreOffice 25.2.3 (2026-12-17), with linked pictures in odt, docx, pptx, odp, ods and rtf:
-#   BlockUntrustedRefererLinks   "Block any links from documents not among the trusted locations": linked pictures are left out
-#   a proxy nothing listens on   for every web address, this machine's own included: no format reaches one
-# DisableActiveContent is not used: it takes every chart out of a preview.
-_SOFFICE_PROFILE = """<?xml version="1.0" encoding="UTF-8"?>
-<oor:items xmlns:oor="http://openoffice.org/2001/registry" xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
-<item oor:path="/org.openoffice.Office.Common/Security/Scripting"><prop oor:name="BlockUntrustedRefererLinks" oor:op="fuse"><value>true</value></prop></item>
-<item oor:path="/org.openoffice.Inet/Settings"><prop oor:name="ooInetProxyType" oor:op="fuse"><value>2</value></prop></item>
-<item oor:path="/org.openoffice.Inet/Settings"><prop oor:name="ooInetHTTPProxyName" oor:op="fuse"><value>127.0.0.1</value></prop></item>
-<item oor:path="/org.openoffice.Inet/Settings"><prop oor:name="ooInetHTTPProxyPort" oor:op="fuse"><value>9</value></prop></item>
-<item oor:path="/org.openoffice.Inet/Settings"><prop oor:name="ooInetHTTPSProxyName" oor:op="fuse"><value>127.0.0.1</value></prop></item>
-<item oor:path="/org.openoffice.Inet/Settings"><prop oor:name="ooInetHTTPSProxyPort" oor:op="fuse"><value>9</value></prop></item>
-<item oor:path="/org.openoffice.Inet/Settings"><prop oor:name="ooInetNoProxy" oor:op="fuse"><value></value></prop></item>
-</oor:items>
-"""
-
-
-_SOFFICE_SECONDS = 120
-
-
-def _run_group(argv: list[str], env: dict, seconds: float) -> None:
-    """Run a command that starts others, and stop all of them when its time is up. `soffice` is a launcher: the
-    timeout of subprocess.run kills it alone, and soffice.bin goes on."""
-    p = subprocess.Popen(argv, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                         start_new_session=True)
-    try:
-        p.wait(timeout=seconds)
-    except BaseException:
-        os.killpg(p.pid, signal.SIGKILL)        # not waited for yet, so the number is still this group's
-        p.wait()
-        raise
-
-
 def _convert_to_pdf(data: bytes, ext: str) -> bytes | None:
     """Blocking: run LibreOffice headless to convert one office file (bytes) to PDF bytes."""
-    if not _SOFFICE:
+    if not office_pdf.SOFFICE:
         return None
     with tempfile.TemporaryDirectory() as td:
         src = os.path.join(td, f"in.{ext}")
         with open(src, "wb") as f:
             f.write(data)
-        env = {**media_plane.helper_env(), "HOME": td}      # it opens files other people made, as ffmpeg does
-        try:
-            profile = os.path.join(td, "profile")
-            os.makedirs(os.path.join(profile, "user"))
-            with open(os.path.join(profile, "user", "registrymodifications.xcu"), "w", encoding="utf-8") as f:
-                f.write(_SOFFICE_PROFILE)
-            # named, not left to HOME: XDG_CONFIG_HOME would send it to another profile
-            _run_group([_SOFFICE, f"-env:UserInstallation={pathlib.Path(profile).as_uri()}",
-                        "--headless", "--norestore", "--convert-to", "pdf",
-                        "--outdir", td, src], env, _SOFFICE_SECONDS)
-        except Exception:  # noqa: BLE001
-            return None
-        out = os.path.join(td, "in.pdf")
-        if os.path.exists(out):
+        if media_plane.through_helper():
+            out = os.path.join(td, "in.pdf")
+            try:
+                media_plane.ask_helper("office_pdf", [src], {}, out)
+            except media_plane.NotDone:
+                return None
+        else:
+            out = office_pdf.convert(src, td)
+        if out:
             with open(out, "rb") as f:
                 return f.read()
     return None
@@ -18414,26 +18512,31 @@ async def container_file_pdf(container_id: str, file_id: str, request: Request):
     # the previous rendering and a deleted source cannot be kept alive by its preview.
     got = await _container_file_bytes(container_id, file_id)
     if got is None:
-        raise HTTPException(404, "file not found")
+        raise HTTPException(404, _FILE_GONE)
     data, _media, fname = got
     ext = (fname.rsplit(".", 1)[-1] if "." in fname else "").lower()
     if ext == "pdf":
         return Response(content=data, media_type="application/pdf")
     if ext not in _PDF_CONVERTIBLE:
-        raise HTTPException(415, f"no pdf preview for .{ext}")
+        raise HTTPException(415, "This kind of file has no preview. Download it to open it.")
     source_sha = hashlib.sha256(data).hexdigest()
     cache_prefix = f"previews/{container_id}/{file_id}/"
     cache_key = f"{cache_prefix}{source_sha}.pdf"
     cached = await _blob_get(cache_key, kb=RESP_BLOB_KB)
     if cached is not None:
         return Response(content=cached, media_type="application/pdf")
-    if not _SOFFICE:
+    if not office_pdf.SOFFICE:
         # Distinguish "this build cannot preview documents" from "this document failed to
         # convert" — they need different actions, and one generic error told the user neither.
-        raise HTTPException(501, "document preview is not available in this build")
-    pdf = await asyncio.to_thread(_convert_to_pdf, data, ext)
+        raise HTTPException(501, "This server can't preview documents. Download the file to open it.")
+    try:
+        pdf = await asyncio.to_thread(_convert_to_pdf, data, ext)
+    except media_plane.NeedsMemory as e:
+        raise HTTPException(422, str(e)) from None
+    except media_plane.ConversionRefused as e:
+        raise HTTPException(501, str(e)) from None
     if pdf is None:
-        raise HTTPException(502, f"could not convert this .{ext} file")
+        raise HTTPException(502, "This document could not be turned into a preview. Download it to open it.")
     stored = await _blob_put(cache_key, pdf, kb=RESP_BLOB_KB)
     if stored:
         # Content-addressed keys avoid races through a mutable "current preview" pointer. Remove
@@ -18561,6 +18664,7 @@ async def revoke_key(org: str, kid: str, request: Request) -> dict:
     # this writes a record with no kind, which no lookup accepts and the sweep removes.
     with contextlib.suppress(Exception):
         await BACKING.graph.delete(kid, "HarnessApiKey")
+    _realtime_end_key_calls(kid)
     return {"id": kid, "revoked": True}
 
 
@@ -23342,7 +23446,7 @@ async def _media_route(hid: str, sid: str, eid: str, request: Request,
     if sid:
         _o, sv = await _owned_session(request, sid)
         if str(sv.get("harness_id") or "") != hid:
-            raise uhp_error(404, "session_not_found", "No session with that id.", "session_id")
+            raise uhp_error(404, "session_not_found", "This session doesn't exist, or it was deleted.", "session_id")
     return org, entry, sv
 
 
@@ -31261,7 +31365,13 @@ async def launch_kit(kit_id: str, request: Request, body_in: KitLaunchBody | Non
         # after this the harness is the kit's, and its variables are only the person's to change.
         own = _parse_env(target.get("env"))
         brought = {k: v for k, v in _kit_launch_env(kit).items() if k not in own}
-        moved = {"env": json.dumps(_env_clean({**own, **brought}))} if brought else {}
+        if brought and len(own) + len(brought) > _ENV_MAX:
+            raise uhp_error(400, "too_many_env", f"This Harness has {len(own)} variables of its own and the '{kit_id}' kit brings "
+                                                 f"{len(brought)} more; a Harness takes at most {_ENV_MAX}. Remove "
+                                                 f"{len(own) + len(brought) - _ENV_MAX} of its variables, or add the kit as a "
+                                                 "new Harness.", "env")
+        # the person's own were checked when they were saved: they stay as they are
+        moved = {"env": json.dumps({**own, **brought})} if brought else {}
         now0 = str(int(time.time() * 1000))
         if existing:
             await _vg_upsert("Harness", str(existing["id"]), {"kit": "", "updated_at": now0})
@@ -34085,7 +34195,7 @@ async def _realtime_turn_end(call: str, rec: dict, session_id: str, rid: str, ou
     async with (st["lock"] if st else contextlib.nullcontext()):
         ran = st["ran"] if st else 0
         produced = await _collect_produced(session_id, set())
-        await _changed_put(session_id, produced)
+        await _changed_put(session_id, produced, rid)
         point = await _checkpoint(session_id, kept, response_id=rid)
         if st is not None and kept.get("checkpointed") is True:
             st["saved"] = ran
@@ -34259,6 +34369,18 @@ def _realtime_spawn(coro) -> None:
     t.add_done_callback(_REALTIME_TASKS.discard)
 
 
+def _realtime_end_key_calls(kid: str) -> None:
+    """End the voice calls an API key placed, beside the revoke that answers at once."""
+    async def run() -> None:
+        try:
+            n = await REALTIME.end_calls_of_key(kid)
+            if n:
+                print(f"[realtime] key revoked: {n} call(s) ended", flush=True)
+        except Exception as e:  # noqa: BLE001 — each call still ends at its limit
+            print(f"[realtime] the revoked key's calls were not ended: {type(e).__name__}", flush=True)
+    _realtime_spawn(run())
+
+
 async def _realtime_caller(request: Request) -> dict:
     """The caller of a voice call (_principal, as a turn's), on an instance that serves them."""
     p = await _principal(request)
@@ -34393,6 +34515,7 @@ async def realtime_session_create(harness_id: str, request: Request,
         raise uhp_error(409, "session_busy", realtime_plane.CALL_BUSY, "session_id")
     made = False
     try:
+        await REALTIME.placing(sid)                     # a hang-up from here on is this call's
         if branch is not None:
             # the new task, made as a typed branch makes it (_branch_prepare): the files restored from the reply's
             # point and the conversation up to it imported; the call then goes on from what was said in it

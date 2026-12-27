@@ -36,6 +36,7 @@ export function replyFilePath(href: string | undefined, made: readonly string[] 
   const m = written.match(WS_LINK_RE);
   let path = m ? m[1].replace(/^\/+/, '') : '';
   if (!path) return null;
+  if (path.split('/').some((x) => x === '..' || x === '.')) return '';   // a link names only a file inside the task's folder
   if (made.length) {
     const base = path.split('/').pop() || path;
     const hit = made.find((f) => f === path) || made.find((f) => (f.split('/').pop() || f) === base);

@@ -25,7 +25,7 @@ async function load(password: string | undefined) {
   jest.resetModules();
   const login = await import('./route');
   const profile = await import('../profile/route');
-  const auth = await import('@/lib/selfhost-auth');
+  const auth = await import('@/lib/selfhost-session');
   return { login, profile, auth };
 }
 
@@ -64,7 +64,7 @@ test.each([[undefined], ['harnessrouter'], ['']])(
 test.each([[undefined], ['harnessrouter']])(
   'with HR_AUTH_PASSWORD %j a cookie signed with the published credentials does not verify', async (password) => {
     const { auth } = await load(password);
-    expect(await auth.sessionValid(forged())).toBe(false);
+    expect(await auth.signedIn(forged())).toBe('no');
   });
 
 test('a real password still signs in, and its cookie verifies', async () => {
@@ -72,8 +72,8 @@ test('a real password still signs in, and its cookie verifies', async () => {
   const res = await signIn(login.POST, 'harnessrouter', 'a-real-password');
   expect(res.status).toBe(200);
   const cookie = res.headers.get('set-cookie')!.split(';')[0].split('=')[1];
-  expect(await auth.sessionValid(cookie)).toBe(true);
-  expect(await auth.sessionValid(forged())).toBe(false);
+  expect(await auth.signedIn(cookie)).toBe('yes');
+  expect(await auth.signedIn(forged())).toBe('no');
 });
 
 test('the profile page will not set the published password', async () => {

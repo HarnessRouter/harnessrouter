@@ -19,6 +19,7 @@ set -euo pipefail
 #           the model is still there to choose the right one, instead of vanishing. Shared scratch
 #           (/tmp, /var/tmp, /dev/shm) stays writable, because tools hardcode it — see the mode
 #           below. See _isolate_session in runner/server.py.
+#   18001-18008  a document or video conversion, one uid per job (gateway/conversion_helper.py).
 #   19001+  one uid per base, for that base's install alone: its package manager fills its own
 #           directories, and nothing else, as it (install_as_uid, below), and it leaves nothing
 #           running and nothing it owns when the install is over.
@@ -102,6 +103,18 @@ chmod 751 "$HR_ENV_ROOT" /env
 export HR_RUNNER_CACHE="${HR_RUNNER_CACHE:-$DATA_DIR/runner-cache}"
 root_dir "$HR_RUNNER_CACHE"
 chmod 755 "$HR_RUNNER_CACHE"
+# The conversion helper's two folders (gateway/conversion_helper.py), root's. The socket's: while it is there the gateway starts
+# no converter itself, so it is made here, before either of them runs. The work folder: on the volume only where the system
+# itself is read-only; not in /run, which can be memory, and a film is large.
+CONVERT_DIR=/run/harnessrouter-convert
+install -d -m 750 -o root -g "$PRODUCT" "$CONVERT_DIR"
+rm -f -- "$CONVERT_DIR/stopped-for-good"
+CONVERT_WORK=/var/lib/harnessrouter-convert
+if ! mkdir -p "$CONVERT_WORK" 2>/dev/null || [ ! -w "$CONVERT_WORK" ]; then
+  CONVERT_WORK="$DATA_DIR/conversions"
+  root_dir "$CONVERT_WORK"
+  chmod 711 "$CONVERT_WORK"                       # one that was there keeps its mode, and could be open to all
+fi
 # A login shell (`bash -lc`, which codex uses for its commands) runs /etc/profile, and Debian's
 # sets PATH from scratch, which dropped the environment's venv and node_modules/.bin that the runner
 # had put first (measured on 0.26.0-rc.1: `python3` was /usr/local's, not the venv's). The runner
@@ -122,7 +135,7 @@ chmod 644 /etc/profile.d/hr-environment.sh
 # These are the product's, in a directory it can write, so a name here can be a link to anything, or
 # a second name for a file of root's: chown and chmod would follow the one and reach the other. Only
 # a real file with one name, and only a real directory, is handed over.
-find "$DATA_DIR" -maxdepth 1 -type f -links 1 \( -name '*.db' -o -name '*.db-*' -o -name selfhost-auth.json \) \
+find "$DATA_DIR" -maxdepth 1 -type f -links 1 \( -name '*.db' -o -name '*.db-*' -o -name selfhost-auth.json -o -name selfhost-signed-out.json \) \
   -exec chown "$PRODUCT:$PRODUCT" {} + -exec chmod 600 {} +
 find "$DATA_DIR" -maxdepth 1 -type d \( -name blobs -o -name secrets \) -exec chown "$PRODUCT:$PRODUCT" {} + -exec chmod 700 {} +
 # Shared scratch stays USABLE. Sessions get their own TMPDIR inside their workspace (see turn()
@@ -1138,7 +1151,7 @@ if have != sys.argv[1]:
 # and every other distribution by hash, so nothing is built on the volume. The lock leaves out Pipecat's
 # two LGPL dependencies (soxr; num2words and its docopt), which the harness does not use (its README,
 # "License"), so the venv holds none of them.
-REALTIME_PIN="${HR_REALTIME_VERSION:-0.4.20}"; REALTIME_PIN="${REALTIME_PIN#v}"
+REALTIME_PIN="${HR_REALTIME_VERSION:-0.4.21}"; REALTIME_PIN="${REALTIME_PIN#v}"
 # HR_REALTIME_SPEC overrides where pip takes the package from (a mirror, a fork, a local tree
 # copied into a derived image), unlocked.
 # The gemini extra: Google's client library, which a call on a Gemini Live model runs on (0.2.0 and later).
@@ -2813,6 +2826,27 @@ if [ "$CALLS_ON" = "1" ] && [ "${HR_REALTIME_PROVIDER:-harness}" = "harness" ] &
   fi
 fi
 
+# The conversion helper, before the gateway, which asks it for every document and video conversion: root, so that each runs
+# as a user of its own (18001 to 18008) and with no network (gateway/conversion_helper.py). Clean settings: the container's
+# language and the operator's three limits for ffmpeg. One that exits is started again, unless it says it can't work here
+# (78): then files are not converted, in words (the gateway looks for the file made here), and everything else runs.
+(
+  while :; do
+    convert_status=0
+    env -i PATH=/usr/local/bin:/usr/bin:/bin ${LANG:+LANG="$LANG"} ${LC_ALL:+LC_ALL="$LC_ALL"} ${LC_CTYPE:+LC_CTYPE="$LC_CTYPE"} \
+      ${HR_MEDIA_FFMPEG_MAX_BYTES:+HR_MEDIA_FFMPEG_MAX_BYTES="$HR_MEDIA_FFMPEG_MAX_BYTES"} \
+      ${HR_MEDIA_FFMPEG_THREADS:+HR_MEDIA_FFMPEG_THREADS="$HR_MEDIA_FFMPEG_THREADS"} \
+      ${HR_MEDIA_EXPORT_TIMEOUT_S:+HR_MEDIA_EXPORT_TIMEOUT_S="$HR_MEDIA_EXPORT_TIMEOUT_S"} \
+      "$PY" -I /app/gateway/conversion_helper.py --product-uid "$(id -u "$PRODUCT")" --product-gid "$(id -g "$PRODUCT")" \
+        --sessions-from "${HR_SESSION_UID_BASE:-20000}" --environments-from "${HR_ENV_GID_BASE:-60000}" \
+        --work "$CONVERT_WORK" || convert_status=$?
+    if [ "$convert_status" = 78 ]; then : > "$CONVERT_DIR/stopped-for-good"; break; fi
+    echo "[harnessrouter] the conversion helper exited with status $convert_status; starting it again"
+    sleep 5
+  done
+) &
+pids_side+=($!)
+
 # gateway (loopback only), as the product. umask 077: what it creates on the volume (databases,
 # blobs, the secret store) is its alone.
 ( cd /app/gateway && export HR_SECRET_KEY="$GATEWAY_SECRET_KEY" && exec $AS_PRODUCT sh -c 'umask 077; exec "$0" -m uvicorn app:app --host 127.0.0.1 --port 8080 --log-level warning' "$PY" ) &
@@ -2835,9 +2869,21 @@ starting_down
 #
 # A crash-loop is not silent: the console is the only published port, so a UI that cannot start
 # is immediately visible, and the message below says how many times it has restarted.
+# The console asks its own address (127.0.0.1) whether a session was logged out, and that is never a proxy's to answer:
+# where the console is told to use one (NODE_USE_ENV_PROXY=1), this address stays outside it, beside what is named already.
+console_no_proxy() {
+  local named="${no_proxy:-${NO_PROXY:-}}"
+  case "$named" in
+    "") echo 127.0.0.1 ;;
+    "*") echo "*" ;;             # everything already is, and only when it stands alone
+    *) echo "$named,127.0.0.1" ;;
+  esac
+}
 (
   cd /app/ui
   restarts=0
+  NO_PROXY="$(console_no_proxy)"
+  export NO_PROXY no_proxy="$NO_PROXY"      # Node reads the small one first
   while :; do
     HR_SESSION_KEY="$(hr_session_key)" \
     HR_AUTH_USER="$(hr_stored_user)" \

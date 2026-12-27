@@ -12,8 +12,8 @@ jest.mock('@/lib/edition', () => ({
 jest.mock('@/lib/selfhost-auth', () => ({
   get AUTH_DISABLED() { return mockEdition.authDisabled; },
   SESSION_COOKIE: 'hr_selfhost',
-  sessionValid: async (t?: string) => t === 'signed-in',
 }));
+jest.mock('@/lib/selfhost-session', () => ({ signedIn: async (t?: string) => (t === 'signed-in' ? 'yes' : 'no') }));
 
 process.env.HARNESS_GATEWAY_URL = 'http://gateway.test';
 process.env.HARNESS_INTERNAL_KEY = 'internal-key';

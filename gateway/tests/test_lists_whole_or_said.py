@@ -68,7 +68,7 @@ async def _async_value(v):
 
 
 def _wire(monkeypatch, tmp_path, files: dict):
-    monkeypatch.setattr(gw, "_owned_session", lambda request, sid: _async_value(None))
+    monkeypatch.setattr(gw, "_owned_session", lambda request, sid: _async_value(("org", {})))
     monkeypatch.setattr(gw, "_reap_spool_dir", lambda: None)
     monkeypatch.setattr(gw, "_WS_TAR_DIR", str(tmp_path))
 

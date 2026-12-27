@@ -94,6 +94,12 @@ def test_a_wait_in_minutes_and_seconds_is_read_whole():
     assert gw._provider_retry_after("Rate limit reached. Please try again in 1h2m3.5s.") == 3723.5
 
 
+@pytest.mark.parametrize("said, seconds", [("2h", 7200), ("1 hour 2 minutes", 3720), ("7m", 420), ("1m30s", 90),
+                                           ("20", 20), ("250ms", 0.25), ("3 minutes.", 180)])
+def test_a_wait_is_read_in_the_units_it_is_said_in(said, seconds):
+    assert gw._provider_retry_after(f"Rate limit reached. Please try again in {said}") == seconds
+
+
 def test_an_empty_account_and_a_refused_model_say_what_to_do():
     quota = gw._refusal_message(CONN, "Error code: 429 - {'error': {'code': 'insufficient_quota'}}")
     assert quota.startswith("Your TokenRouter account has no quota or credit left for this key: Error code: 429")
