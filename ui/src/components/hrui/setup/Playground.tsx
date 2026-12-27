@@ -136,7 +136,7 @@ export function awayWords(name: string, voice: boolean): string {
 }
 
 /** One test: the composer, then its thread once sent. A new test mounts a fresh one. */
-function Test({ r, model, brainReady, callVoice = '', voiceShown = '', defaultModel, headerValues, onRan, onBorn, pgOpts, first, resume, onSeen, onPreview, previewKey, onLive, taskTitle, top, hold, recording, instant, onFollowUp, onReplay, setupFirst, memoryId = '', branch, onBranch, taskHref, onCallModel, onModel, away }: {
+function Test({ r, model, brainReady, callVoice = '', voiceShown = '', defaultModel, headerValues, onRan, onCallOver, onBorn, pgOpts, first, resume, onSeen, onPreview, previewKey, onLive, taskTitle, top, hold, recording, instant, onFollowUp, onReplay, setupFirst, memoryId = '', branch, onBranch, taskHref, onCallModel, onModel, away }: {
   r: SetupRow; model: string; defaultModel: string; headerValues: Record<string, string>;
   /** the voice chosen for the next call ('' : the setup's own for its model, else the model's default, server side),
    *  and the one that is, as the picker names it, said in the bar until placing the call answers with its own */
@@ -154,7 +154,7 @@ function Test({ r, model, brainReady, callVoice = '', voiceShown = '', defaultMo
   memoryId?: string;
   /** the open task's title, as its bar shows it (a reply's Download all names its zip after it) */
   taskTitle?: string;
-  onRan: () => void; onBorn: (sid: string) => void;
+  onRan: () => void; onCallOver?: (sid: string) => void; onBorn: (sid: string) => void;
   /** the model (and headers) picker, drawn in the composer's bar */
   pgOpts: () => React.ReactNode;
   /** what the new task's box starts with: the first test New setup handed over */
@@ -294,6 +294,7 @@ function Test({ r, model, brainReady, callVoice = '', voiceShown = '', defaultMo
       feed.current = null;
       onRan();
       if (!s) return;
+      onCallOver?.(s);
       void readCallRecord(s, undefined, () => here.current).then((turns) => {
         if (!turns || !here.current) return;
         lastVoice.current = voiceOfTurns(turns);
@@ -742,8 +743,10 @@ export interface Slot {
 /** the longest a call waits for its brain model to be saved */
 const BRAIN_WAIT_MS = 5000;
 
-export function Playground({ r, onRan, slot, onBorn, onPreview, previewKey = null, onLive, taskTitle, onFollowUp, onReplay, handedRec = null, onBranch, taskHref, onModel, away = null }: {
+export function Playground({ r, onRan, onCallOver, slot, onBorn, onPreview, previewKey = null, onLive, taskTitle, onFollowUp, onReplay, handedRec = null, onBranch, taskHref, onModel, away = null }: {
   r: SetupRow; onRan: () => void;
+  /** a call here is over: its task is still written as running for a moment */
+  onCallOver?: (sid: string) => void;
   /** the setup is in another workspace than the console's: its tasks are read here, and run only there */
   away?: Away | null;
   /** the open task's model, its latest turn's or call's ('' before it has run one): the page's bar and Agent stack */
@@ -1018,7 +1021,7 @@ export function Playground({ r, onRan, slot, onBorn, onPreview, previewKey = nul
 
   return (
     <>
-      <Test key={slot.key} r={r} model={model} defaultModel={defaultModel} headerValues={hv} onRan={onRan}
+      <Test key={slot.key} r={r} model={model} defaultModel={defaultModel} headerValues={hv} onRan={onRan} onCallOver={onCallOver}
         onBorn={(sid) => { if (handed && !live?.recording) noteFirstSid(r.h.id, sid); onBorn(sid); onRan(); }} pgOpts={pgOpts} first={first}
         resume={slot.resume} onSeen={onSeen} onPreview={onPreview} previewKey={previewKey} onLive={onLive} taskTitle={taskTitle}
         top={top} hold={hold} recording={slot.recorded || (handed ? handedRec : null)} instant={!!slot.recorded}

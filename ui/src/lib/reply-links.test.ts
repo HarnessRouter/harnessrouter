@@ -34,6 +34,7 @@ test("a link names only a file inside the task's folder", () => {
     for (const x of ['/workspace/../../settings', 'sandbox:/workspace/../x.txt', '/workspace/%2e%2e/x.txt', '/workspace/reports/../../x.txt',
       '../x.txt', '/workspace/..', '/workspace/a/%2E%2E%2Fx.txt', '/workspace/.', '/workspace/./../x.txt'])
       expect(replyFilePath(x, known)).toBe('');
+  for (const x of ['..', './..', '%2e%2e']) expect(replyFilePath(x, ['..'])).toBe('');   // whatever the list holds
   expect(replyFilePath('/workspace/a..b/x.txt')).toBe('a..b/x.txt');
   expect(replyFilePath('/workspace/.env.example')).toBe('.env.example');
 });

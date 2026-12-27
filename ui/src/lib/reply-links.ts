@@ -18,6 +18,9 @@ export function isWorkspaceHref(href: string): boolean {
     || (!href.startsWith('/') && /\.[A-Za-z0-9]{1,8}$/.test(href));
 }
 
+/** A link names only a file inside the task's folder: a path with a `..` or `.` part names none. */
+const outside = (path: string): boolean => path.split('/').some((x) => x === '..' || x === '.');
+
 /** What a reply's link names: null when it is not a file of the workspace (a web address, an anchor,
  *  an address of the console's own), '' when it names a file the task did not make (drawn as plain
  *  text), otherwise the file's path in the workspace. `made`: the paths of the files the task made;
@@ -31,12 +34,13 @@ export function replyFilePath(href: string | undefined, made: readonly string[] 
   if (!isWorkspaceHref(href)) {
     // Extensionless names are links only when the task actually produced that relative path.
     if (/^(?:[a-z][a-z0-9+.-]*:|[/?#])/i.test(written)) return null;
-    return made.includes(written) ? written : null;
+    if (!made.includes(written)) return null;
+    return outside(written) ? '' : written;
   }
   const m = written.match(WS_LINK_RE);
   let path = m ? m[1].replace(/^\/+/, '') : '';
   if (!path) return null;
-  if (path.split('/').some((x) => x === '..' || x === '.')) return '';   // a link names only a file inside the task's folder
+  if (outside(path)) return '';
   if (made.length) {
     const base = path.split('/').pop() || path;
     const hit = made.find((f) => f === path) || made.find((f) => (f.split('/').pop() || f) === base);

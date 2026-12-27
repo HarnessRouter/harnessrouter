@@ -31745,11 +31745,11 @@ async def _cloud_harness_body(org: str, hid: str, v: dict, plugins_ok: bool = Fa
             # only when set: a cloud from before voices would refuse the field it does not have
             **({"voice": out["voice"]} if out.get("voice") else {}),
             "kit": out.get("kit") or None,
-            "source": "selfhost", "source_instance": socket.gethostname()}
+            "source": "selfhost"}
 
 
 def _cloud_fingerprint(body: dict) -> str:
-    stable = {k: v for k, v in body.items() if k not in ("source", "source_instance")}
+    stable = {k: v for k, v in body.items() if k != "source"}
     return hashlib.sha256(json.dumps(stable, sort_keys=True, separators=(",", ":")).encode()).hexdigest()[:16]
 
 

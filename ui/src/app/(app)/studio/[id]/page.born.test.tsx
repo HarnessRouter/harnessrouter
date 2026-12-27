@@ -17,7 +17,7 @@ const CARDS = [card('t2', 2000), card('t1', 1000)];
 const mockList = {
   all: CARDS, byId: new Map([...CARDS, card('born', 3000)].map((c) => [c.session_id, c])), ready: true, failed: false, stale: false,
   more: false, reading: false, paused: false, pending: [],
-  older: () => {}, refresh: () => {}, reconnect: () => {}, drop: () => {}, add: () => {},
+  older: () => {}, refresh: () => {}, callOver: () => {}, reconnect: () => {}, drop: () => {}, add: () => {},
 };
 jest.mock('@/components/hrui/setups', () => ({
   fromApp: () => false, isTest: () => false,

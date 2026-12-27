@@ -631,6 +631,9 @@ def can_serve(cand: dict, params: dict) -> str:
 
     secs = params.get("seconds")
     if secs is not None:
+        # NaN compares False to every number and would pass the checks below to the provider.
+        if not math.isfinite(float(secs)):
+            return f"{model} cannot render a duration that is not a finite number"
         allowed = cand.get("durations_s")
         if isinstance(allowed, list) and allowed:
             if not any(abs(float(a) - float(secs)) < 1e-6 for a in allowed):

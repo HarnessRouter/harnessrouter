@@ -62,11 +62,12 @@ const H = (o: Partial<CustomHarness> = {}) => ({ id: 'chrn_v', name: 'Front desk
 let root: Root; let el: HTMLElement;
 const born = jest.fn();
 const ran = jest.fn();
+const over = jest.fn();
 const said = jest.fn();          // the open task's model, as the page hears it (its bar and Agent stack name it)
 const flush = async () => { for (let i = 0; i < 6; i++) await act(async () => { await Promise.resolve(); }); };
 async function open(h: CustomHarness, slot: Partial<Slot> = {}, away: Away | null = null) {
   await act(async () => {
-    root.render(<Playground r={rowOf(h, h.base === 'realtime' ? 'Realtime Harness' : 'Hermes', [], false)} onRan={ran} onBorn={born} onPreview={() => {}}
+    root.render(<Playground r={rowOf(h, h.base === 'realtime' ? 'Realtime Harness' : 'Hermes', [], false)} onRan={ran} onCallOver={over} onBorn={born} onPreview={() => {}}
       slot={{ key: 'k1', resume: null, ...slot }} onModel={said} away={away} />);
   });
   await flush();
@@ -74,7 +75,7 @@ async function open(h: CustomHarness, slot: Partial<Slot> = {}, away: Away | nul
 beforeEach(() => {
   mockConv.send.mockClear(); mockConv.adopt.mockClear(); mockConv.msgs = [];
   mockFeed.made = []; mockFeed.folded = []; mockFeed.ended = 0; mockRecord.mockClear();
-  born.mockClear(); ran.mockClear(); said.mockClear(); mockCalls.on = true; mockHook.opts = null; mockHook.phase = 'idle';
+  born.mockClear(); ran.mockClear(); over.mockClear(); said.mockClear(); mockCalls.on = true; mockHook.opts = null; mockHook.phase = 'idle';
   mockTurns.mockReset(); mockTurns.mockResolvedValue({ turns: [] });
   el = document.createElement('div'); el.id = 'hrui'; document.body.appendChild(el); root = createRoot(el);
 });
@@ -163,6 +164,14 @@ test('the page names the model of the call on now, from when placing it answers,
   act(() => root.unmount());
   expect(lastSaid()).toBe('');
   root = createRoot(el);
+});
+
+test('a call over tells the page which task it was, and a call never placed tells it nothing', async () => {
+  await open(H());
+  await act(async () => { mockHook.opts!.onOver(null); });
+  expect(over).not.toHaveBeenCalled();
+  await act(async () => { mockHook.opts!.onOver('sess_1'); });
+  expect(over.mock.calls).toEqual([['sess_1']]);
 });
 
 test('a task with nothing run yet leaves the page on the setup’s own model', async () => {
