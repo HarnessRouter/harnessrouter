@@ -8,14 +8,71 @@ the three, since a cached read is the same prompt read again, not new input.
 Usage: python3 render.py results.json [more.json ...] > ../../docs/benchmark.md
 """
 import collections
+import hashlib
 import json
 import statistics
 import sys
 
 
-def median(xs):
-    xs = [x for x in xs if isinstance(x, (int, float))]
-    return statistics.median(xs) if xs else None
+# The turn records omit the deployment history and task selection.
+# Bind the notes to the complete published run, ordered by session ID (sid)
+# so file names, JSON formatting and record order do not affect the match.
+PUBLISHED_RUN_SHA256 = "227861a384696caead0e4805e73c2786530b2b063420c6ceb41e3733b2915d11"
+
+
+def is_published_run(records):
+    if not all(isinstance(r.get("sid"), str) for r in records):
+        return False
+    ordered = sorted(records, key=lambda r: r["sid"])
+    return hashlib.sha256(json.dumps(ordered, sort_keys=True).encode()).hexdigest() == PUBLISHED_RUN_SHA256
+
+
+
+PUBLISHED_METHOD = r"""### Method
+
+Each harness ran each task once on the first 50 tasks in SpreadsheetBench Verified’s `dataset.json`.
+All four used `deepseek-v4.1-flash` through one custom OpenAI-format DeepSeek connection.
+Web tools were disabled by a hard switch on opencode and pi and by instruction on cline and dsh.
+Dollars, credits, and run-to-run variance are not measured yet.
+
+Self-hosted CE versions for each row were as follows.
+
+- pi and dsh ran on 0.18.0 (2026-09-18).
+- cline ran on 0.18.4 (2026-09-19), which includes #209 for fresh input reporting.
+- opencode ran on 0.18.4 with #216 applied (2026-09-19) to include reasoning in output.
+
+To rerun from the repository root, export `BASE`, `HR_API_KEY`, `PACK_ROOT` and `HARNESSES`
+as in the [runner setup](../scripts/benchmark/README.md#running-it).
+The command cannot pin CE versions or apply #216. Prepare each deployment separately,
+then run the command once per configuration with the matching harness IDs.
+Start with a fresh results file and reuse it across configurations.
+
+```sh
+PROVIDER=deepseek EXPECT_CONNECTION=integration:deepseek PACK=spreadsheetbench \
+  MODELS=deepseek-v4.1-flash TASKS=first:50 WORKERS=2 TASK_CAP_S=900 \
+  RESULTS=results-deepseek.json LOG=log-deepseek.txt python3 scripts/benchmark/run.py
+```
+
+To regenerate this report from the published records, run the following from the repository root.
+
+```sh
+python3 scripts/benchmark/render.py docs/benchmark-results.json > docs/benchmark.md
+```
+"""
+
+PUBLISHED_NOTES = """\
+- Two earlier columns are set aside: cline on 0.18.0 (36 of 50, input reported gross at 18.87M) and opencode before #216 (37 of 48, output reported as 81k of visible text).
+- The console proxy of both versions cut synchronous turns at five minutes (#214 open at the time); 20 runs went past it, were found in the session list and graded from the record.
+- Tasks 130-9 and 283-32 fail their own grader (a sheet name with commas; a whole-column range) and are left out of every row.
+"""
+
+
+def wall_quartiles(values):
+    """Return inclusive Q1, median and Q3 for reported wall times."""
+    times = [x for x in values if isinstance(x, (int, float))]
+    if len(times) < 2:
+        return (None, times[0] if times else None, None)
+    return tuple(statistics.quantiles(times, n=4, method="inclusive"))
 
 
 def fmt_s(x):
@@ -30,7 +87,7 @@ def runs(n: int) -> str:
     return "1 run" if n == 1 else f"{n} runs"
 
 
-def render(records: list[dict]) -> str:
+def render(records: list[dict], *, run_notes=()) -> str:
     by = collections.defaultdict(list)
     for r in records:
         by[(r.get("provider", "?"), r.get("pack", "?"))].append(r)
@@ -39,9 +96,15 @@ def render(records: list[dict]) -> str:
            "[scripts/benchmark/README.md](../scripts/benchmark/README.md). One task is one session; "
            "the pack's own grader decides; every number is read from the turn record.", ""]
     for (prov, pack), rows in sorted(by.items()):
-        out += [f"## Provider: {prov}, pack: {pack}", "",
-                "| Harness | Model | Tasks | Resolved | Reward | Wall (sum) | Median wall | Tool calls | Calls failed | Fresh in | Cached in | Output | Served by | Notes |",
-                "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
+        out += [f"## Provider: {prov}, pack: {pack}", ""]
+        published = is_published_run(rows)
+        if published:
+            out.append(PUBLISHED_METHOD)
+        out += ["Fresh input, cached input and output tokens are reported separately. Cached reads do not count as fresh input.", "",
+                "Spread across tasks shows the 25th and 75th percentiles (Q1–Q3) of wall time for counted tasks, "
+                "using the inclusive method.", "",
+                "| Harness | Model | Tasks | Resolved | Reward | Wall (sum) | Median wall | Spread across tasks (Q1–Q3) | Tool calls | Calls failed | Fresh in | Cached in | Output | Served by | Notes |",
+                "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
         findings, errors = [], []
         groups = collections.defaultdict(list)
         for r in rows:
@@ -89,22 +152,28 @@ def render(records: list[dict]) -> str:
             if with_trace and len(with_trace) < len(clean):
                 notes.append(f"tool outcomes read on {len(with_trace)} of {len(clean)} runs")
             failed_cell = f"{failed_n} ({100 * failed_n / results_n:.0f}%)" if results_n else "-"
+            q1, median, q3 = wall_quartiles(r.get("wall_s") for r in clean)
+            spread = "-" if q1 is None else f"{fmt_s(q1)}–{fmt_s(q3)}"
             out.append(
                 f"| {h} | {m} | {len(clean)} | {resolved} ({100 * resolved / len(clean):.0f}%) | "
-                f"{'-' if reward is None else f'{reward:.2f}'} | {fmt_s(wall_sum)} | {fmt_s(median(r.get('wall_s') for r in clean))} | "
+                f"{'-' if reward is None else f'{reward:.2f}'} | {fmt_s(wall_sum)} | {fmt_s(median)} | {spread} | "
                 f"{calls} | {failed_cell} | "
                 f"{fmt_k(sum(x.get('fresh_input', 0) for x in u)) if u else '-'} | "
                 f"{fmt_k(sum(x.get('cached_input', 0) for x in u)) if u else '-'} | "
                 f"{fmt_k(sum(x.get('output', 0) for x in u)) if u else '-'} | {', '.join(served)} | "
                 f"{' ; '.join(notes).replace('|', '/')} |"
                 if clean else
-                f"| {h} | {m} | 0 | - | - | - | - | - | - | - | - | - | {', '.join(served)} | {' ; '.join(notes) or 'no counted runs'} |")
+                f"| {h} | {m} | 0 | - | - | - | - | - | - | - | - | - | - | {', '.join(served)} | {' ; '.join(notes) or 'no counted runs'} |")
         out.append("")
         if findings:
             out += ["Findings, runs served by another connection, as another model, or that reached the network or looked for the task outside the workspace: listed, not scored.", ""]
             out += [f"- {f}" for f in findings] + [""]
         if errors:
             out += ["Runner errors (the run never produced a record to judge; re-run them):", ""] + [f"- {e}" for e in errors] + [""]
+        lines = PUBLISHED_NOTES.splitlines() if published else []
+        lines.extend(f"- {note}" for note in run_notes)
+        if lines:
+            out += ["### Run notes", "", *lines, ""]
     return "\n".join(out)
 
 
@@ -122,7 +191,4 @@ if __name__ == "__main__":
             continue
         data = json.load(open(a, encoding="utf-8"))
         recs += list(data.values()) if isinstance(data, dict) else list(data)
-    md = render(recs)
-    if notes:
-        md += "\n## Run notes\n\n" + "\n".join(f"- {n}" for n in notes) + "\n"
-    print(md)
+    print(render(recs, run_notes=notes))
