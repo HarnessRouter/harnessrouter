@@ -228,7 +228,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22      # the image's (Dockerfile): a test asks what this Node does with a proxy
           cache: npm
           cache-dependency-path: ui/package-lock.json
       # Mirrors the Dockerfile's install: .npmrc carries legacy-peer-deps, without which npm
