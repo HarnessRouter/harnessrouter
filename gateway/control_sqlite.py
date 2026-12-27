@@ -118,7 +118,10 @@ class SqliteContainer:
         if row is None:
             return None
         if row[2] is not None and row[2] <= time.time():
-            con.execute("DELETE FROM control WHERE id=?", (item_id,))
+            # Outside a write transaction another worker can reclaim this id
+            # after the SELECT. A new reservation can reuse the old etag, so
+            # only sweep a row that still has the expired deadline we saw.
+            con.execute("DELETE FROM control WHERE id=? AND expires=?", (item_id, row[2]))
             return None
         return row
 
