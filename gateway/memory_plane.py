@@ -1292,7 +1292,10 @@ def _instant(ts) -> float | None:
     if not ts:
         return None
     try:
-        return datetime.datetime.fromisoformat(str(ts).replace("Z", "+00:00")).timestamp()
+        instant = datetime.datetime.fromisoformat(str(ts).replace("Z", "+00:00"))
+        if instant.tzinfo is None:
+            instant = instant.replace(tzinfo=datetime.timezone.utc)
+        return instant.timestamp()
     except ValueError:
         return None
 
