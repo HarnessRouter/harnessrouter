@@ -171,6 +171,35 @@ describe('kept current on push', () => {
     expect(reads()).toBe(2);
   });
 
+  test('a call over here is read until its card says how it ended: no feed names its end', async () => {
+    harnessFetch.mockResolvedValue(ok({ sessions: [card('s_call', 'running')], cursor: '' }));
+    await act(async () => { root.render(<Rail />); });
+    await flush();
+    const n = reads();
+    await act(async () => { list.callOver('s_call'); });
+    await flush();
+    expect(reads()).toBe(n + 1);
+    await later(1000);
+    expect(reads()).toBe(n + 2);
+    expect(text()).toContain('Running');
+    harnessFetch.mockResolvedValue(ok({ sessions: [card('s_call', 'completed')], cursor: '' }));
+    await later(1000);
+    expect(reads()).toBe(n + 3);
+    expect(text()).not.toContain('Running');
+    await later(60000);
+    expect(reads()).toBe(n + 3);
+  });
+
+  test('a call whose card never says it ended is read a few times, not for ever', async () => {
+    harnessFetch.mockResolvedValue(ok({ sessions: [card('s_call', 'running')], cursor: '' }));
+    await act(async () => { root.render(<Rail />); });
+    await flush();
+    const n = reads();
+    await act(async () => { list.callOver('s_call'); });
+    for (let i = 0; i < 60; i++) await later(1000);
+    expect(reads()).toBe(n + 6);
+  });
+
   test('each (re)connect of the feed reads once', async () => {
     await shown([card('s1')]);
     await act(async () => { feed.opts?.onUp(0); });

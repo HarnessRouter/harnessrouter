@@ -11,7 +11,8 @@
 // task of it starts or ends, and the list's newest page is read then; the workspace watch (lib/use-
 // workspace-feed: the workspace's task cards read every few seconds) says so too, and a start reads
 // again at 1 s and 2 s while the task is not listed, an end while its card still says running. Each
-// time the watch comes up (again), one catch-up read. While it is down the list says live updates are
+// time the watch comes up (again), one catch-up read. A call of this page has no end on any feed: its
+// hang-up reads the list the same way, for a few seconds more (callOver). While it is down the list says live updates are
 // paused, with Try again, and a read that failed says so (the first: older tasks could not be read; a
 // later one: could not refresh). A row's dot is the setup feed's word first (blue the moment a turn
 // starts, finished the moment it ends), the card's after: a card read a moment before a start still
@@ -48,6 +49,9 @@ const PER = 50;
 const END_TYPES = new Set(['response.completed', 'response.failed', 'response.incomplete']);
 /** After a start or an end: read again at these times (ms) while the card lags the frame. */
 const LAG_READS = [1000, 2000];
+/** ms after a call's end that the list is read again while its card still says running: no feed names a call's end,
+ *  and its card is written once the call is closed and counted, a few seconds after the hang-up */
+const CALL_READS = [1000, 2000, 4000, 8000, 15000];
 
 // ── the list's data ──────────────────────────────────────────────────────────────────────────────
 
@@ -93,6 +97,8 @@ export interface TaskList {
   reading: boolean;
   older: () => void;
   refresh: () => void;
+  /** a call of this page is over: read until its card no longer says running */
+  callOver: (sid: string) => void;
   /** live updates are down (lib/use-workspace-feed): the list may be out of date */
   paused: boolean;
   reconnect: () => void;
@@ -187,22 +193,26 @@ export function useTaskList(id: string, cards: TraceCard[], nudge: number, opts:
     const ts = lagReads.current;
     return () => { ts.forEach(clearTimeout); ts.clear(); };
   }, [id]);
+  // read now, and again after each of `waits` while the task's card lags what is known of it: it is not listed, or
+  // it has ended and still says running
+  const settle = useCallback((sid: string, ended: boolean, waits: readonly number[]) => {
+    const lags = () => {
+      if (gone.current.has(sid)) return false;
+      const c = byIdRef.current.get(sid);
+      return !c || (ended && stateOf(c) === 'running');
+    };
+    void refreshRef.current();
+    for (const ms of waits) {
+      const t = setTimeout(() => { lagReads.current.delete(t); if (lags()) void refreshRef.current(); }, ms);
+      lagReads.current.add(t);
+    }
+  }, []);
+  const callOver = useCallback((sid: string) => settle(sid, true, CALL_READS), [settle]);
   const { paused, reconnect } = useWorkspaceFeed({
     on: !!id,
     onFrame: (f) => {
       if (f.harness_id !== id || !f.session_id) return;
-      const sid = f.session_id, ended = END_TYPES.has(f.type);
-      // still lagging: a start's task not listed yet, an end's card still running (or not listed)
-      const lags = () => {
-        if (gone.current.has(sid)) return false;
-        const c = byIdRef.current.get(sid);
-        return !c || (ended && stateOf(c) === 'running');
-      };
-      void refreshRef.current();
-      for (const ms of LAG_READS) {
-        const t = setTimeout(() => { lagReads.current.delete(t); if (lags()) void refreshRef.current(); }, ms);
-        lagReads.current.add(t);
-      }
+      settle(f.session_id, END_TYPES.has(f.type), LAG_READS);
     },
     onUp: () => { void refreshRef.current(); },
   });
@@ -226,7 +236,7 @@ export function useTaskList(id: string, cards: TraceCard[], nudge: number, opts:
   const add = useCallback((c: TraceCard) => merge([c]), [merge]);
   return {
     all, byId, ready: cursor !== null || failed, failed, stale, more: !!cursor, reading,
-    older: () => void older(), refresh: () => void refresh(), paused, reconnect, drop, add, pending,
+    older: () => void older(), refresh: () => void refresh(), callOver, paused, reconnect, drop, add, pending,
   };
 }
 

@@ -25,7 +25,7 @@ const now = Math.floor(Date.now() / 1000);
 const card = (sid: string, status = 'completed'): TraceCard => ({ session_id: sid, title: `Task ${sid}`, status, harness_id: 'chrn_1', finished_at: now - 60, created_at: now - 60 } as TraceCard);
 const listOf = (cards: TraceCard[], o: Partial<TL> = {}): TL => ({
   all: cards, byId: new Map(cards.map((c) => [c.session_id, c])), ready: true, failed: false, stale: false, more: false, reading: false,
-  older: jest.fn(), refresh: jest.fn(), paused: false, reconnect: jest.fn(), drop: jest.fn(), add: jest.fn(), pending: [], ...o,
+  older: jest.fn(), refresh: jest.fn(), callOver: jest.fn(), paused: false, reconnect: jest.fn(), drop: jest.fn(), add: jest.fn(), pending: [], ...o,
 });
 const REQ = 'Generate a product image for our store from a short brief.\n\nA matte black ceramic mug with a bamboo lid.';
 

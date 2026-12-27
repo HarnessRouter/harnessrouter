@@ -382,7 +382,7 @@ export default function SetupPage() {
                   <button type="button" className="link-q inl" onClick={linked.retry}>Try again</button></div>
               ) : null}
               <div className="convo" hidden={linkFailed}>
-                <Playground r={row} onRan={() => { setNudge((n) => n + 1); reload(); }}
+                <Playground r={row} onRan={() => { setNudge((n) => n + 1); reload(); }} onCallOver={list.callOver}
                   onPreview={(files, key) => setPreview({ files, key })} previewKey={preview?.key || null}
                   slot={slot} onBorn={bornTest} onLive={setWorking} onModel={setTaskModel} onFollowUp={() => newTest()} onBranch={branchTest} taskHref={pgHref} handedRec={handedRec}
                   onReplay={(on) => { setReplaying(on); if (on) setPlayed(true); }}
