@@ -101,6 +101,7 @@ import tracecontext   # the caller's W3C trace context: its checks and a child f
 import ask_user_mcp   # the `ask_user` tool a base asks the person through, and what its arguments mean (#476)
 import realtime_backend   # the realtime base: its builder, its one-call relay route and its session probe (runner/realtime_backend.py)
 import realtime_shell   # run_command on the realtime base: one command in the task's sandbox (runner/realtime_shell.py)
+import dassi_backend   # the dassi base: its builder and its session probe (runner/dassi_backend.py)
 import vimax_backend   # the vimax base: its builder and its session probe (runner/vimax_backend.py)
 import vimax_media     # the media server as the vimax driver reaches it: which entry it is, its two file routes
 
@@ -827,6 +828,8 @@ _SESSION_PRESENT = {
     # vimax: the conversation is one file in the workspace, which the driver puts back into ViMax's
     # loop every turn; a turn that names a session whose file is gone starts from nothing.
     "vimax": vimax_backend.session_present,
+    # dassi: the conversation is a record the driver keeps under .harness/dassi, and goes with each message.
+    "dassi": dassi_backend.session_present,
 }
 
 
@@ -2514,6 +2517,7 @@ CHECKPOINT_EXCLUDE = [*(f"./{c}" for c in _REBUILT_CACHES),
                       "./.harness/roder/auth", "./.harness/roder/config.toml",
                       "./.harness/ask",      # a question's record is its own turn's (_ask_record_path)
                       "./tmp", "./.gcp-sa.json", "./.codex", "./.credentials.json",
+                      *(f"./{c}" for c in dassi_backend.CACHES),
                       "./.harness/claude/.credentials.json",
                       "./.harness/home/.claude/.credentials.json",
                       "./.harness/home/.codex/auth.json",
@@ -2904,6 +2908,8 @@ _PER_TURN_CONFIG = (".harness/opencode.json", ".harness/kilo.json", ".harness/mc
 _STATE_DIRS = (".harness/nanobot/", ".harness/opensquilla/", ".harness/goose/", ".harness/zeroclaw/",
                # Roder, a base until 0.46.9: a workspace it ran in still holds its store
                ".harness/roder/",
+               # dassi's browser profile, rewritten on every turn
+               ".harness/dassi/",
                # jiuwenswarm's data dir: its session store, its memory and its per-run diagnostic
                # logs are rewritten every turn, as goose's are
                ".harness/jiuwenswarm/")
@@ -4389,7 +4395,7 @@ def _compose_agent_doc(cwd: str, backend: str, agent_doc: str | None, skills_met
     instructions and its managed block (_write_agent_doc says what is in it); "" for a base that reads
     no workspace. Made from the turn's request alone, with nothing read from the workspace, so it is
     the owner's text whatever the agent has written there."""
-    if backend in ("systemone", "qoder", "realtime", "vimax"):
+    if backend in ("systemone", "qoder", "realtime", "vimax", "dassi"):
         return ""
     base = (agent_doc or "").strip()
     lines = [_AGENTS_BEGIN, "## Workspace", "",
@@ -21148,6 +21154,10 @@ BACKENDS = {
     # for realtime's reason: the driver writes the conversation and says its result on its way out.
     "vimax": {"providers": sorted(vimax_backend.PROVIDERS), "default_model": vimax_backend.DEFAULT_MODEL,
               "normalize": _claude_passthrough, "stop_grace": True},
+    # A task for Dassi's browser agent, in a one-turn driver that starts a browser of its own and emits claude's
+    # stream-json itself. `stop_grace`: the browser writes its sign-ins on its way out.
+    "dassi": {"providers": sorted(dassi_backend.PROVIDERS), "default_model": dassi_backend.DEFAULT_MODEL,
+              "normalize": _claude_passthrough, "stop_grace": True},
     # jcode's NDJSON is its OWN schema (src/cli/commands.rs emit_ndjson_event), including a `tokens`
     # event the turn has to ACCUMULATE because its own `done.usage` holds only the last request's.
     "jcode": {"providers": sorted(JCODE_PROVIDERS), "default_model": JCODE_DEFAULT_MODEL,
@@ -21437,7 +21447,9 @@ def _kill_capped(proc: subprocess.Popen, rec: dict) -> None:
 _GENERIC_STEP_BUDGET = {"codex", "dsh", "pi", "omp", "qwen", "gemini", "cline",
                         "opencode", "mimo", "kilo", "qoder",
                         # ViMax's loop has a ceiling of its own (50 rounds of tool calls) and takes no budget
-                        "vimax"}
+                        "vimax",
+                        # Dassi plans its own steps and takes no budget
+                        "dassi"}
 
 
 # ── a question for the person ends the turn (UHP Tasks §3.2, #476; every base and forms, UEP #944) ──────────────
@@ -21467,6 +21479,8 @@ _ASK_BUILTIN = frozenset({"realtime", "vimax"})
 # says (_start_turn), and the gateway reports them as not taking one. Every other base takes MCP servers through
 # its builder, and every builder's writer takes a stdio entry ({name, command, args}, the plugin launcher's shape).
 _CANNOT_ASK = {
+    "dassi": ("its standalone build takes no MCP server, so the question tool cannot reach it; Dassi asks in its answer, "
+              "and the next message goes on from there"),
     "qoder": ("its runtime is remote: only a Streamable HTTP server reaches it, and the question tool is a process "
               "on this box (qoder_driver drops a stdio server)"),
     "systemone": ("a decision function over the actions of its FIRST MCP server, its environment: a second server "
@@ -22009,7 +22023,9 @@ def _run_turn_proc(turn_id: str, cmd: list[str], env: dict, cwd: str, normalize,
             with _fs_as(_session_uid(cwd)):
                 _real_dir(launch_cwd)
             env["PWD"] = launch_cwd
-        proc = subprocess.Popen(argv, cwd=launch_cwd or cwd, env=env, text=True, bufsize=1,
+        # A name only this process reads (dassi: the bearer that finds the turn's route goes to its driver over stdin).
+        given = {k: v for k, v in env.items() if k not in dassi_backend.RUNNER_ONLY}
+        proc = subprocess.Popen(argv, cwd=launch_cwd or cwd, env=given, text=True, bufsize=1,
                                 # NOTHING a turn runs may wait on stdin. A CLI that takes its
                                 # prompt there reads the turn's prompt file (_prompt_handover),
                                 # which ends; every other one gets nothing, never the runner's
@@ -24370,11 +24386,12 @@ def capabilities(identifier: str = "") -> dict:
 #                 those are asked unless their whole row is off.
 #   opensquilla — `--permissions` picks a posture (restricted / bypass / full); there is no
 #                 per-tool deny list anywhere on its agent CLI.
+#   dassi       — its extension has no switch for a tool, and a script it writes can call every tool by name.
 # Qwen Code, Gemini CLI and Cline have one each in a settings file (_qwen_settings, _gemini_settings,
 # _cline_settings).
 # The gateway's catalog says the same thing per base (tool_enforcement "instruction" for exactly
 # these), and gateway/tests/test_tool_enforcement_parity.py holds the two together.
-_TOOLS_OFF_BY_REQUEST = frozenset({"codex", "hermes", "dsh", "opensquilla"})
+_TOOLS_OFF_BY_REQUEST = frozenset({"codex", "hermes", "dsh", "opensquilla", "dassi"})
 
 
 def _disabled_tools_note(backend: str, tools_disabled: list[str] | None) -> str:
@@ -24955,6 +24972,13 @@ def _start_turn(req: TurnReq, identifier: str = "") -> dict:
                                       # ask_user, built into the driver: no stdio server for this base
                                       input_requests=bool(req.input_requests),
                                       autonomous=bool(req.autonomous))
+        elif backend == "dassi":
+            model = model or dassi_backend.DEFAULT_MODEL
+            cmd = dassi_backend.build(req.provider, auth, model, req.prompt, cwd, env,
+                                      relay=lambda base, key: _hermes_relay_route(base, key, **dassi_backend.RELAY_FLAGS),
+                                      hand_over=lambda job: _prompt_handover(cwd, job, stdin="pipe"),
+                                      own_user=_session_uid(cwd) is not None or _SANDBOX_PER_SESSION,
+                                      resume_session_id=req.resume_session_id, agent_doc=agent_doc or "")
         elif backend == "jcode":
             model = model or JCODE_DEFAULT_MODEL
             cmd = _build_jcode(req.provider, auth, model, req.prompt, cwd, env,

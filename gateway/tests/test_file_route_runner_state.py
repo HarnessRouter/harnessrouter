@@ -9,7 +9,8 @@ import pytest
 from test_plugs_local import client, _req  # noqa: F401
 import app as gw
 
-STATE = [".harness/agent-subdir", ".harness/mcp.json", ".harness/home/.codex/config.toml", ".git/config", ".git/hooks/pre-commit",
+STATE = [".harness/dassi/conversation.json", ".harness/dassi/files.json", ".harness/dassi/profile/Default/Cookies",
+         ".harness/agent-subdir", ".harness/mcp.json", ".harness/home/.codex/config.toml", ".git/config", ".git/hooks/pre-commit",
          ".claude/settings.json", ".codex/config.toml", ".codex/auth.json", ".mcp.json", ".claude.json", ".credentials.json",
          ".gcp-sa.json", "workspace/.harness/mcp.json", "dir/.git/config", "dir/.mcp.json", "dir/.credentials.json", "dir/.gcp-sa.json",
          ".foo", ".foo/bar", "a/.b/c", ".env", ".env.example", ".gitignore"]

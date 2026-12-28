@@ -66,8 +66,9 @@ def _plugin_dimension_bases() -> str:
 # has no file tools, and its one shell tool (run_command) runs a command with no network, which this
 # dimension's fixture is not written for; its other tools are its MCP servers'. The vimax base is left
 # out as well: ViMax's shell tool is withheld on every turn, it reads no skills and has no MCP client,
-# so the fixture's script, skill and server have nothing to run on.
-EXCLUDED = {"systemone", "realtime", "vimax"}
+# so the fixture's script, skill and server have nothing to run on. The dassi base has no shell, no skills
+# and no MCP client either: it works in a browser tab.
+EXCLUDED = {"systemone", "realtime", "vimax", "dassi"}
 
 
 def _tool_ids(spec: dict) -> list:

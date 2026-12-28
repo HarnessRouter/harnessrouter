@@ -1,0 +1,47 @@
+{
+ "URLBlocklist": [
+  "file://*",
+  "chrome://*",
+  "chrome-untrusted://*",
+  "devtools://*",
+  "view-source:*",
+  "chrome-extension://*"
+ ],
+ "URLAllowlist": [
+  "chrome-extension://bjcngahpcjeililljmfegmlanlpgibdi"
+ ],
+ "NativeMessagingBlocklist": [
+  "*"
+ ],
+ "DownloadRestrictions": 3,
+ "PrintingEnabled": false,
+ "PasswordManagerEnabled": false,
+ "AutofillAddressEnabled": false,
+ "AutofillCreditCardEnabled": false,
+ "BrowserSignin": 0,
+ "SyncDisabled": true,
+ "RemoteDebuggingAllowed": false,
+ "IncognitoModeAvailability": 1,
+ "MetricsReportingEnabled": false,
+ "SearchSuggestEnabled": false,
+ "SafeBrowsingProtectionLevel": 0,
+ "BuiltInDnsClientEnabled": false,
+ "DnsOverHttpsMode": "off",
+ "DefaultNotificationsSetting": 2,
+ "DefaultGeolocationSetting": 2,
+ "AudioCaptureAllowed": false,
+ "VideoCaptureAllowed": false,
+ "ScreenCaptureAllowed": false,
+ "DefaultJavaScriptJitSetting": 2,
+ "JavaScriptJitAllowedForSites": [
+  "chrome-extension://bjcngahpcjeililljmfegmlanlpgibdi"
+ ],
+ "ExtensionSettings": {
+  "*": {
+   "runtime_blocked_hosts": [
+    "*://127.0.0.1",
+    "*://localhost"
+   ]
+  }
+ }
+}

@@ -37,6 +37,8 @@ DEFAULTS = {
     # fx, opt-in (2026-12-09): claude-sonnet-5.5 as well — _CHAT_BASE_DEFAULT, the default every
     # chat-completions base here starts on; no column has compared models on it yet.
     "fx": "claude-sonnet-5.5",
+    # Dassi, opt-in (2026-12-28): the same chat-completions default
+    "dassi": "claude-sonnet-5.5",
 }
 
 

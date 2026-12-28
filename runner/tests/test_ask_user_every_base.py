@@ -50,6 +50,12 @@ def start(tmp_path, monkeypatch):
     monkeypatch.setattr(server, "_run_turn_bg", fake_bg)
     monkeypatch.setattr(server, "_run_hermes_bg", lambda *a, **k: seen.__setitem__("launch", json.dumps(a, default=str)))
     monkeypatch.setattr(server, "_run_codex_appserver_bg", lambda *a, **k: None)
+    real_pipe = server._prompt_pipe
+
+    def pipe(cwd, text):        # a job handed over on a pipe is in no file and on no command line
+        seen["piped"] = text
+        return real_pipe(cwd, text)
+    monkeypatch.setattr(server, "_prompt_pipe", pipe)
     real_note = server._disabled_tools_note
 
     def note(backend, tools_disabled):
@@ -61,12 +67,13 @@ def start(tmp_path, monkeypatch):
         seen.clear()
         ws = tmp_path / f"ws-{backend}-{len(list(tmp_path.iterdir()))}"
         spec = server.BACKENDS[backend]
+        monkeypatch.setattr(server, "_SANDBOX_PER_SESSION", backend == "dassi")      # it starts only where a task has a user or a box of its own
         req = server.TurnReq(backend=backend, provider=(spec.get("providers") or ["openai"])[0], model="m",
                              prompt="hi", cwd=str(ws), auth=server.Auth(api_key="k", base_url="https://api.example/v1"),
                              **kw)
         out = server._start_turn(req, f"sess-{ws.name}")
         rec = server._turns.pop(out["turn_id"])
-        texts = [seen.get("launch") or ""]
+        texts = [seen.get("launch") or "", seen.get("piped") or ""]
         for p in ws.rglob("*"):
             if p.is_file() and not p.is_symlink():
                 try:
@@ -178,7 +185,7 @@ def test_every_own_question_tool_is_a_name_its_base_knows():
 
 def test_the_asking_bases_are_every_base_but_those_that_cannot():
     assert server._ASKING_BASES == set(server.BACKENDS) - set(server._CANNOT_ASK)
-    assert set(server._CANNOT_ASK) == {"qoder", "systemone", "jiuwenswarm", "qwen"}
+    assert set(server._CANNOT_ASK) == {"qoder", "systemone", "jiuwenswarm", "qwen", "dassi"}
     assert "jiuwenswarm" not in server._OWN_QUESTION_TOOLS, "its own is withheld on every turn without MCP"
 
 
