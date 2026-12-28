@@ -53,7 +53,7 @@ EXTENSION_ID = "bjcngahpcjeililljmfegmlanlpgibdi"      # from the `key` in its m
 ORIGIN = f"chrome-extension://{EXTENSION_ID}"
 HERE = "/proc/self/cwd"                                     # the browser's folder for temporary files, its own start folder: a socket's path ends at 107 characters, and a task's folder is longer
 BOOK_MAX = 32 << 20                                        # the saved conversation, as dassi_backend reads it
-TAB_S = 20                                               # seconds for the browser's first page
+FIRST_TAB_S, TAB_S = 10, 20                              # seconds for the first page, in the first browser and in the one after it: on one overloaded core it came within 6 s or never
 START = "start.invalid"                                    # the empty page the first tab opens with, answered by the proxy: a blank tab takes no command
 DIALS = "localhost:18790"                                # where the extension looks for its maker's command line tool
 PROTOCOL = 4                                             # @dassi_ai/cli 0.8.1, the version this build was released with
@@ -751,7 +751,7 @@ async def _run(job: dict) -> int:
     over, stuck, ends, blank = asyncio.ensure_future(ended.wait()), None, 0, False
     while ends < 2:                                                            # a browser with a step that never ends goes whole, and a new one takes over, once
         try:
-            return await _with_browser(dict(job), cwd, state, ended, over, stuck)
+            return await _with_browser({**job, "page_s": TAB_S if blank else FIRST_TAB_S}, cwd, state, ended, over, stuck)
         except Stuck as e:
             stuck, ends = e, ends + 1
         except NoPage:                                                         # so does one whose first page never came, once: the turn hasn't begun in it
@@ -850,10 +850,11 @@ async def _pages(bridge: Bridge) -> list[str]:
     return []
 
 
-async def _tab(bridge: Bridge) -> int:
+async def _tab(bridge: Bridge, wait: float | None = None) -> int:
     """The tab to work in: the one the browser started with, once its first page is there and answers. Until then it is blank, and a
     blank tab takes no command."""
-    until, said, tabs = time.monotonic() + TAB_S, "", []
+    wait = wait or TAB_S
+    until, said, tabs = time.monotonic() + wait, "", []
     while time.monotonic() < until:
         try:
             tabs = await bridge.call("list_tabs", {"all": True}, timeout=10)
@@ -869,7 +870,7 @@ async def _tab(bridge: Bridge) -> int:
                 except Failed as e:
                     said = f" {e}"
         await asyncio.sleep(.1)
-    print(f"dassi driver: no first page after {TAB_S} s, tabs: " + json.dumps([[(u := urlsplit(str(t.get("url") or ""))).scheme, u.hostname, str(t.get("status") or "")] for t in tabs]), file=sys.stderr, flush=True)
+    print(f"dassi driver: no first page after {wait} s, tabs: " + json.dumps([[(u := urlsplit(str(t.get("url") or ""))).scheme, u.hostname, str(t.get("status") or "")] for t in tabs]), file=sys.stderr, flush=True)
     raise NoPage(f"The browser's first page wasn't ready in time.{said}")
 
 
@@ -935,7 +936,7 @@ def _so_far(stuck: Stuck, room: int) -> str:
 
 async def _task(job: dict, bridge: Bridge, cwd: str, state: Path, running: list[str], stuck: Stuck | None = None) -> int:
     talk = stuck.talk if stuck else Conversation(state, str(job.get("resume") or ""))
-    tab = await _tab(bridge)
+    tab = await _tab(bridge, job.get("page_s"))
     await _own_values_gone(bridge, tab)
     await _page_files_only(bridge, tab)
     # Three characters a token: fewer than most text has, so the record never fills the window by itself.
