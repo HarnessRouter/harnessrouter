@@ -352,6 +352,7 @@ def test_what_the_browser_saves_is_taken_away_and_has_a_limit(tmp_path, monkeypa
     s.clear(); assert s.full and not list(s.at.iterdir())
     with pytest.raises(PermissionError): (s.at / "more.bin").write_text("z")
     s.clear(); assert s.at.stat().st_mode & 0o777 == 0o500; s.close(); assert not s.at.exists()
+    s.clear(); s.close()                                                       # gone already: nothing ends with it
 
 
 def test_a_new_browser_waits_until_none_of_the_old_is_left(monkeypatch):

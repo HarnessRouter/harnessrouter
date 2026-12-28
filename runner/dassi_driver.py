@@ -444,18 +444,20 @@ class Saved:
         self.at, self.full = Path(tempfile.mkdtemp(prefix="dassi-saved-", dir=SAVED_IN)), False      # 0700
 
     def clear(self) -> None:
-        self.at.chmod(0o700)
         here = []
-        for f in self.at.iterdir():
-            with contextlib.suppress(OSError):                                 # the browser gives it its last name just now
-                here.append((f, f.lstat()))
+        with contextlib.suppress(OSError):                                     # tidying never ends a person's turn
+            self.at.chmod(0o700)
+            for f in self.at.iterdir():
+                with contextlib.suppress(OSError):                             # the browser gives it its last name just now
+                    here.append((f, f.lstat()))
         self.full = self.full or sum(st.st_size for _, st in here) > SAVED_ALL
         for f, st in here:
             if self.full or time.time() - st.st_mtime > 10:
                 with contextlib.suppress(OSError):
                     f.unlink()
         if self.full:
-            self.at.chmod(0o500)
+            with contextlib.suppress(OSError):
+                self.at.chmod(0o500)
 
     def close(self) -> None:
         with contextlib.suppress(OSError):
