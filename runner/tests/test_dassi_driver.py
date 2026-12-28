@@ -185,6 +185,17 @@ def test_every_start_names_the_model_address_before_the_task(tmp_path, capsys, m
     names = [m for m, _ in asked]; assert names.index("standalone_configure") < names.index("run") and dict(asked)["standalone_configure"]["endpoint"] == "http://turn.example/r/v1"
 
 
+def test_the_driver_takes_up_only_a_plain_file_as_the_saved_conversation(tmp_path):
+    st, away = tmp_path / "st", tmp_path / "away.json"; st.mkdir(); mine = st / "conversation.json"
+    away.write_text(json.dumps({"id": "t-1", "said": [{"role": "user", "text": "planted"}]}))
+    mine.write_text(away.read_text()); assert d.Conversation(st, "t-1").said
+    mine.unlink(); mine.symlink_to(away); assert d.Conversation(st, "t-1").said == []
+    mine.unlink(); os.mkfifo(mine); assert d.Conversation(st, "t-1").said == []
+    c = d.Conversation(st, ""); c.ask("hello"); assert not mine.is_fifo() and d.Conversation(st, c.sid).said[0]["text"] == "hello"
+    mine.unlink(); mine.symlink_to(away); c.save(); assert not mine.is_symlink() and "planted" in away.read_text()
+    assert b.BOOK_MAX == d.BOOK_MAX
+
+
 def test_the_first_tab_is_taken_once_its_page_is_there_and_answers(monkeypatch):
     start, asked = f"http://{d.START}/", []
     looks = iter([[], [{"tabId": 7, "url": ""}], [{"tabId": 7, "url": "about:blank"}], [{"tabId": 1, "url": "chrome-extension://x/o.html"}, {"tabId": 7, "url": start}], [{"tabId": 7, "url": start}]])
@@ -199,7 +210,7 @@ def test_the_first_tab_is_taken_once_its_page_is_there_and_answers(monkeypatch):
     class Never:
         async def call(self, m, p=None, timeout=0): return [{"tabId": 7, "url": "about:blank"}]
     monkeypatch.setattr(d, "TAB_S", .3)
-    with pytest.raises(d.Failed, match="first page wasn't ready"): run(lambda: d._tab(Never()))
+    with pytest.raises(d.Failed, match="wasn't ready in time"): run(lambda: d._tab(Never()))
 
 
 @pytest.mark.parametrize("said", [{"details": {}}, d.Failed('{"code":-32000,"message":"Node not found"}')], ids=["it-took-the-file", "it-said-something-else"])
