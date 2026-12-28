@@ -10657,8 +10657,13 @@ class _HermesRelayHandler(http.server.BaseHTTPRequestHandler):
                     chunk = b"".join(out_lines)
                 _stream_fold(flags, call_usage, call_thinking, folded)   # on the route before the client has it
                 if chunk:
-                    self.wfile.write(f"{len(chunk):x}\r\n".encode() + chunk + b"\r\n")
-                    self.wfile.flush()
+                    try:
+                        self.wfile.write(f"{len(chunk):x}\r\n".encode() + chunk + b"\r\n")
+                        self.wfile.flush()
+                    except BrokenPipeError:
+                        # the agent has ended, stopped by a person for one: nobody is left to read the answer
+                        self.close_connection = True
+                        return
                 if time.monotonic() - last_event > HR_RELAY_UPSTREAM_TIMEOUT_S:
                     # No event for the whole of the relay's wait, only lines that keep the connection
                     # open: the same silence the socket's timeout reports, by another door.
