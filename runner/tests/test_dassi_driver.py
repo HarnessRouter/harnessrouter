@@ -364,8 +364,8 @@ def test_a_new_browser_waits_until_none_of_the_old_is_left(monkeypatch):
     with pytest.raises(d.Failed, match="couldn't be ended"): run(go)
 
 
-def _starts(tmp_path, monkeypatch, capsys, records, step_s=.25, silent=()):
-    """_run over stand-in browsers, one list of records a browser: (exit code, prompts sent, events, how many browsers ended)."""
+def _starts(tmp_path, monkeypatch, capsys, records, step_s=.25, silent=(), blank=(), mute=()):
+    """_run over stand-in browsers, one list of records a browser: (exit code, prompts sent, events, how many browsers ended). `blank`: the starts whose first page never comes, `mute`: those whose tabs can't be read."""
     sent, ended, left = [], [], iter(records)
     class Br:
         def __init__(self, rs): self.rs, self.last = iter(rs), None
@@ -374,6 +374,8 @@ def _starts(tmp_path, monkeypatch, capsys, records, step_s=.25, silent=()):
                 if "error" in closed(p): raise d.Failed(closed(p)["error"])
                 return closed(p)
             if m == "run": sent.append(p["prompt"])
+            if m == "list_tabs" and len(ended) in mute: raise d.Failed("The browser didn't answer within 10 seconds.")
+            if m == "list_tabs" and len(ended) in blank: return [{"tabId": 7, "url": "about:blank"}]
             if m in silent and sent and not ended: await asyncio.sleep(timeout or 65)
             if m == "task_result": self.last = next(self.rs, self.last); return self.last
             return {"status": {"cliProtocolVersion": d.PROTOCOL}, "list_tabs": [{"tabId": 7, "url": f"http://{d.START}/"}, {"tabId": 8, "url": "https://shop.example/p?q=1"}], "run": {"taskId": "t"}}.get(m, {})
@@ -385,6 +387,31 @@ def _starts(tmp_path, monkeypatch, capsys, records, step_s=.25, silent=()):
     monkeypatch.setattr(d, "browser_for", fake); monkeypatch.setattr(d, "STEP_S", step_s); d.POLL_S, d._OUT = .01, sys.stdout; st = tmp_path / ".harness/dassi"; st.mkdir(parents=True)
     rc = run(lambda: d._run({"cwd": str(tmp_path), "state": str(st), "prompt": "the request", "model": "m", "bearer": "x"}))
     return rc, sent, [json.loads(x) for x in capsys.readouterr().out.splitlines()], len(ended)
+
+
+def test_a_browser_whose_first_page_never_comes_is_started_again_once(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(d, "TAB_S", .2); done = [{"status": "completed", "answer": "Done."}]
+    rc, sent, ev, ended = _starts(tmp_path, monkeypatch, capsys, [[], done], blank=(0,))
+    assert rc == 0 and ended == 2 and sent == ["the request"] and ev[-1]["result"] == "Done." and len([e for e in ev if e.get("subtype") == "init"]) == 1
+    assert [m["text"] for m in json.loads((tmp_path / ".harness/dassi/conversation.json").read_text())["said"]] == ["the request", "Done."]
+    twice = tmp_path / "twice"; twice.mkdir()
+    with pytest.raises(d.Failed, match="first page wasn't ready in time"): _starts(twice, monkeypatch, capsys, [[], [], done], blank=(0, 1))
+    assert "no first page after" in (err := capsys.readouterr()).err and err.err.count("no first page") == 2 and not err.out          # two browsers, no third, and nothing of the turn was sent
+
+
+def test_a_browser_that_cannot_even_list_its_tabs_is_started_again_once(tmp_path, monkeypatch, capsys):
+    done = [{"status": "completed", "answer": "Done."}]
+    rc, sent, ev, ended = _starts(tmp_path, monkeypatch, capsys, [[], done], mute=(0,))
+    assert rc == 0 and ended == 2 and sent == ["the request"] and ev[-1]["result"] == "Done."
+    twice = tmp_path / "twice"; twice.mkdir()
+    with pytest.raises(d.Failed, match="didn't answer within 10 seconds"): _starts(twice, monkeypatch, capsys, [[], [], done], mute=(0, 1))
+    assert (said := capsys.readouterr()).err.count("the tabs can't be read") == 2 and not said.out
+
+
+def test_a_first_page_that_never_comes_and_a_step_that_never_ends_each_get_one_new_browser(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(d, "TAB_S", .2)
+    rc, sent, ev, ended = _starts(tmp_path, monkeypatch, capsys, [[OPEN], [], [{"status": "completed", "answer": "Done."}]], blank=(1,))
+    assert rc == 0 and ended == 3 and len(sent) == 2 and "codemode, didn't finish" in sent[1] and ev[-1]["result"] == "Done."
 
 
 OPEN = {"status": "running", "messages": [{"role": "user", "text": "p"}, CALL, {"role": "toolResult", "toolName": "browser_read", "text": "rows"}, {"role": "assistant", "text": "", "calls": [{"name": "codemode", "arguments": {"code": "while (1) {}"}}]}]}
