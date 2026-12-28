@@ -19,11 +19,12 @@ const mockList = {
   more: false, reading: false, paused: false, pending: [],
   older: () => {}, refresh: () => {}, callOver: () => {}, reconnect: () => {}, drop: () => {}, add: () => {},
 };
+const mockReload = jest.fn();
 jest.mock('@/components/hrui/setups', () => ({
   fromApp: () => false, isTest: () => false,
   useSetup: () => ({
     row: { h: { id: 'h1', name: 'My harness', source: '', createdAt: 1 }, binding: null },
-    cards: [], missing: false, failed: false, reload: () => {},
+    cards: [], missing: false, failed: false, reload: mockReload,
   }),
 }));
 jest.mock('@/components/hrui/setup/TaskRail', () => ({
@@ -49,7 +50,7 @@ jest.mock('@/components/hrui/setup/parts', () => ({
 }));
 jest.mock('@/components/hrui/setup/Publish', () => ({ channelOf: () => null, PublishPage: () => null }));
 // the open conversation: what it is handed, as each render hands it
-type Pg = { slot: { key: string; resume: string | null }; onBorn: (sid: string) => void };
+type Pg = { slot: { key: string; resume: string | null }; onBorn: (sid: string) => void; onCallOver: (sid: string) => void };
 const mockPg: { now: Pg | null } = { now: null };
 jest.mock('@/components/hrui/setup/Playground', () => ({ Playground: (p: Pg) => { mockPg.now = p; return null; } }));
 jest.mock('@/components/hrui/setup/SetupSettings', () => ({ SetupSettings: () => <div id="settings" /> }));
@@ -104,6 +105,20 @@ beforeEach(() => {
 });
 afterEach(() => { act(() => root.unmount()); el.remove(); });
 
+test('a call that is over: the harness is read again once its task no longer says running, and once only', async () => {
+  const was = mockList.byId;
+  const says = (status: string) => { mockList.byId = new Map([...CARDS, { ...card('call', 4000), status } as TraceCard].map((c) => [c.session_id, c])); };
+  says('running');
+  await rerender();
+  mockReload.mockClear();
+  await act(async () => { mockPg.now!.onCallOver('call'); });
+  await rerender();
+  expect(mockReload).not.toHaveBeenCalled();              // read now, it would still say running
+  says('completed');
+  await rerender(); await rerender();
+  mockList.byId = was;
+  expect(mockReload).toHaveBeenCalledTimes(1);
+});
 test('still in the new task: it is the open one, and in the address', async () => {
   const comes = await sent();
   await comes('born');
