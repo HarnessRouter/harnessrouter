@@ -28,9 +28,10 @@ def test_they_sit_with_astra_ahead_of_the_gpt_5_6_line_wherever_it_is_offered():
         models = cat["models"]
         if "gpt-5.6-sol" in models:
             i = models.index("gpt-5.6-sol")
-            assert models[i - 2:i] == ["gpt-6-sol", "gpt-6-luna"], base
+            here = [m for m in ("gpt-6-sol", "gpt-6-luna") if m not in gw._NOT_OFFERED.get(base, ())]      # dassi: gpt-6-luna failed twice there
+            assert models[i - len(here):i] == here, base
             if "gpt-6-astra" in models:
-                assert models.index("gpt-6-astra") == i - 3, base
+                assert models.index("gpt-6-astra") == i - len(here) - 1, base
         else:
             assert not (set(LINE) & set(models)), base
     o = gw._MODEL_ORDER
@@ -43,7 +44,7 @@ def test_only_astra_is_responses_only():
     assert not (set(LINE) & gw.RESPONSES_ONLY_MODELS)
     for base in gw.CHAT_ONLY_BACKENDS:
         if "gpt-5.6-sol" in gw._MODEL_CATALOG[base]["models"]:
-            assert set(LINE) <= set(gw._MODEL_CATALOG[base]["models"]), base
+            assert set(LINE) - gw._NOT_OFFERED.get(base, frozenset()) <= set(gw._MODEL_CATALOG[base]["models"]), base
 
 
 def test_they_see_images():

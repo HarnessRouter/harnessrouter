@@ -12,6 +12,7 @@ import tempfile
 import pytest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
+import dassi_backend  # noqa: E402
 from server import (BACKENDS, _TOOLS_OFF_BY_REQUEST, _agent_doc_path,  # noqa: E402
                     _disabled_tools_note, _write_agent_doc)
 
@@ -49,7 +50,7 @@ def test_every_request_only_base_is_a_backend():
     assert _TOOLS_OFF_BY_REQUEST <= set(BACKENDS)
 
 
-@pytest.mark.parametrize("backend", sorted(_TOOLS_OFF_BY_REQUEST))
+@pytest.mark.parametrize("backend", sorted(_TOOLS_OFF_BY_REQUEST - {"dassi"}))
 def test_the_request_lands_in_the_file_the_cli_reads(backend):
     """The doc is written where each CLI reads it (QWEN.md for qwen, GEMINI.md for gemini,
     AGENTS.md for cline and the rest); a request written anywhere else is never seen."""
@@ -57,3 +58,11 @@ def test_the_request_lands_in_the_file_the_cli_reads(backend):
     _write_agent_doc(d, backend, _disabled_tools_note(backend, OFF), [])
     text = _agent_doc_path(d, backend).read_text()
     assert "## Disabled tools" in text and "run_shell_command" in text
+
+
+def test_dassi_reads_no_file_and_gets_the_request_with_its_message(tmp_path):
+    note = _disabled_tools_note("dassi", OFF)
+    _write_agent_doc(str(tmp_path), "dassi", note, [])
+    assert not list(tmp_path.rglob("*.md"))
+    sent = dassi_backend.prompt_with(note, "Read the page.")
+    assert note in sent and sent.endswith("The request:\nRead the page.")

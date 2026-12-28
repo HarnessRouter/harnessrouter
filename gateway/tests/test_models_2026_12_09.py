@@ -26,7 +26,7 @@ NEW, SIB = "muse-ember-1.1", "muse-ember-1.0"
 # OpenRouter lists only meta/muse-ember-1.1:free (no paid id); TokenRouter's list names meta/muse-ember (1.0) only.
 SLUGS = {"vercel": "meta/muse-ember-1.1"}
 SHARED = "meta/muse-ember-1.1"
-BASES = 27   # muse-ember-1.0's: the bases that offer Muse Spark and Wonder, zcode, jiuwenswarm and fx among them
+BASES = 28   # muse-ember-1.0's: the bases that offer Muse Spark and Wonder, zcode, jiuwenswarm, fx and dassi among them
 
 BACK, BACK_SIB = "ling-3.2-flash", "ling-3.0-flash"
 BACK_SLUGS = {"openrouter": "inclusionai/ling-3.2-flash"}   # its only route, as before 2026-12-02
@@ -83,15 +83,15 @@ def test_openrouter_and_tokenrouter_hold_muse_ember_1_1_and_vercel_does_not():
 
 
 def test_muse_ember_1_1_sits_just_before_1_0_wherever_1_0_is_offered():
-    assert _bases(NEW) == _bases(SIB) and len(_bases(NEW)) == BASES
+    assert _bases(NEW) | {"dassi"} == _bases(SIB) and len(_bases(SIB)) == BASES      # 1.1 wasn't measured on dassi (no route on OpenRouter)
     for b in _bases(NEW):
         ms = gw._MODEL_CATALOG[b]["models"]
         assert ms.count(NEW) == 1 and ms.index(NEW) + 1 == ms.index(SIB), b
     o = list(gw._MODEL_ORDER)
     i = o.index("muse-spark-1.1")
     assert o[i:i + 5] == ["muse-spark-1.1", NEW, SIB, "muse-glimmer-1.5", "muse-glimmer-30b"]   # glimmer 1.5: 2026-12-19
-    for gone in gw._NOT_OFFERED.values():
-        assert (NEW in gone) == (SIB in gone)
+    for b, gone in gw._NOT_OFFERED.items():
+        assert (NEW in gone) == (SIB in gone or b == "dassi")
     for pair, refused in gw._CHANNEL_REFUSES.items():
         assert (NEW in refused) == (SIB in refused), pair
     assert {"zcode", "jiuwenswarm"} <= _bases(NEW)
@@ -99,7 +99,7 @@ def test_muse_ember_1_1_sits_just_before_1_0_wherever_1_0_is_offered():
 
 def test_the_console_lists_muse_ember_1_1_where_it_lists_1_0():
     ts = HARNESS_TS.read_text()
-    assert ts.count(f"'{NEW}', '{SIB}'") == ts.count(f"'{NEW}'") == ts.count(f"'{SIB}'") == BASES
+    assert ts.count(f"'{NEW}', '{SIB}'") == ts.count(f"'{NEW}'") == ts.count(f"'{SIB}'") - 1 == BASES - 1
 
 
 # ── ling-3.2-flash, back ───────────────────────────────────────────────────────────────────────
@@ -149,7 +149,7 @@ def test_hunyuan_4_preview_is_gone_everywhere():
 
 def test_its_replacement_stays_where_it_was():
     for m, slug in (("hunyuan-4", "tencent/hy4"), ("hunyuan-4-flash", "tencent/hy4-flash")):
-        assert len(_bases(m)) == 29, m   # 27 on 2026-12-09, + fx (2026-12-09), which takes kimi's list, and vimax, whose own column passed it
+        assert len(_bases(m)) == 30, m   # 27 on 2026-12-09, + fx (2026-12-09), which takes kimi's list, vimax, whose own column passed it, and dassi (2026-12-28)
         assert gw._vendor_models("openrouter")[m] == gw._vendor_models("vercel")[m] == slug, m
         assert m in gw._TOKENROUTER_NO_CHANNEL, m
     o = list(gw._MODEL_ORDER)

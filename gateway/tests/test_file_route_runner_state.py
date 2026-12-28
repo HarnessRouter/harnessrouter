@@ -9,7 +9,8 @@ import pytest
 from test_plugs_local import client, _req  # noqa: F401
 import app as gw
 
-STATE = [".harness/agent-subdir", ".harness/mcp.json", ".harness/home/.codex/config.toml", ".git/config", ".git/hooks/pre-commit",
+STATE = [".harness/dassi/conversation.json", ".harness/dassi/files.json", ".harness/dassi/profile/Default/Cookies",
+         ".harness/agent-subdir", ".harness/mcp.json", ".harness/home/.codex/config.toml", ".git/config", ".git/hooks/pre-commit",
          ".claude/settings.json", ".codex/config.toml", ".codex/auth.json", ".mcp.json", ".claude.json", ".credentials.json",
          ".gcp-sa.json", "workspace/.harness/mcp.json", "dir/.git/config", "dir/.mcp.json", "dir/.credentials.json", "dir/.gcp-sa.json",
          ".foo", ".foo/bar", "a/.b/c", ".env", ".env.example", ".gitignore"]
@@ -202,3 +203,48 @@ def test_an_old_turns_archive_leaves_a_dot_name_out_and_still_downloads(client, 
 def test_an_encoded_step_up_never_reaches_the_workspace(client, box, tail):  # noqa: F811
     r = _req(client, "GET", f"/v1/sessions/s1/files/{tail}")
     assert r.status_code == 404 and box == [], r.text
+
+
+def test_a_share_a_list_and_a_download_of_a_browser_task_hold_only_its_files(client, monkeypatch, tmp_path):  # noqa: F811
+    """A saved Dassi task has its browser's sign-ins and its conversation beside the files it made: a share link, the file list
+    and the archive of everything give the files alone."""
+    import io, tarfile, zipfile
+    kept = {f".harness/dassi/{p}": b"signed-in-as" for p in (
+        "conversation.json", "files.json", "profile/Default/Cookies", "profile/Default/Cookies-journal", "profile/Default/Preferences",
+        "profile/Default/Local Storage/leveldb/000003.log", "profile/Default/IndexedDB/https_teas.example_0.indexeddb.leveldb/1.log")}
+    saved = tmp_path / "saved.tgz"
+    with tarfile.open(saved, "w:gz") as t:
+        for name, data in {**kept, "teas.csv": b"tea,price\n"}.items():
+            m = tarfile.TarInfo("./" + name)
+            m.size, m.mtime = len(data), 1_790_000_000
+            t.addfile(m, io.BytesIO(data))
+
+    async def tar(sid):
+        return tarfile.open(saved, "r:gz")
+
+    async def nothing(*a, **k):
+        return {}
+
+    async def shared(token):
+        return "s1"
+
+    async def owned(request, sid):
+        return "org.x", {}
+    monkeypatch.setattr(gw, "_workspace_tar", tar)
+    monkeypatch.setattr(gw, "_app_writes_since", nothing)
+    monkeypatch.setattr(gw, "_share_sid", shared)
+    monkeypatch.setattr(gw, "_owned_session", owned)
+    monkeypatch.setattr(gw, "_WS_TAR_DIR", str(tmp_path))
+    gw._WS_FILES_CACHE.clear()
+    try:
+        assert [f["path"] for f in _req(client, "GET", "/share/t/files").json()["files"]] == ["teas.csv"]
+        listed = _req(client, "GET", "/v1/sessions/s1/files")
+        assert listed.status_code == 200 and "teas.csv" in listed.text and "dassi" not in listed.text, listed.text
+        whole = _req(client, "GET", "/v1/sessions/s1/files/archive")
+        assert zipfile.ZipFile(io.BytesIO(whole.content)).namelist() == ["teas.csv"]
+        assert _req(client, "GET", "/share/t/f/teas.csv").content == b"tea,price\n"
+        for path in kept:
+            r = _req(client, "GET", f"/share/t/f/{path}")
+            assert r.status_code == 404 and b"signed-in-as" not in r.content, path
+    finally:
+        gw._WS_FILES_CACHE.clear()

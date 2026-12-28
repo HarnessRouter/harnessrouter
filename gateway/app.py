@@ -1774,6 +1774,12 @@ _INTEGRATION_WIRING: dict[tuple[str, str], str] = {
     # rows they have. (#815 left out Azure, Anthropic and Google, reading the client as building the
     # address itself; the 0.46.0 matrix found a person whose only key is one of the three offered none
     # of its 67 models, 2026-12-15, and measures the three columns.)
+    # dassi speaks OpenAI chat completions to one base address (runner/dassi_backend.py), as vimax and fx do.
+    ("anthropic", "dassi"): "anthropic",       ("openai", "dassi"): "openai",
+    ("azure-foundry", "dassi"): "azure",       ("google", "dassi"): "openai-api",
+    ("openrouter", "dassi"): "openai-api",     ("custom", "dassi"): "openai-api",
+    ("tokenrouter", "dassi"): "tokenrouter",   ("vercel", "dassi"): "tokenrouter",
+    ("llmtr", "dassi"): "tokenrouter",         ("harnessrouter", "dassi"): "tokenrouter",
     ("anthropic", "vimax"): "anthropic",
     ("openai", "vimax"): "openai",
     ("azure-foundry", "vimax"): "azure",
@@ -6814,7 +6820,8 @@ UHP_CONFORMANCE_CLASS = "full"
 #   _OWN_QUESTION_TOOLS).
 # - realtime and vimax, as a tool built into their drivers (runner/realtime_driver.py, runner/vimax_tools.py).
 #   A voice call is told the harness's askUser too: there the question goes on the caller's screen (CallSpec.ask_user).
-# The four below cannot ask, so their harnesses ask in prose:
+# The five below cannot ask, so their harnesses ask in prose:
+# - dassi: its standalone build takes no MCP server.
 # - qoder: its runtime is remote and reaches only HTTP servers, never the runner's local one.
 # - systemone: it takes one MCP server, its environment, and ignores a second.
 # - jiuwenswarm: declaring any MCP server turns off its tool allow-list, so its own ask_user comes back
@@ -6825,7 +6832,7 @@ _INPUT_REQUEST_BASES = {
     "agentzero", "aider", "cheetahclaws", "claude", "cline", "codex", "dcode", "docker-agent", "dsh", "fast-agent",
     "fx", "gemini", "goose", "grok", "hermes", "jcode", "kilo", "kimi", "mimo", "minimax", "nanobot", "omp",
     "opencode", "openhands", "opensquilla", "pi", "realtime", "vibe", "vimax", "zcode", "zeroclaw"}
-_CANNOT_ASK = {"qoder", "systemone", "jiuwenswarm", "qwen"}
+_CANNOT_ASK = {"qoder", "systemone", "jiuwenswarm", "qwen", "dassi"}
 # How long a question's claim record lives (control_store.resp_set_pending_input): a question
 # stands until it is answered, voided by another turn, or expires by its own `expires_at`; a
 # claim older than this is decided by the response record alone.
@@ -8077,7 +8084,9 @@ _CUSTOM_FORMAT_BACKENDS = {
                # it, and the other two stay off these sets until a turn has run on one.
                "fx",
                # vimax: its client is the OpenAI SDK's chat.completions on a base address, and nothing else
-               "vimax"},
+               "vimax",
+               # dassi: the extension speaks chat completions only
+               "dassi"},
     "anthropic": {"claude", "opencode", "kilo", "pi", "dsh", "omp", "goose", "hermes", "openhands",
                   "mimo", "zcode"},
     # The OpenAI Responses API: codex and dcode use it natively; omp and pi can select it for a
@@ -12020,7 +12029,7 @@ _MODEL_CATALOG["mimo"] = {"default": "gpt-6.1-sol", "models": list(_MODEL_CATALO
 # person configured. Sonnet also reaches more of these bases' channels: TokenRouter refuses
 # gpt-6.2-sol with function tools on chat completions (_CHANNEL_REFUSES below) and serves Sonnet.
 for _b in ("jcode", "opensquilla", "nanobot", "zeroclaw",
-           "vibe", "docker-agent", "fast-agent", "dcode", "zcode", "jiuwenswarm", "fx"):
+           "vibe", "docker-agent", "fast-agent", "dcode", "zcode", "jiuwenswarm", "fx", "dassi"):
     # _CHAT_BASE_DEFAULT, but dcode, which drives the Responses API (see _GPT_6_1_DEFAULT below)
     _MODEL_CATALOG[_b] = {"default": "gpt-6.1-sol" if _b == "dcode" else _CHAT_BASE_DEFAULT,
                           "models": list(_MODEL_CATALOG["kimi"]["models"])}
@@ -12341,6 +12350,16 @@ _NOT_OFFERED: dict[str, frozenset[str]] = {
     # model writes is stripped) and all five passed on rc.9, so they stay: a product bug is fixed and re-measured,
     # never a reason to drop a model. step-3.7-flash asked which of two footer texts the tour meant (the tour's own
     # contradiction, since fixed in family-tour.mjs); it passed on rc.6 and rc.8 and is measured on the fixed tour.
+    # dassi: five turns a model in one conversation, OpenRouter, 0.47.0's candidates (2026-12-28). These six failed twice:
+    #   gpt-5.6-terra   asked after a recycle for the first message's word, answered another turn's
+    #   gpt-6-luna      answered beside the request, twice in one conversation
+    #   grok-4.3        said DONE with no file handed over
+    #   grok-4.6        declined to answer with a given word
+    #   llama-3.3-70b   writes its tool calls as prose
+    #   gemini-3.5-flash-lite   writes its tool calls as prose
+    # and OpenRouter has no route for step-5-preview and muse-ember-1.1, so they were not measured.
+    "dassi": frozenset({"gpt-5.6-terra", "gpt-6-luna", "grok-4.3", "grok-4.6", "llama-3.3-70b", "gemini-3.5-flash-lite",
+                        "step-5-preview", "muse-ember-1.1"}),
     "vimax": frozenset({"grok-4.6", "claude-fable-5-1", "claude-haiku-4.5", "nemotron-3-super", "gpt-5.4-mini",
                         "nemotron-3.5-lightning"}),
 }
@@ -12406,7 +12425,9 @@ CHAT_ONLY_BACKENDS = ("qwen", "cline", "goose", "kimi", "aider", "openhands", "m
                       # a Responses-API-only id would be a picker row that fails on send here too.
                       "fx",
                       # vimax: ViMax's client calls chat.completions and has no Responses path
-                      "vimax")
+                      "vimax",
+                      # dassi: the extension speaks chat completions only
+                      "dassi")
 _BARE_MODELS = {"", "claude", "codex", "anthropic", "bedrock", "openai", "hermes", "pi", "dsh", "deepseek", "omp"}
 # Models whose serving CHANNEL refuses image input outright. Measured, not assumed — probed
 # 2026-08-19 on the TokenRouter connection with a data-URI image in a user message:
@@ -12622,6 +12643,10 @@ for _p in ("tokenrouter", "openai", "openai-api", "azure-foundry", "azure"):
     _CHANNEL_REFUSES[(_p, "vimax")] = (_CHANNEL_REFUSES.get((_p, "vimax"), frozenset())
                                        | _SOL_PASSTHROUGH_REFUSED)
 _CHANNEL_REFUSES[("harnessrouter", "vimax")] = _HR_API_SOL_REFUSED
+# dassi sends its browser tools with every chat-completions request, so the same channels refuse the same ids.
+for _p in ("tokenrouter", "openai", "openai-api", "azure-foundry", "azure"):
+    _CHANNEL_REFUSES[(_p, "dassi")] = _CHANNEL_REFUSES.get((_p, "dassi"), frozenset()) | _SOL_PASSTHROUGH_REFUSED
+_CHANNEL_REFUSES[("harnessrouter", "dassi")] = _HR_API_SOL_REFUSED
 # TokenRouter's route for claude-fable-5-1 declines docker-agent's first turn before a word is written
 # (finish_reason content_filter, 3 of 3, 2026-10-25), while on the same route vibe passes with it and
 # docker-agent passes with claude-fable-5, claude-opus-5.5 and claude-sonnet-5.5, and docker-agent
@@ -26514,6 +26539,29 @@ _BASE_CATALOG: dict[str, dict] = {
         # was not launched from a kit or built by New setup with the media plugin chosen.
         "media": True,
     },
+    "dassi": {
+        "label": "Dassi", "backend": "dassi", "status": "ready",
+        "system_prompt": ("You work in a web browser. Open the pages the task needs, read them "
+                          "carefully, and say where each answer comes from. Ask before you send, buy "
+                          "or delete anything."),
+        # The names Dassi 0.118.1's own list gives (list_tools), the everyday ones: it has 46, and those for its own
+        # settings, its schedule, printing and the person's own scripts are no use in a task's browser.
+        "tools": [("navigate", "Open Page"), ("browser_read", "Read Page"), ("browser_find", "Find on Page"),
+                  ("browser_snapshot", "Page Outline"), ("browser_screenshot", "Screenshot"),
+                  ("element_interact", "Click and Fill"), ("mouse", "Mouse"), ("press", "Keys"),
+                  ("keyboard_type", "Type"), ("browser_eval", "Page Script"), ("cdp", "Browser Command"),
+                  ("tabs_create", "New Tab"), ("tabs_close", "Close Tab"), ("fetch_url", "Web Fetch"),
+                  ("network_requests", "Page Requests"), ("read", "File Read"), ("write", "File Write"),
+                  ("edit", "Edit"), ("sandbox_compute", "Compute"), ("pdf", "Save as PDF"),
+                  ("deliver_file", "Hand Over File")],
+        # "instruction": the extension has no switch for a tool. Leaving one out of the list the model is sent would not
+        # withhold it either, because its script tool (codemode) calls every tool by name. So the disabled set goes
+        # with the message as a request (runner/server.py _TOOLS_OFF_BY_REQUEST).
+        "tool_enforcement": "instruction",
+        # No environment and no skills: both are files for a shell, and this base has none.
+        "environments": False,
+        "skills": False,
+    },
     "opensquilla": {
         "label": "OpenSquilla", "backend": "opensquilla", "status": "ready",
         "system_prompt": ("You are OpenSquilla, an autonomous agent. You work on a real git "
@@ -30643,8 +30691,8 @@ class SetupBuildBody(BaseModel):
 # A base Auto never picks although it takes skills: qoder runs on its own remote runtime, which mounts
 # no environment and reads none of this instance's keys; realtime is a speech model with one shell
 # command at a time and no file tools, where Auto builds an agent that edits files; vimax makes films
-# and has no shell and no file editor, for the same reason.
-_SETUP_NOT_AUTO = frozenset({"qoder", "realtime", "vimax"})
+# and has no shell and no file editor, for the same reason; dassi works in a browser tab and has neither.
+_SETUP_NOT_AUTO = frozenset({"qoder", "realtime", "vimax", "dassi"})
 _SETUP_MEDIA_DECL = {"name": "media", "id": "mcp.media"}
 
 

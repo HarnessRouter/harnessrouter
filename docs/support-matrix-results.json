@@ -357549,5 +357549,2090 @@
   ],
   "substituted": [],
   "unlabelled": 0
+ },
+ "openrouter|dassi|gpt-6.2-sol": {
+  "provider": "openrouter",
+  "harness": "dassi",
+  "model": "gpt-6.2-sol",
+  "at": "2026-12-28T10:00:00Z",
+  "connection": "integration:OpenRouter",
+  "note": "all five turns on 0.47.0-rc.7",
+  "first": {
+   "ok": true
+  },
+  "followup": {
+   "ok": true
+  },
+  "switch": {
+   "ok": true,
+   "to": "claude-haiku-4.5"
+  },
+  "artifact": {
+   "ok": true
+  },
+  "recycle": {
+   "ok": true
+  }
+ },
+ "openrouter|dassi|gpt-6-sol": {
+  "provider": "openrouter",
+  "harness": "dassi",
+  "model": "gpt-6-sol",
+  "at": "2026-12-28T07:00:00Z",
+  "connection": "integration:OpenRouter",
+  "note": "artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4",
+  "first": {
+   "ok": true
+  },
+  "followup": {
+   "ok": true
+  },
+  "switch": {
+   "ok": true,
+   "to": "claude-haiku-4.5"
+  },
+  "artifact": {
+   "ok": true
+  },
+  "recycle": {
+   "ok": true
+  }
+ },
+ "openrouter|dassi|gpt-6.1-sol": {
+  "provider": "openrouter",
+  "harness": "dassi",
+  "model": "gpt-6.1-sol",
+  "at": "2026-12-28T07:00:00Z",
+  "connection": "integration:OpenRouter",
+  "note": "artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4",
+  "first": {
+   "ok": true
+  },
+  "followup": {
+   "ok": true
+  },
+  "switch": {
+   "ok": true,
+   "to": "claude-haiku-4.5"
+  },
+  "artifact": {
+   "ok": true
+  },
+  "recycle": {
+   "ok": true
+  }
+ },
+ "openrouter|dassi|gpt-5.6-terra": {
+  "provider": "openrouter",
+  "harness": "dassi",
+  "model": "gpt-5.6-terra",
+  "at": "2026-12-28T08:20:00Z",
+  "connection": "integration:OpenRouter",
+  "note": "0.47.0-rc.5; not offered",
+  "first": {
+   "ok": true
+  },
+  "followup": {
+   "ok": true
+  },
+  "switch": {
+   "ok": true,
+   "to": "claude-haiku-4.5"
+  },
+  "artifact": {
+   "ok": true
+  },
+  "recycle": {
+   "ok": false
+  }
+ },
+ "openrouter|dassi|gpt-6-luna": {
+  "provider": "openrouter",
+  "harness": "dassi",
+  "model": "gpt-6-luna",
+  "at": "2026-12-28T08:20:00Z",
+  "connection": "integration:OpenRouter",
+  "note": "0.47.0-rc.5; not offered",
+  "first": {
+   "ok": true
+  },
+  "followup": {
+   "ok": false
+  },
+  "switch": {
+   "ok": true,
+   "to": "claude-haiku-4.5"
+  },
+  "artifact": {
+   "ok": false
+  }
+ },
+ "openrouter|dassi|gpt-5.6-sol": {
+  "provider": "openrouter",
+  "harness": "dassi",
+  "model": "gpt-5.6-sol",
+  "at": "2026-12-28T07:00:00Z",
+  "connection": "integration:OpenRouter",
+  "note": "artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4",
+  "first": {
+   "ok": true
+  },
+  "followup": {
+   "ok": true
+  },
+  "switch": {
+   "ok": true,
+   "to": "claude-haiku-4.5"
+  },
+  "artifact": {
+   "ok": true
+  },
+  "recycle": {
+   "ok": true
+  }
+ },
+ "openrouter|dassi|gpt-5.6-luna": {
+  "provider": "openrouter",
+  "harness": "dassi",
+  "model": "gpt-5.6-luna",
+  "at": "2026-12-28T07:00:00Z",
+  "connection": "integration:OpenRouter",
+  "note": "artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4",
+  "first": {
+   "ok": true
+  },
+  "followup": {
+   "ok": true
+  },
+  "switch": {
+   "ok": true,
+   "to": "claude-haiku-4.5"
+  },
+  "artifact": {
+   "ok": true
+  },
+  "recycle": {
+   "ok": true
+  }
+ },
+ "openrouter|dassi|gpt-5.4-mini": {
+  "provider": "openrouter",
+  "harness": "dassi",
+  "model": "gpt-5.4-mini",
+  "at": "2026-12-28T08:20:00Z",
+  "connection": "integration:OpenRouter",
+  "note": "artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.5",
+  "first": {
+   "ok": true
+  },
+  "followup": {
+   "ok": true
+  },
+  "switch": {
+   "ok": true,
+   "to": "claude-haiku-4.5"
+  },
+  "artifact": {
+   "ok": true
+  },
+  "recycle": {
+   "ok": true
+  }
+ },
+ "openrouter|dassi|gpt-5.4": {
+  "provider": "openrouter",
+  "harness": "dassi",
+  "model": "gpt-5.4",
+  "at": "2026-12-28T07:00:00Z",
+  "connection": "integration:OpenRouter",
+  "note": "artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4",
+  "first": {
+   "ok": true
+  },
+  "followup": {
+   "ok": true
+  },
+  "switch": {
+   "ok": true,
+   "to": "claude-haiku-4.5"
+  },
+  "artifact": {
+   "ok": true
+  },
+  "recycle": {
+   "ok": true
+  }
+ },
+ "openrouter|dassi|gpt-5.2": {
+  "provider": "openrouter",
+  "harness": "dassi",
+  "model": "gpt-5.2",
+  "at": "2026-12-28T07:00:00Z",
+  "connection": "integration:OpenRouter",
+  "note": "artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4",
+  "first": {
+   "ok": true
+  },
+  "followup": {
+   "ok": true
+  },
+  "switch": {
+   "ok": true,
+   "to": "claude-haiku-4.5"
+  },
+  "artifact": {
+   "ok": true
+  },
+  "recycle": {
+   "ok": true
+  }
+ },
+ "openrouter|dassi|claude-fable-5-1": {
+  "provider": "openrouter",
+  "harness": "dassi",
+  "model": "claude-fable-5-1",
+  "at": "2026-12-28T07:00:00Z",
+  "connection": "integration:OpenRouter",
+  "note": "artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4",
+  "first": {
+   "ok": true
+  },
+  "followup": {
+   "ok": true
+  },
+  "switch": {
+   "ok": true,
+   "to": "claude-haiku-4.5"
+  },
+  "artifact": {
+   "ok": true
+  },
+  "recycle": {
+   "ok": true
+  }
+ },
+ "openrouter|dassi|claude-fable-5-2": {
+  "provider": "openrouter",
+  "harness": "dassi",
+  "model": "claude-fable-5-2",
+  "at": "2026-12-28T07:00:00Z",
+  "connection": "integration:OpenRouter",
+  "note": "artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4",
+  "first": {
+   "ok": true
+  },
+  "followup": {
+   "ok": true
+  },
+  "switch": {
+   "ok": true,
+   "to": "claude-haiku-4.5"
+  },
+  "artifact": {
+   "ok": true
+  },
+  "recycle": {
+   "ok": true
+  }
+ },
+ "openrouter|dassi|claude-opus-5.6": {
+  "provider": "openrouter",
+  "harness": "dassi",
+  "model": "claude-opus-5.6",
+  "at": "2026-12-28T07:00:00Z",
+  "connection": "integration:OpenRouter",
+  "note": "artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4",
+  "first": {
+   "ok": true
+  },
+  "followup": {
+   "ok": true
+  },
+  "switch": {
+   "ok": true,
+   "to": "claude-haiku-4.5"
+  },
+  "artifact": {
+   "ok": true
+  },
+  "recycle": {
+   "ok": true
+  }
+ },
+ "openrouter|dassi|claude-fable-5": {
+  "provider": "openrouter",
+  "harness": "dassi",
+  "model": "claude-fable-5",
+  "at": "2026-12-28T07:00:00Z",
+  "connection": "integration:OpenRouter",
+  "note": "artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4",
+  "first": {
+   "ok": true
+  },
+  "followup": {
+   "ok": true
+  },
+  "switch": {
+   "ok": true,
+   "to": "claude-haiku-4.5"
+  },
+  "artifact": {
+   "ok": true
+  },
+  "recycle": {
+   "ok": true
+  }
+ },
+ "openrouter|dassi|claude-opus-5.5": {
+  "provider": "openrouter",
+  "harness": "dassi",
+  "model": "claude-opus-5.5",
+  "at": "2026-12-28T07:00:00Z",
+  "connection": "integration:OpenRouter",
+  "note": "artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4",
+  "first": {
+   "ok": true
+  },
+  "followup": {
+   "ok": true
+  },
+  "switch": {
+   "ok": true,
+   "to": "claude-haiku-4.5"
+  },
+  "artifact": {
+   "ok": true
+  },
+  "recycle": {
+   "ok": true
+  }
+ },
+ "openrouter|dassi|claude-opus-5": {
+  "provider": "openrouter",
+  "harness": "dassi",
+  "model": "claude-opus-5",
+  "at": "2026-12-28T07:00:00Z",
+  "connection": "integration:OpenRouter",
+  "note": "artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4",
+  "first": {
+   "ok": true
+  },
+  "followup": {
+   "ok": true
+  },
+  "switch": {
+   "ok": true,
+   "to": "claude-haiku-4.5"
+  },
+  "artifact": {
+   "ok": true
+  },
+  "recycle": {
+   "ok": true
+  }
+ },
+ "openrouter|dassi|claude-sonnet-5.6": {
+  "provider": "openrouter",
+  "harness": "dassi",
+  "model": "claude-sonnet-5.6",
+  "at": "2026-12-28T07:00:00Z",
+  "connection": "integration:OpenRouter",
+  "note": "artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4",
+  "first": {
+   "ok": true
+  },
+  "followup": {
+   "ok": true
+  },
+  "switch": {
+   "ok": true,
+   "to": "claude-haiku-4.5"
+  },
+  "artifact": {
+   "ok": true
+  },
+  "recycle": {
+   "ok": true
+  }
+ },
+ "openrouter|dassi|claude-sonnet-5.5": {
+  "provider": "openrouter",
+  "harness": "dassi",
+  "model": "claude-sonnet-5.5",
+  "at": "2026-12-28T07:00:00Z",
+  "connection": "integration:OpenRouter",
+  "note": "artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4",
+  "first": {
+   "ok": true
+  },
+  "followup": {
+   "ok": true
+  },
+  "switch": {
+   "ok": true,
+   "to": "claude-haiku-4.5"
+  },
+  "artifact": {
+   "ok": true
+  },
+  "recycle": {
+   "ok": true
+  }
+ },
+ "openrouter|dassi|claude-opus-4.8": {
+  "provider": "openrouter",
+  "harness": "dassi",
+  "model": "claude-opus-4.8",
+  "at": "2026-12-28T07:00:00Z",
+  "connection": "integration:OpenRouter",
+  "note": "artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4",
+  "first": {
+   "ok": true
+  },
+  "followup": {
+   "ok": true
+  },
+  "switch": {
+   "ok": true,
+   "to": "claude-haiku-4.5"
+  },
+  "artifact": {
+   "ok": true
+  },
+  "recycle": {
+   "ok": true
+  }
+ },
+ "openrouter|dassi|claude-sonnet-5": {
+  "provider": "openrouter",
+  "harness": "dassi",
+  "model": "claude-sonnet-5",
+  "at": "2026-12-28T07:00:00Z",
+  "connection": "integration:OpenRouter",
+  "note": "artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4",
+  "first": {
+   "ok": true
+  },
+  "followup": {
+   "ok": true
+  },
+  "switch": {
+   "ok": true,
+   "to": "claude-haiku-4.5"
+  },
+  "artifact": {
+   "ok": true
+  },
+  "recycle": {
+   "ok": true
+  }
+ },
+ "openrouter|dassi|claude-opus-4.7": {
+  "provider": "openrouter",
+  "harness": "dassi",
+  "model": "claude-opus-4.7",
+  "at": "2026-12-28T07:00:00Z",
+  "connection": "integration:OpenRouter",
+  "note": "artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4",
+  "first": {
+   "ok": true
+  },
+  "followup": {
+   "ok": true
+  },
+  "switch": {
+   "ok": true,
+   "to": "claude-haiku-4.5"
+  },
+  "artifact": {
+   "ok": true
+  },
+  "recycle": {
+   "ok": true
+  }
+ },
+ "openrouter|dassi|claude-sonnet-4.6": {
+  "provider": "openrouter",
+  "harness": "dassi",
+  "model": "claude-sonnet-4.6",
+  "at": "2026-12-28T07:00:00Z",
+  "connection": "integration:OpenRouter",
+  "note": "artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4",
+  "first": {
+   "ok": true
+  },
+  "followup": {
+   "ok": true
+  },
+  "switch": {
+   "ok": true,
+   "to": "claude-haiku-4.5"
+  },
+  "artifact": {
+   "ok": true
+  },
+  "recycle": {
+   "ok": true
+  }
+ },
+ "openrouter|dassi|claude-haiku-5.5": {
+  "provider": "openrouter",
+  "harness": "dassi",
+  "model": "claude-haiku-5.5",
+  "at": "2026-12-28T07:00:00Z",
+  "connection": "integration:OpenRouter",
+  "note": "artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4",
+  "first": {
+   "ok": true
+  },
+  "followup": {
+   "ok": true
+  },
+  "switch": {
+   "ok": true,
+   "to": "claude-haiku-4.5"
+  },
+  "artifact": {
+   "ok": true
+  },
+  "recycle": {
+   "ok": true
+  }
+ },
+ "openrouter|dassi|gemini-helium": {
+  "provider": "openrouter",
+  "harness": "dassi",
+  "model": "gemini-helium",
+  "at": "2026-12-28T07:00:00Z",
+  "connection": "integration:OpenRouter",
+  "note": "artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4",
+  "first": {
+   "ok": true
+  },
+  "followup": {
+   "ok": true
+  },
+  "switch": {
+   "ok": true,
+   "to": "claude-haiku-4.5"
+  },
+  "artifact": {
+   "ok": true
+  },
+  "recycle": {
+   "ok": true
+  }
+ },
+ "openrouter|dassi|gemini-4-hydrogen": {
+  "provider": "openrouter",
+  "harness": "dassi",
+  "model": "gemini-4-hydrogen",
+  "at": "2026-12-28T07:00:00Z",
+  "connection": "integration:OpenRouter",
+  "note": "artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4",
+  "first": {
+   "ok": true
+  },
+  "followup": {
+   "ok": true
+  },
+  "switch": {
+   "ok": true,
+   "to": "claude-haiku-4.5"
+  },
+  "artifact": {
+   "ok": true
+  },
+  "recycle": {
+   "ok": true
+  }
+ },
+ "openrouter|dassi|gemini-4-neon": {
+  "provider": "openrouter",
+  "harness": "dassi",
+  "model": "gemini-4-neon",
+  "at": "2026-12-28T07:00:00Z",
+  "connection": "integration:OpenRouter",
+  "note": "artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4",
+  "first": {
+   "ok": true
+  },
+  "followup": {
+   "ok": true
+  },
+  "switch": {
+   "ok": true,
+   "to": "claude-haiku-4.5"
+  },
+  "artifact": {
+   "ok": true
+  },
+  "recycle": {
+   "ok": true
+  }
+ },
+ "openrouter|dassi|gemini-3.6-flash": {
+  "provider": "openrouter",
+  "harness": "dassi",
+  "model": "gemini-3.6-flash",
+  "at": "2026-12-28T07:00:00Z",
+  "connection": "integration:OpenRouter",
+  "note": "artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4",
+  "first": {
+   "ok": true
+  },
+  "followup": {
+   "ok": true
+  },
+  "switch": {
+   "ok": true,
+   "to": "claude-haiku-4.5"
+  },
+  "artifact": {
+   "ok": true
+  },
+  "recycle": {
+   "ok": true
+  }
+ },
+ "openrouter|dassi|gemini-3.7-flash": {
+  "provider": "openrouter",
+  "harness": "dassi",
+  "model": "gemini-3.7-flash",
+  "at": "2026-12-28T07:00:00Z",
+  "connection": "integration:OpenRouter",
+  "note": "artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4",
+  "first": {
+   "ok": true
+  },
+  "followup": {
+   "ok": true
+  },
+  "switch": {
+   "ok": true,
+   "to": "claude-haiku-4.5"
+  },
+  "artifact": {
+   "ok": true
+  },
+  "recycle": {
+   "ok": true
+  }
+ },
+ "openrouter|dassi|gemini-4-carbon": {
+  "provider": "openrouter",
+  "harness": "dassi",
+  "model": "gemini-4-carbon",
+  "at": "2026-12-28T07:00:00Z",
+  "connection": "integration:OpenRouter",
+  "note": "artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4",
+  "first": {
+   "ok": true
+  },
+  "followup": {
+   "ok": true
+  },
+  "switch": {
+   "ok": true,
+   "to": "claude-haiku-4.5"
+  },
+  "artifact": {
+   "ok": true
+  },
+  "recycle": {
+   "ok": true
+  }
+ },
+ "openrouter|dassi|gemini-3.5-flash-lite": {
+  "provider": "openrouter",
+  "harness": "dassi",
+  "model": "gemini-3.5-flash-lite",
+  "at": "2026-12-28T08:20:00Z",
+  "connection": "integration:OpenRouter",
+  "note": "artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.5; not offered",
+  "first": {
+   "ok": true
+  },
+  "followup": {
+   "ok": true
+  },
+  "switch": {
+   "ok": true,
+   "to": "claude-haiku-4.5"
+  },
+  "artifact": {
+   "ok": false
+  },
+  "recycle": {
+   "ok": true
+  }
+ },
+ "openrouter|dassi|gemini-3.5-flash": {
+  "provider": "openrouter",
+  "harness": "dassi",
+  "model": "gemini-3.5-flash",
+  "at": "2026-12-28T07:00:00Z",
+  "connection": "integration:OpenRouter",
+  "note": "artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4",
+  "first": {
+   "ok": true
+  },
+  "followup": {
+   "ok": true
+  },
+  "switch": {
+   "ok": true,
+   "to": "claude-haiku-4.5"
+  },
+  "artifact": {
+   "ok": true
+  },
+  "recycle": {
+   "ok": true
+  }
+ },
+ "openrouter|dassi|gemini-3.1-flash-lite": {
+  "provider": "openrouter",
+  "harness": "dassi",
+  "model": "gemini-3.1-flash-lite",
+  "at": "2026-12-28T07:00:00Z",
+  "connection": "integration:OpenRouter",
+  "note": "artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4",
+  "first": {
+   "ok": true
+  },
+  "followup": {
+   "ok": true
+  },
+  "switch": {
+   "ok": true,
+   "to": "claude-haiku-4.5"
+  },
+  "artifact": {
+   "ok": true
+  },
+  "recycle": {
+   "ok": true
+  }
+ },
+ "openrouter|dassi|gemini-3.1-pro-preview": {
+  "provider": "openrouter",
+  "harness": "dassi",
+  "model": "gemini-3.1-pro-preview",
+  "at": "2026-12-28T07:00:00Z",
+  "connection": "integration:OpenRouter",
+  "note": "artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4",
+  "first": {
+   "ok": true
+  },
+  "followup": {
+   "ok": true
+  },
+  "switch": {
+   "ok": true,
+   "to": "claude-haiku-4.5"
+  },
+  "artifact": {
+   "ok": true
+  },
+  "recycle": {
+   "ok": true
+  }
+ },
+ "openrouter|dassi|gemini-3-flash-preview": {
+  "provider": "openrouter",
+  "harness": "dassi",
+  "model": "gemini-3-flash-preview",
+  "at": "2026-12-28T07:00:00Z",
+  "connection": "integration:OpenRouter",
+  "note": "artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4",
+  "first": {
+   "ok": true
+  },
+  "followup": {
+   "ok": true
+  },
+  "switch": {
+   "ok": true,
+   "to": "claude-haiku-4.5"
+  },
+  "artifact": {
+   "ok": true
+  },
+  "recycle": {
+   "ok": true
+  }
+ },
+ "openrouter|dassi|grok-4.7": {
+  "provider": "openrouter",
+  "harness": "dassi",
+  "model": "grok-4.7",
+  "at": "2026-12-28T07:00:00Z",
+  "connection": "integration:OpenRouter",
+  "note": "artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4",
+  "first": {
+   "ok": true
+  },
+  "followup": {
+   "ok": true
+  },
+  "switch": {
+   "ok": true,
+   "to": "claude-haiku-4.5"
+  },
+  "artifact": {
+   "ok": true
+  },
+  "recycle": {
+   "ok": true
+  }
+ },
+ "openrouter|dassi|grok-4.5": {
+  "provider": "openrouter",
+  "harness": "dassi",
+  "model": "grok-4.5",
+  "at": "2026-12-28T07:00:00Z",
+  "connection": "integration:OpenRouter",
+  "note": "artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4",
+  "first": {
+   "ok": true
+  },
+  "followup": {
+   "ok": true
+  },
+  "switch": {
+   "ok": true,
+   "to": "claude-haiku-4.5"
+  },
+  "artifact": {
+   "ok": true
+  },
+  "recycle": {
+   "ok": true
+  }
+ },
+ "openrouter|dassi|grok-4.6": {
+  "provider": "openrouter",
+  "harness": "dassi",
+  "model": "grok-4.6",
+  "at": "2026-12-28T08:20:00Z",
+  "connection": "integration:OpenRouter",
+  "note": "0.47.0-rc.5; not offered",
+  "first": {
+   "ok": false
+  },
+  "followup": {
+   "ok": true
+  },
+  "switch": {
+   "ok": false,
+   "to": "claude-haiku-4.5"
+  },
+  "artifact": {
+   "ok": true
+  },
+  "recycle": {
+   "ok": true
+  }
+ },
+ "openrouter|dassi|muse-wonder-1.0": {
+  "provider": "openrouter",
+  "harness": "dassi",
+  "model": "muse-wonder-1.0",
+  "at": "2026-12-28T08:20:00Z",
+  "connection": "integration:OpenRouter",
+  "note": "artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.5",
+  "first": {
+   "ok": true
+  },
+  "followup": {
+   "ok": true
+  },
+  "switch": {
+   "ok": true,
+   "to": "claude-haiku-4.5"
+  },
+  "artifact": {
+   "ok": true
+  },
+  "recycle": {
+   "ok": true
+  }
+ },
+ "openrouter|dassi|muse-spark-1.3": {
+  "provider": "openrouter",
+  "harness": "dassi",
+  "model": "muse-spark-1.3",
+  "at": "2026-12-28T07:00:00Z",
+  "connection": "integration:OpenRouter",
+  "note": "artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4",
+  "first": {
+   "ok": true
+  },
+  "followup": {
+   "ok": true
+  },
+  "switch": {
+   "ok": true,
+   "to": "claude-haiku-4.5"
+  },
+  "artifact": {
+   "ok": true
+  },
+  "recycle": {
+   "ok": true
+  }
+ },
+ "openrouter|dassi|muse-spark-1.2": {
+  "provider": "openrouter",
+  "harness": "dassi",
+  "model": "muse-spark-1.2",
+  "at": "2026-12-28T07:00:00Z",
+  "connection": "integration:OpenRouter",
+  "note": "artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4",
+  "first": {
+   "ok": true
+  },
+  "followup": {
+   "ok": true
+  },
+  "switch": {
+   "ok": true,
+   "to": "claude-haiku-4.5"
+  },
+  "artifact": {
+   "ok": true
+  },
+  "recycle": {
+   "ok": true
+  }
+ },
+ "openrouter|dassi|muse-spark-1.1": {
+  "provider": "openrouter",
+  "harness": "dassi",
+  "model": "muse-spark-1.1",
+  "at": "2026-12-28T10:00:00Z",
+  "connection": "integration:OpenRouter",
+  "note": "all five turns on 0.47.0-rc.7",
+  "first": {
+   "ok": true
+  },
+  "followup": {
+   "ok": true
+  },
+  "switch": {
+   "ok": true,
+   "to": "claude-haiku-4.5"
+  },
+  "artifact": {
+   "ok": true
+  },
+  "recycle": {
+   "ok": true
+  }
+ },
+ "openrouter|dassi|muse-ember-1.0": {
+  "provider": "openrouter",
+  "harness": "dassi",
+  "model": "muse-ember-1.0",
+  "at": "2026-12-28T08:20:00Z",
+  "connection": "integration:OpenRouter",
+  "note": "artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.5",
+  "first": {
+   "ok": true
+  },
+  "followup": {
+   "ok": true
+  },
+  "switch": {
+   "ok": true,
+   "to": "claude-haiku-4.5"
+  },
+  "artifact": {
+   "ok": true
+  },
+  "recycle": {
+   "ok": true
+  }
+ },
+ "openrouter|dassi|muse-glimmer-1.5": {
+  "provider": "openrouter",
+  "harness": "dassi",
+  "model": "muse-glimmer-1.5",
+  "at": "2026-12-28T08:20:00Z",
+  "connection": "integration:OpenRouter",
+  "note": "artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.5",
+  "first": {
+   "ok": true
+  },
+  "followup": {
+   "ok": true
+  },
+  "switch": {
+   "ok": true,
+   "to": "claude-haiku-4.5"
+  },
+  "artifact": {
+   "ok": true
+  },
+  "recycle": {
+   "ok": true
+  }
+ },
+ "openrouter|dassi|muse-glimmer-30b": {
+  "provider": "openrouter",
+  "harness": "dassi",
+  "model": "muse-glimmer-30b",
+  "at": "2026-12-28T07:00:00Z",
+  "connection": "integration:OpenRouter",
+  "note": "artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4",
+  "first": {
+   "ok": true
+  },
+  "followup": {
+   "ok": true
+  },
+  "switch": {
+   "ok": true,
+   "to": "claude-haiku-4.5"
+  },
+  "artifact": {
+   "ok": true
+  },
+  "recycle": {
+   "ok": true
+  }
+ },
+ "openrouter|dassi|deepseek-v4.1-flash-1214": {
+  "provider": "openrouter",
+  "harness": "dassi",
+  "model": "deepseek-v4.1-flash-1214",
+  "at": "2026-12-28T07:00:00Z",
+  "connection": "integration:OpenRouter",
+  "note": "artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4",
+  "first": {
+   "ok": true
+  },
+  "followup": {
+   "ok": true
+  },
+  "switch": {
+   "ok": true,
+   "to": "claude-haiku-4.5"
+  },
+  "artifact": {
+   "ok": true
+  },
+  "recycle": {
+   "ok": true
+  }
+ },
+ "openrouter|dassi|grok-4.20": {
+  "provider": "openrouter",
+  "harness": "dassi",
+  "model": "grok-4.20",
+  "at": "2026-12-28T08:20:00Z",
+  "connection": "integration:OpenRouter",
+  "note": "artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.5",
+  "first": {
+   "ok": true
+  },
+  "followup": {
+   "ok": true
+  },
+  "switch": {
+   "ok": true,
+   "to": "claude-haiku-4.5"
+  },
+  "artifact": {
+   "ok": true
+  },
+  "recycle": {
+   "ok": true
+  }
+ },
+ "openrouter|dassi|deepseek-v4-pro": {
+  "provider": "openrouter",
+  "harness": "dassi",
+  "model": "deepseek-v4-pro",
+  "at": "2026-12-28T07:00:00Z",
+  "connection": "integration:OpenRouter",
+  "note": "artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4",
+  "first": {
+   "ok": true
+  },
+  "followup": {
+   "ok": true
+  },
+  "switch": {
+   "ok": true,
+   "to": "claude-haiku-4.5"
+  },
+  "artifact": {
+   "ok": true
+  },
+  "recycle": {
+   "ok": true
+  }
+ },
+ "openrouter|dassi|deepseek-v4-flash": {
+  "provider": "openrouter",
+  "harness": "dassi",
+  "model": "deepseek-v4-flash",
+  "at": "2026-12-28T07:00:00Z",
+  "connection": "integration:OpenRouter",
+  "note": "artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4",
+  "first": {
+   "ok": true
+  },
+  "followup": {
+   "ok": true
+  },
+  "switch": {
+   "ok": true,
+   "to": "claude-haiku-4.5"
+  },
+  "artifact": {
+   "ok": true
+  },
+  "recycle": {
+   "ok": true
+  }
+ },
+ "openrouter|dassi|kimi-k3.2-flash": {
+  "provider": "openrouter",
+  "harness": "dassi",
+  "model": "kimi-k3.2-flash",
+  "at": "2026-12-28T07:00:00Z",
+  "connection": "integration:OpenRouter",
+  "note": "artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4",
+  "first": {
+   "ok": true
+  },
+  "followup": {
+   "ok": true
+  },
+  "switch": {
+   "ok": true,
+   "to": "claude-haiku-4.5"
+  },
+  "artifact": {
+   "ok": true
+  },
+  "recycle": {
+   "ok": true
+  }
+ },
+ "openrouter|dassi|kimi-k3.1-pro": {
+  "provider": "openrouter",
+  "harness": "dassi",
+  "model": "kimi-k3.1-pro",
+  "at": "2026-12-28T07:00:00Z",
+  "connection": "integration:OpenRouter",
+  "note": "artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4",
+  "first": {
+   "ok": true
+  },
+  "followup": {
+   "ok": true
+  },
+  "switch": {
+   "ok": true,
+   "to": "claude-haiku-4.5"
+  },
+  "artifact": {
+   "ok": true
+  },
+  "recycle": {
+   "ok": true
+  }
+ },
+ "openrouter|dassi|grok-4.3": {
+  "provider": "openrouter",
+  "harness": "dassi",
+  "model": "grok-4.3",
+  "at": "2026-12-28T08:20:00Z",
+  "connection": "integration:OpenRouter",
+  "note": "0.47.0-rc.5; not offered",
+  "first": {
+   "ok": true
+  },
+  "followup": {
+   "ok": true
+  },
+  "switch": {
+   "ok": true,
+   "to": "claude-haiku-4.5"
+  },
+  "artifact": {
+   "ok": false
+  },
+  "recycle": {
+   "ok": true
+  }
+ },
+ "openrouter|dassi|kimi-k3": {
+  "provider": "openrouter",
+  "harness": "dassi",
+  "model": "kimi-k3",
+  "at": "2026-12-28T07:00:00Z",
+  "connection": "integration:OpenRouter",
+  "note": "artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4",
+  "first": {
+   "ok": true
+  },
+  "followup": {
+   "ok": true
+  },
+  "switch": {
+   "ok": true,
+   "to": "claude-haiku-4.5"
+  },
+  "artifact": {
+   "ok": true
+  },
+  "recycle": {
+   "ok": true
+  }
+ },
+ "openrouter|dassi|kimi-k2.7-code": {
+  "provider": "openrouter",
+  "harness": "dassi",
+  "model": "kimi-k2.7-code",
+  "at": "2026-12-28T07:00:00Z",
+  "connection": "integration:OpenRouter",
+  "note": "artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4",
+  "first": {
+   "ok": true
+  },
+  "followup": {
+   "ok": true
+  },
+  "switch": {
+   "ok": true,
+   "to": "claude-haiku-4.5"
+  },
+  "artifact": {
+   "ok": true
+  },
+  "recycle": {
+   "ok": true
+  }
+ },
+ "openrouter|dassi|qwen4-max": {
+  "provider": "openrouter",
+  "harness": "dassi",
+  "model": "qwen4-max",
+  "at": "2026-12-28T07:00:00Z",
+  "connection": "integration:OpenRouter",
+  "note": "artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4",
+  "first": {
+   "ok": true
+  },
+  "followup": {
+   "ok": true
+  },
+  "switch": {
+   "ok": true,
+   "to": "claude-haiku-4.5"
+  },
+  "artifact": {
+   "ok": true
+  },
+  "recycle": {
+   "ok": true
+  }
+ },
+ "openrouter|dassi|qwen3.8-max": {
+  "provider": "openrouter",
+  "harness": "dassi",
+  "model": "qwen3.8-max",
+  "at": "2026-12-28T07:00:00Z",
+  "connection": "integration:OpenRouter",
+  "note": "artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4",
+  "first": {
+   "ok": true
+  },
+  "followup": {
+   "ok": true
+  },
+  "switch": {
+   "ok": true,
+   "to": "claude-haiku-4.5"
+  },
+  "artifact": {
+   "ok": true
+  },
+  "recycle": {
+   "ok": true
+  }
+ },
+ "openrouter|dassi|qwen4-35b-a3b": {
+  "provider": "openrouter",
+  "harness": "dassi",
+  "model": "qwen4-35b-a3b",
+  "at": "2026-12-28T07:00:00Z",
+  "connection": "integration:OpenRouter",
+  "note": "artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4",
+  "first": {
+   "ok": true
+  },
+  "followup": {
+   "ok": true
+  },
+  "switch": {
+   "ok": true,
+   "to": "claude-haiku-4.5"
+  },
+  "artifact": {
+   "ok": true
+  },
+  "recycle": {
+   "ok": true
+  }
+ },
+ "openrouter|dassi|qwen3.8-2.4t-a95b": {
+  "provider": "openrouter",
+  "harness": "dassi",
+  "model": "qwen3.8-2.4t-a95b",
+  "at": "2026-12-28T07:00:00Z",
+  "connection": "integration:OpenRouter",
+  "note": "artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4",
+  "first": {
+   "ok": true
+  },
+  "followup": {
+   "ok": true
+  },
+  "switch": {
+   "ok": true,
+   "to": "claude-haiku-4.5"
+  },
+  "artifact": {
+   "ok": true
+  },
+  "recycle": {
+   "ok": true
+  }
+ },
+ "openrouter|dassi|qwen3.8-flash": {
+  "provider": "openrouter",
+  "harness": "dassi",
+  "model": "qwen3.8-flash",
+  "at": "2026-12-28T07:00:00Z",
+  "connection": "integration:OpenRouter",
+  "note": "artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4",
+  "first": {
+   "ok": true
+  },
+  "followup": {
+   "ok": true
+  },
+  "switch": {
+   "ok": true,
+   "to": "claude-haiku-4.5"
+  },
+  "artifact": {
+   "ok": true
+  },
+  "recycle": {
+   "ok": true
+  }
+ },
+ "openrouter|dassi|qwen3.8-omni-flash": {
+  "provider": "openrouter",
+  "harness": "dassi",
+  "model": "qwen3.8-omni-flash",
+  "at": "2026-12-28T07:00:00Z",
+  "connection": "integration:OpenRouter",
+  "note": "artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4",
+  "first": {
+   "ok": true
+  },
+  "followup": {
+   "ok": true
+  },
+  "switch": {
+   "ok": true,
+   "to": "claude-haiku-4.5"
+  },
+  "artifact": {
+   "ok": true
+  },
+  "recycle": {
+   "ok": true
+  }
+ },
+ "openrouter|dassi|qwen3.8-27b": {
+  "provider": "openrouter",
+  "harness": "dassi",
+  "model": "qwen3.8-27b",
+  "at": "2026-12-28T07:00:00Z",
+  "connection": "integration:OpenRouter",
+  "note": "artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4",
+  "first": {
+   "ok": true
+  },
+  "followup": {
+   "ok": true
+  },
+  "switch": {
+   "ok": true,
+   "to": "claude-haiku-4.5"
+  },
+  "artifact": {
+   "ok": true
+  },
+  "recycle": {
+   "ok": true
+  }
+ },
+ "openrouter|dassi|qwen3.7-max": {
+  "provider": "openrouter",
+  "harness": "dassi",
+  "model": "qwen3.7-max",
+  "at": "2026-12-28T07:00:00Z",
+  "connection": "integration:OpenRouter",
+  "note": "artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4",
+  "first": {
+   "ok": true
+  },
+  "followup": {
+   "ok": true
+  },
+  "switch": {
+   "ok": true,
+   "to": "claude-haiku-4.5"
+  },
+  "artifact": {
+   "ok": true
+  },
+  "recycle": {
+   "ok": true
+  }
+ },
+ "openrouter|dassi|qwen3.7-plus": {
+  "provider": "openrouter",
+  "harness": "dassi",
+  "model": "qwen3.7-plus",
+  "at": "2026-12-28T07:00:00Z",
+  "connection": "integration:OpenRouter",
+  "note": "artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4",
+  "first": {
+   "ok": true
+  },
+  "followup": {
+   "ok": true
+  },
+  "switch": {
+   "ok": true,
+   "to": "claude-haiku-4.5"
+  },
+  "artifact": {
+   "ok": true
+  },
+  "recycle": {
+   "ok": true
+  }
+ },
+ "openrouter|dassi|glm-5.3": {
+  "provider": "openrouter",
+  "harness": "dassi",
+  "model": "glm-5.3",
+  "at": "2026-12-28T07:00:00Z",
+  "connection": "integration:OpenRouter",
+  "note": "artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4",
+  "first": {
+   "ok": true
+  },
+  "followup": {
+   "ok": true
+  },
+  "switch": {
+   "ok": true,
+   "to": "claude-haiku-4.5"
+  },
+  "artifact": {
+   "ok": true
+  },
+  "recycle": {
+   "ok": true
+  }
+ },
+ "openrouter|dassi|glm-5.4": {
+  "provider": "openrouter",
+  "harness": "dassi",
+  "model": "glm-5.4",
+  "at": "2026-12-28T07:00:00Z",
+  "connection": "integration:OpenRouter",
+  "note": "artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4",
+  "first": {
+   "ok": true
+  },
+  "followup": {
+   "ok": true
+  },
+  "switch": {
+   "ok": true,
+   "to": "claude-haiku-4.5"
+  },
+  "artifact": {
+   "ok": true
+  },
+  "recycle": {
+   "ok": true
+  }
+ },
+ "openrouter|dassi|glm-5.3-flashx": {
+  "provider": "openrouter",
+  "harness": "dassi",
+  "model": "glm-5.3-flashx",
+  "at": "2026-12-28T07:00:00Z",
+  "connection": "integration:OpenRouter",
+  "note": "artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4",
+  "first": {
+   "ok": true
+  },
+  "followup": {
+   "ok": true
+  },
+  "switch": {
+   "ok": true,
+   "to": "claude-haiku-4.5"
+  },
+  "artifact": {
+   "ok": true
+  },
+  "recycle": {
+   "ok": true
+  }
+ },
+ "openrouter|dassi|glm-5.3-flash": {
+  "provider": "openrouter",
+  "harness": "dassi",
+  "model": "glm-5.3-flash",
+  "at": "2026-12-28T07:00:00Z",
+  "connection": "integration:OpenRouter",
+  "note": "artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4",
+  "first": {
+   "ok": true
+  },
+  "followup": {
+   "ok": true
+  },
+  "switch": {
+   "ok": true,
+   "to": "claude-haiku-4.5"
+  },
+  "artifact": {
+   "ok": true
+  },
+  "recycle": {
+   "ok": true
+  }
+ },
+ "openrouter|dassi|mistral-5-flash": {
+  "provider": "openrouter",
+  "harness": "dassi",
+  "model": "mistral-5-flash",
+  "at": "2026-12-28T07:00:00Z",
+  "connection": "integration:OpenRouter",
+  "note": "artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4",
+  "first": {
+   "ok": true
+  },
+  "followup": {
+   "ok": true
+  },
+  "switch": {
+   "ok": true,
+   "to": "claude-haiku-4.5"
+  },
+  "artifact": {
+   "ok": true
+  },
+  "recycle": {
+   "ok": true
+  }
+ },
+ "openrouter|dassi|mistral-5-nano": {
+  "provider": "openrouter",
+  "harness": "dassi",
+  "model": "mistral-5-nano",
+  "at": "2026-12-28T07:00:00Z",
+  "connection": "integration:OpenRouter",
+  "note": "artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4",
+  "first": {
+   "ok": true
+  },
+  "followup": {
+   "ok": true
+  },
+  "switch": {
+   "ok": true,
+   "to": "claude-haiku-4.5"
+  },
+  "artifact": {
+   "ok": true
+  },
+  "recycle": {
+   "ok": true
+  }
+ },
+ "openrouter|dassi|mistral-large-4": {
+  "provider": "openrouter",
+  "harness": "dassi",
+  "model": "mistral-large-4",
+  "at": "2026-12-28T07:00:00Z",
+  "connection": "integration:OpenRouter",
+  "note": "artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4",
+  "first": {
+   "ok": true
+  },
+  "followup": {
+   "ok": true
+  },
+  "switch": {
+   "ok": true,
+   "to": "claude-haiku-4.5"
+  },
+  "artifact": {
+   "ok": true
+  },
+  "recycle": {
+   "ok": true
+  }
+ },
+ "openrouter|dassi|mistral-medium-3.5": {
+  "provider": "openrouter",
+  "harness": "dassi",
+  "model": "mistral-medium-3.5",
+  "at": "2026-12-28T07:00:00Z",
+  "connection": "integration:OpenRouter",
+  "note": "artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4",
+  "first": {
+   "ok": true
+  },
+  "followup": {
+   "ok": true
+  },
+  "switch": {
+   "ok": true,
+   "to": "claude-haiku-4.5"
+  },
+  "artifact": {
+   "ok": true
+  },
+  "recycle": {
+   "ok": true
+  }
+ },
+ "openrouter|dassi|step-5": {
+  "provider": "openrouter",
+  "harness": "dassi",
+  "model": "step-5",
+  "at": "2026-12-28T07:00:00Z",
+  "connection": "integration:OpenRouter",
+  "note": "artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4",
+  "first": {
+   "ok": true
+  },
+  "followup": {
+   "ok": true
+  },
+  "switch": {
+   "ok": true,
+   "to": "claude-haiku-4.5"
+  },
+  "artifact": {
+   "ok": true
+  },
+  "recycle": {
+   "ok": true
+  }
+ },
+ "openrouter|dassi|hunyuan-4.1-flash": {
+  "provider": "openrouter",
+  "harness": "dassi",
+  "model": "hunyuan-4.1-flash",
+  "at": "2026-12-28T07:00:00Z",
+  "connection": "integration:OpenRouter",
+  "note": "artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4",
+  "first": {
+   "ok": true
+  },
+  "followup": {
+   "ok": true
+  },
+  "switch": {
+   "ok": true,
+   "to": "claude-haiku-4.5"
+  },
+  "artifact": {
+   "ok": true
+  },
+  "recycle": {
+   "ok": true
+  }
+ },
+ "openrouter|dassi|step-3.7-flash": {
+  "provider": "openrouter",
+  "harness": "dassi",
+  "model": "step-3.7-flash",
+  "at": "2026-12-28T07:00:00Z",
+  "connection": "integration:OpenRouter",
+  "note": "artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4",
+  "first": {
+   "ok": true
+  },
+  "followup": {
+   "ok": true
+  },
+  "switch": {
+   "ok": true,
+   "to": "claude-haiku-4.5"
+  },
+  "artifact": {
+   "ok": true
+  },
+  "recycle": {
+   "ok": true
+  }
+ },
+ "openrouter|dassi|hunyuan-4-flash": {
+  "provider": "openrouter",
+  "harness": "dassi",
+  "model": "hunyuan-4-flash",
+  "at": "2026-12-28T08:20:00Z",
+  "connection": "integration:OpenRouter",
+  "note": "artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.5",
+  "first": {
+   "ok": true
+  },
+  "followup": {
+   "ok": true
+  },
+  "switch": {
+   "ok": true,
+   "to": "claude-haiku-4.5"
+  },
+  "artifact": {
+   "ok": true
+  },
+  "recycle": {
+   "ok": true
+  }
+ },
+ "openrouter|dassi|nemotron-3.5-lightning": {
+  "provider": "openrouter",
+  "harness": "dassi",
+  "model": "nemotron-3.5-lightning",
+  "at": "2026-12-28T07:00:00Z",
+  "connection": "integration:OpenRouter",
+  "note": "artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4",
+  "first": {
+   "ok": true
+  },
+  "followup": {
+   "ok": true
+  },
+  "switch": {
+   "ok": true,
+   "to": "claude-haiku-4.5"
+  },
+  "artifact": {
+   "ok": true
+  },
+  "recycle": {
+   "ok": true
+  }
+ },
+ "openrouter|dassi|hunyuan-4": {
+  "provider": "openrouter",
+  "harness": "dassi",
+  "model": "hunyuan-4",
+  "at": "2026-12-28T08:20:00Z",
+  "connection": "integration:OpenRouter",
+  "note": "artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.5",
+  "first": {
+   "ok": true
+  },
+  "followup": {
+   "ok": true
+  },
+  "switch": {
+   "ok": true,
+   "to": "claude-haiku-4.5"
+  },
+  "artifact": {
+   "ok": true
+  },
+  "recycle": {
+   "ok": true
+  }
+ },
+ "openrouter|dassi|mimo-v2.6-pro": {
+  "provider": "openrouter",
+  "harness": "dassi",
+  "model": "mimo-v2.6-pro",
+  "at": "2026-12-28T07:00:00Z",
+  "connection": "integration:OpenRouter",
+  "note": "artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4",
+  "first": {
+   "ok": true
+  },
+  "followup": {
+   "ok": true
+  },
+  "switch": {
+   "ok": true,
+   "to": "claude-haiku-4.5"
+  },
+  "artifact": {
+   "ok": true
+  },
+  "recycle": {
+   "ok": true
+  }
+ },
+ "openrouter|dassi|mimo-v2.6-flash": {
+  "provider": "openrouter",
+  "harness": "dassi",
+  "model": "mimo-v2.6-flash",
+  "at": "2026-12-28T07:00:00Z",
+  "connection": "integration:OpenRouter",
+  "note": "artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4",
+  "first": {
+   "ok": true
+  },
+  "followup": {
+   "ok": true
+  },
+  "switch": {
+   "ok": true,
+   "to": "claude-haiku-4.5"
+  },
+  "artifact": {
+   "ok": true
+  },
+  "recycle": {
+   "ok": true
+  }
+ },
+ "openrouter|dassi|seed-2.1-turbo": {
+  "provider": "openrouter",
+  "harness": "dassi",
+  "model": "seed-2.1-turbo",
+  "at": "2026-12-28T07:00:00Z",
+  "connection": "integration:OpenRouter",
+  "note": "artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4",
+  "first": {
+   "ok": true
+  },
+  "followup": {
+   "ok": true
+  },
+  "switch": {
+   "ok": true,
+   "to": "claude-haiku-4.5"
+  },
+  "artifact": {
+   "ok": true
+  },
+  "recycle": {
+   "ok": true
+  }
+ },
+ "openrouter|dassi|nemotron-3-super": {
+  "provider": "openrouter",
+  "harness": "dassi",
+  "model": "nemotron-3-super",
+  "at": "2026-12-28T08:20:00Z",
+  "connection": "integration:OpenRouter",
+  "note": "artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.5",
+  "first": {
+   "ok": true
+  },
+  "followup": {
+   "ok": true
+  },
+  "switch": {
+   "ok": true,
+   "to": "claude-haiku-4.5"
+  },
+  "artifact": {
+   "ok": true
+  },
+  "recycle": {
+   "ok": true
+  }
+ },
+ "openrouter|dassi|seed-2.0-lite": {
+  "provider": "openrouter",
+  "harness": "dassi",
+  "model": "seed-2.0-lite",
+  "at": "2026-12-28T07:00:00Z",
+  "connection": "integration:OpenRouter",
+  "note": "artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4",
+  "first": {
+   "ok": true
+  },
+  "followup": {
+   "ok": true
+  },
+  "switch": {
+   "ok": true,
+   "to": "claude-haiku-4.5"
+  },
+  "artifact": {
+   "ok": true
+  },
+  "recycle": {
+   "ok": true
+  }
+ },
+ "openrouter|dassi|llama-3.3-70b": {
+  "provider": "openrouter",
+  "harness": "dassi",
+  "model": "llama-3.3-70b",
+  "at": "2026-12-28T08:20:00Z",
+  "connection": "integration:OpenRouter",
+  "note": "0.47.0-rc.5; not offered",
+  "first": {
+   "ok": true
+  },
+  "followup": {
+   "ok": false
+  },
+  "switch": {
+   "ok": true,
+   "to": "claude-haiku-4.5"
+  },
+  "artifact": {
+   "ok": false
+  },
+  "recycle": {
+   "ok": false
+  }
+ },
+ "openrouter|dassi|seed-2.0-mini": {
+  "provider": "openrouter",
+  "harness": "dassi",
+  "model": "seed-2.0-mini",
+  "at": "2026-12-28T08:20:00Z",
+  "connection": "integration:OpenRouter",
+  "note": "artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.5",
+  "first": {
+   "ok": true
+  },
+  "followup": {
+   "ok": true
+  },
+  "switch": {
+   "ok": true,
+   "to": "claude-haiku-4.5"
+  },
+  "artifact": {
+   "ok": true
+  },
+  "recycle": {
+   "ok": true
+  }
+ },
+ "openrouter|dassi|deepseek-v4.1-flash": {
+  "provider": "openrouter",
+  "harness": "dassi",
+  "model": "deepseek-v4.1-flash",
+  "at": "2026-12-28T10:00:00Z",
+  "connection": "integration:OpenRouter",
+  "note": "all five turns on 0.47.0-rc.7",
+  "first": {
+   "ok": true
+  },
+  "followup": {
+   "ok": true
+  },
+  "switch": {
+   "ok": true,
+   "to": "claude-haiku-4.5"
+  },
+  "artifact": {
+   "ok": true
+  },
+  "recycle": {
+   "ok": true
+  }
+ },
+ "openrouter|dassi|claude-haiku-4.5": {
+  "provider": "openrouter",
+  "harness": "dassi",
+  "model": "claude-haiku-4.5",
+  "at": "2026-12-28T10:00:00Z",
+  "connection": "integration:OpenRouter",
+  "note": "all five turns on 0.47.0-rc.7",
+  "first": {
+   "ok": true
+  },
+  "followup": {
+   "ok": true
+  },
+  "switch": {
+   "ok": true,
+   "to": "claude-haiku-4.5"
+  },
+  "artifact": {
+   "ok": true
+  },
+  "recycle": {
+   "ok": true
+  }
+ },
+ "openrouter|dassi|gpt-5.5": {
+  "provider": "openrouter",
+  "harness": "dassi",
+  "model": "gpt-5.5",
+  "at": "2026-12-28T10:00:00Z",
+  "connection": "integration:OpenRouter",
+  "note": "all five turns on 0.47.0-rc.7",
+  "first": {
+   "ok": true
+  },
+  "followup": {
+   "ok": true
+  },
+  "switch": {
+   "ok": true,
+   "to": "claude-haiku-4.5"
+  },
+  "artifact": {
+   "ok": true
+  },
+  "recycle": {
+   "ok": true
+  }
+ },
+ "openrouter|dassi|gemini-3.8-flash": {
+  "provider": "openrouter",
+  "harness": "dassi",
+  "model": "gemini-3.8-flash",
+  "at": "2026-12-28T10:00:00Z",
+  "connection": "integration:OpenRouter",
+  "note": "all five turns on 0.47.0-rc.7",
+  "first": {
+   "ok": true
+  },
+  "followup": {
+   "ok": true
+  },
+  "switch": {
+   "ok": true,
+   "to": "claude-haiku-4.5"
+  },
+  "artifact": {
+   "ok": true
+  },
+  "recycle": {
+   "ok": true
+  }
  }
 }
