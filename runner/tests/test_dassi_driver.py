@@ -119,7 +119,7 @@ def task(tmp_path, capsys, results, assets_data=b"", **job):
         def result(_):
             last[:] = [next(it, last[0] if last else None)]; return last[0]
         def part(q): c = assets_data[q["offset"]:q["offset"] + 5]; return {"data": base64.b64encode(c).decode(), "size": len(assets_data), "updatedAt": 1}
-        e = Ext(p.port, {"list_tabs": lambda _: [{"tabId": 1, "url": "chrome-extension://x/options.html"}, {"tabId": 7, "url": "about:blank"}] + [{"tabId": 9, "active": True, "url": "https://u:pw@teas.example/list?token=abc#x"}] * any(m == "open_tab" for m, _ in e.asked), "open_tab": {}, "tool_exec": closed, "run": {"taskId": "t-1"}, "task_result": result, "task_result_file": part})
+        e = Ext(p.port, {"list_tabs": lambda _: [{"tabId": 1, "url": "chrome-extension://x/options.html"}, {"tabId": 7, "url": f"http://{d.START}/"}] + [{"tabId": 9, "active": True, "url": "https://u:pw@teas.example/list?token=abc#x"}] * any(m == "open_tab" for m, _ in e.asked), "open_tab": {}, "tool_exec": closed, "run": {"taskId": "t-1"}, "task_result": result, "task_result_file": part})
         t = asyncio.ensure_future(e.go()); await br.ready; st = tmp_path / ".harness/dassi"; st.mkdir(parents=True, exist_ok=True)
         rc = await d._task({**{"prompt": "p", "model": "m"}, **job}, br, str(tmp_path), st, []); t.cancel(); return rc, e.asked
     d.POLL_S, d._OUT = .01, sys.stdout; rc, asked = run(go); return rc, asked, [json.loads(x) for x in capsys.readouterr().out.splitlines()]
@@ -133,10 +133,10 @@ def test_a_turn_streams_each_message_once_and_saves_its_file(tmp_path, capsys):
     blocks = [c for e in ev for c in (e.get("message") or {}).get("content", [])]
     assert rc == 0 and [c["type"] for c in blocks] == ["text", "tool_use", "tool_result", "text"] and blocks[1]["id"] == blocks[2]["tool_use_id"]
     # what Dassi's own page had stored is cleared before the task starts, and only that page's
-    assert asked[1][0] == "tool_exec" and asked[1][1]["toolParams"]["method"] == "Storage.clearDataForOrigin" and asked[1][1]["toolParams"]["params"] == {"origin": d.ORIGIN, "storageTypes": "local_storage"}
+    assert asked[2][0] == "tool_exec" and asked[2][1]["toolParams"]["method"] == "Storage.clearDataForOrigin" and asked[2][1]["toolParams"]["params"] == {"origin": d.ORIGIN, "storageTypes": "local_storage"}
     sid = ev[0]["session_id"]; assert sid.startswith("dassi-") and ev[-1]["result"] == "Saved." and not ev[-1]["is_error"] and (tmp_path / "teas.csv").read_bytes() == b"tea,price\n1\n"
-    assert asked[0][0] == "list_tabs" and [q["toolParams"]["method"] for _, q in asked[2:4]] == ["Runtime.evaluate", "DOM.setFileInputFiles"] and asked[3][1]["toolParams"]["params"]["objectId"] == "o1"
-    assert asked[4] == ("run", {"prompt": "p", "protocolVersion": 4, "tabId": 7}) and b.session_present(str(tmp_path), [], sid) and not b.session_present(str(tmp_path), [], "t-1")
+    assert asked[0][0] == "list_tabs" and [q["toolParams"]["method"] for _, q in asked[3:5]] == ["Runtime.evaluate", "DOM.setFileInputFiles"] and asked[4][1]["toolParams"]["params"]["objectId"] == "o1"
+    assert asked[5] == ("run", {"prompt": "p", "protocolVersion": 4, "tabId": 7}) and b.session_present(str(tmp_path), [], sid) and not b.session_present(str(tmp_path), [], "t-1")
 
 
 def test_a_follow_up_carries_what_was_said_as_a_record_and_opens_nothing_by_itself(tmp_path, capsys):
@@ -177,12 +177,40 @@ def test_every_start_names_the_model_address_before_the_task(tmp_path, capsys, m
                 a = closed(p)
                 if "error" in a: raise d.Failed(a["error"])
                 return a
-            return {"status": {"cliProtocolVersion": d.PROTOCOL}, "list_tabs": [{"tabId": 7, "url": "about:blank"}], "run": {"taskId": "t"}, "task_result": {"status": "completed", "answer": "ok"}}.get(m, {})
+            return {"status": {"cliProtocolVersion": d.PROTOCOL}, "list_tabs": [{"tabId": 7, "url": f"http://{d.START}/"}], "run": {"taskId": "t"}, "task_result": {"status": "completed", "answer": "ok"}}.get(m, {})
     @contextlib.asynccontextmanager
     async def fake(job, over=None): yield types.SimpleNamespace(model_url="http://turn.example/r/v1"), Br(), asyncio.get_running_loop().create_future()
     monkeypatch.setattr(d, "browser_for", fake); st = tmp_path / ".harness/dassi"; st.mkdir(parents=True); d.POLL_S, d._OUT = .01, sys.stdout
     assert run(lambda: d._run({"cwd": str(tmp_path), "state": str(st), "prompt": "p", "model": "m"})) == 0
     names = [m for m, _ in asked]; assert names.index("standalone_configure") < names.index("run") and dict(asked)["standalone_configure"]["endpoint"] == "http://turn.example/r/v1"
+
+
+def test_the_driver_takes_up_only_a_plain_file_as_the_saved_conversation(tmp_path):
+    st, away = tmp_path / "st", tmp_path / "away.json"; st.mkdir(); mine = st / "conversation.json"
+    away.write_text(json.dumps({"id": "t-1", "said": [{"role": "user", "text": "planted"}]}))
+    mine.write_text(away.read_text()); assert d.Conversation(st, "t-1").said
+    mine.unlink(); mine.symlink_to(away); assert d.Conversation(st, "t-1").said == []
+    mine.unlink(); os.mkfifo(mine); assert d.Conversation(st, "t-1").said == []
+    c = d.Conversation(st, ""); c.ask("hello"); assert not mine.is_fifo() and d.Conversation(st, c.sid).said[0]["text"] == "hello"
+    mine.unlink(); mine.symlink_to(away); c.save(); assert not mine.is_symlink() and "planted" in away.read_text()
+    assert b.BOOK_MAX == d.BOOK_MAX
+
+
+def test_the_first_tab_is_taken_once_its_page_is_there_and_answers(monkeypatch):
+    start, asked = f"http://{d.START}/", []
+    looks = iter([[], [{"tabId": 7, "url": ""}], [{"tabId": 7, "url": "about:blank"}], [{"tabId": 1, "url": "chrome-extension://x/o.html"}, {"tabId": 7, "url": start}], [{"tabId": 7, "url": start}]])
+    class Br:
+        async def call(self, m, p=None, timeout=0):
+            asked.append(m)
+            if m == "list_tabs": return next(looks)
+            assert p["tabId"] == 7
+            if asked.count("tool_exec") == 1: raise d.Failed("Cannot attach debugger to blank page")
+            return {"details": {}}
+    assert run(lambda: d._tab(Br())) == 7 and asked == ["list_tabs"] * 4 + ["tool_exec", "list_tabs", "tool_exec"]
+    class Never:
+        async def call(self, m, p=None, timeout=0): return [{"tabId": 7, "url": "about:blank"}]
+    monkeypatch.setattr(d, "TAB_S", .3)
+    with pytest.raises(d.Failed, match="wasn't ready in time"): run(lambda: d._tab(Never()))
 
 
 @pytest.mark.parametrize("said", [{"details": {}}, d.Failed('{"code":-32000,"message":"Node not found"}')], ids=["it-took-the-file", "it-said-something-else"])
