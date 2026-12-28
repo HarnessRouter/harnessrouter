@@ -390,13 +390,13 @@ def _starts(tmp_path, monkeypatch, capsys, records, step_s=.25, silent=(), blank
 
 
 def test_a_browser_whose_first_page_never_comes_is_started_again_once(tmp_path, monkeypatch, capsys):
-    monkeypatch.setattr(d, "TAB_S", .2); done = [{"status": "completed", "answer": "Done."}]
+    monkeypatch.setattr(d, "FIRST_TAB_S", .2); monkeypatch.setattr(d, "TAB_S", .4); done = [{"status": "completed", "answer": "Done."}]
     rc, sent, ev, ended = _starts(tmp_path, monkeypatch, capsys, [[], done], blank=(0,))
     assert rc == 0 and ended == 2 and sent == ["the request"] and ev[-1]["result"] == "Done." and len([e for e in ev if e.get("subtype") == "init"]) == 1
     assert [m["text"] for m in json.loads((tmp_path / ".harness/dassi/conversation.json").read_text())["said"]] == ["the request", "Done."]
     twice = tmp_path / "twice"; twice.mkdir()
     with pytest.raises(d.Failed, match="first page wasn't ready in time"): _starts(twice, monkeypatch, capsys, [[], [], done], blank=(0, 1))
-    assert "no first page after" in (err := capsys.readouterr()).err and err.err.count("no first page") == 2 and not err.out          # two browsers, no third, and nothing of the turn was sent
+    assert "no first page after" in (err := capsys.readouterr()).err and "after 0.2 s" in err.err and "after 0.4 s" in err.err and err.err.count("no first page") == 2 and not err.out          # two browsers, no third, and nothing of the turn was sent
 
 
 def test_a_browser_that_cannot_even_list_its_tabs_is_started_again_once(tmp_path, monkeypatch, capsys):
@@ -409,7 +409,7 @@ def test_a_browser_that_cannot_even_list_its_tabs_is_started_again_once(tmp_path
 
 
 def test_a_first_page_that_never_comes_and_a_step_that_never_ends_each_get_one_new_browser(tmp_path, monkeypatch, capsys):
-    monkeypatch.setattr(d, "TAB_S", .2)
+    monkeypatch.setattr(d, "FIRST_TAB_S", .2)
     rc, sent, ev, ended = _starts(tmp_path, monkeypatch, capsys, [[OPEN], [], [{"status": "completed", "answer": "Done."}]], blank=(1,))
     assert rc == 0 and ended == 3 and len(sent) == 2 and "codemode, didn't finish" in sent[1] and ev[-1]["result"] == "Done."
 
