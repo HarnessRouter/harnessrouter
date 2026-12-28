@@ -78,8 +78,8 @@ PROVIDERS = ("anthropic", "bedrock", "openai", "azure-foundry", "openrouter", "t
 # counts are one higher again (muse-ember-1.0 is not among vimax's).
 NOT_ON_VIMAX = {"mimo-v2.6-pro",                      # one run, its follow-up off the question: left out
                 "seed-2.0-lite", "seed-2.0-mini"}    # not among the candidates of its column
-BASES = {"gemini-4-neon": 30, "gemini-4-hydrogen": 30, "gemini-4-carbon": 30, "gpt-6.1-terra": 8,
-         "muse-ember-1.0": 27, "ling-3.2-flash": 2}   # every other new id: 29, or 28 where vimax does not offer it
+BASES = {"gemini-4-neon": 31, "gemini-4-hydrogen": 31, "gemini-4-carbon": 31, "gpt-6.1-terra": 8,
+         "muse-ember-1.0": 28, "ling-3.2-flash": 2}   # every other new id: 30, or 29 where vimax does not offer it
 
 # The release-day list prices as each vendor's own page gave them, per 1M tokens: (what the vendor says
 # of the model, the price, the page). There is no price table in this tree (billing reads the engine's);
@@ -159,6 +159,7 @@ DEFAULTS = {
     "systemone": "jev-latest", "qoder": "ultimate",
     "realtime": "gpt-realtime-2.1",  # the Realtime base (voice calls), its own speech model
     "vimax": "gpt-5.5",  # ViMax, still qualifying: ViMax's own default, one of the 68 its column passed
+    "dassi": "claude-sonnet-5.5",      # opt-in (2026-12-28), on the chat bases' shared default
     "zcode": "claude-sonnet-5.5",   # Z Code, opt-in: measured, never gpt-5.4 (Richard 2026-12-05)
     "jiuwenswarm": "claude-sonnet-5.5",    # 0.44.0: measured, never gpt-5.4
     # fx, opt-in (2026-12-09): claude-sonnet-5.5 as well — _CHAT_BASE_DEFAULT, the default every
@@ -208,8 +209,8 @@ def test_each_is_offered_where_its_sibling_reaches_and_nowhere_else():
             reach -= {"vimax"}       # vimax offers what its own column passed, not a sibling's reach
         assert _bases(m) == reach, (m, sorted(_bases(m) ^ reach))
         # the default reach: 26 bases on 2026-11-29, then zcode and jiuwenswarm (0.44.0) and
-        # fx (2026-12-09), each taking kimi's list, and vimax where its own column passed the id
-        assert len(_bases(m)) == BASES.get(m, 28 if m in NOT_ON_VIMAX else 29), (m, len(_bases(m)))
+        # fx (2026-12-09), each taking kimi's list, vimax where its own column passed the id, and dassi (2026-12-28)
+        assert len(_bases(m)) == BASES.get(m, 29 if m in NOT_ON_VIMAX else 30), (m, len(_bases(m)))
         assert not any(m in gone for gone in gw._NOT_OFFERED.values()), m
     # the vendor-locked and still-qualifying bases are left alone
     for base in ("claude", "systemone", "qoder"):

@@ -12350,6 +12350,15 @@ _NOT_OFFERED: dict[str, frozenset[str]] = {
     # model writes is stripped) and all five passed on rc.9, so they stay: a product bug is fixed and re-measured,
     # never a reason to drop a model. step-3.7-flash asked which of two footer texts the tour meant (the tour's own
     # contradiction, since fixed in family-tour.mjs); it passed on rc.6 and rc.8 and is measured on the fixed tour.
+    # dassi: five turns a model in one conversation, OpenRouter, 0.47.0's candidates (2026-12-28). These seven failed twice:
+    #   gpt-6.2-sol     handed the file over and said it wasn't delivered; the hand-over then reported so itself, fixed since
+    #   muse-spark-1.1  handed one file over again and again; measured before that fix too
+    #   gpt-5.6-terra   asked after a recycle for the first message's word, answered another turn's
+    #   gpt-6-luna      answered beside the request, twice in one conversation
+    #   grok-4.3        said DONE with no file handed over
+    #   grok-4.6        declined to answer with a given word
+    #   llama-3.3-70b   writes its tool calls as prose
+    "dassi": frozenset({"gpt-6.2-sol", "muse-spark-1.1", "gpt-5.6-terra", "gpt-6-luna", "grok-4.3", "grok-4.6", "llama-3.3-70b"}),
     "vimax": frozenset({"grok-4.6", "claude-fable-5-1", "claude-haiku-4.5", "nemotron-3-super", "gpt-5.4-mini",
                         "nemotron-3.5-lightning"}),
 }
