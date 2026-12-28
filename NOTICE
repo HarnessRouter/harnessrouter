@@ -148,6 +148,12 @@ run, by you, under their own licenses:
                               mark, ui/public/logos/jiuwenswarm.png, is that project's own app icon
                               (jiuwenswarm/channels/browser/frontend/icons/icon-128.png), unchanged
                               at 128 px, under the same license.
+  Dassi (dassi)               The standalone build is © Omnify Labs, under its own terms (the
+                              DASSI-STANDALONE-LICENSE in omnify-labs/dassi-sandbox), downloaded
+                              from its release page by version and checksum. Opt-in: installed only
+                              when HR_BACKENDS names it. The console's Dassi mark,
+                              ui/public/logos/dassi.png, is that project's own app icon as
+                              dassi.ai serves it (icon128.png), unchanged; it stays Omnify Labs'.
 
 Claude Code is distributed under Anthropic's terms and may not be redistributed inside a
 public image; hermes-agent's publisher declared no license before 0.19.0. Installing the
