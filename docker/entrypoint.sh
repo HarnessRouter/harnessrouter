@@ -499,13 +499,23 @@ INSTALLS_AT_ONCE=1
 # The installs that run, pid -> base, and a file for each in INSTALLS_DIR, which an install beside it can look at.
 declare -A INSTALL_PIDS=()
 INSTALLS_DIR="$(mktemp -d)"
+# install_ended <base>: its file goes. One that was killed (out of memory, say) couldn't say so and has left what was there before
+# it, unstamped: that goes too, as after an install that failed. What it had begun to write is its uid's, and iu_sweep's to remove.
+install_ended() {
+  if [ "$(cat "$INSTALLS_DIR/$1" 2>/dev/null)" != ended ] && [ ! -f "$STAMPS/$1" ]; then
+    rm -f -- "$(backend_bin "$1")"
+    starting_done "$1"
+    echo "[harnessrouter] WARN: the install of $1 was cut off before its end (this happens when the container runs out of memory) — it will not be available; the next start tries again"
+  fi
+  rm -f -- "$INSTALLS_DIR/$1"
+}
 # installs_below <n>: returns when fewer than <n> installs run. The shell's own list says which do; the waiting page is on it too.
 installs_below() {
   local p running
   while :; do
     running=" $(jobs -pr | tr '\n' ' ')"
     for p in "${!INSTALL_PIDS[@]}"; do
-      [[ "$running" == *" $p "* ]] || { rm -f -- "$INSTALLS_DIR/${INSTALL_PIDS[$p]}"; unset "INSTALL_PIDS[$p]"; }
+      [[ "$running" == *" $p "* ]] || { install_ended "${INSTALL_PIDS[$p]}"; unset "INSTALL_PIDS[$p]"; }
     done
     [ "${#INSTALL_PIDS[@]}" -ge "$1" ] || return 0
     sleep 0.2
@@ -535,7 +545,7 @@ apt_alone() {
 install_base() {
   installs_below "$INSTALLS_AT_ONCE"
   : > "$INSTALLS_DIR/$1"
-  ( install_now "$@" || true ) &
+  ( install_now "$@" || true; echo ended > "$INSTALLS_DIR/$1" ) &
   INSTALL_PIDS[$!]="$1"
 }
 # install_now <base> <label> <command…>: replace whatever the volume holds with <command>'s install,

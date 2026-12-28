@@ -67,7 +67,7 @@ def test_every_base_has_an_install_uid_of_its_own_below_the_sessions():
 
 
 def test_every_install_goes_through_its_uid_and_drops_everything():
-    assert '( install_now "$@" || true ) &' in _func("install_base") and EP.count("install_now \"$@\"") == 1
+    assert '( install_now "$@" || true; echo ended > "$INSTALLS_DIR/$1" ) &' in _func("install_base") and EP.count("install_now \"$@\"") == 1
     assert 'try_install "$ib_label" install_as_uid "$ib_base" "$@"' in _func("install_now")
     iu = _func("iu")
     assert "setpriv --reuid=\"$IU_UID\" --regid=\"$IU_UID\" --clear-groups --no-new-privs" in iu

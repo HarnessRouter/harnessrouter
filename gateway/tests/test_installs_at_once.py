@@ -5,7 +5,7 @@ import re
 import pytest
 from test_first_start_page import EP, _bash4, _fn
 
-FNS = "\n".join(_fn(n) for n in ("starting_note", "starting_now", "starting_done", "installs_below", "install_base", "install_now", "try_install", "current", "after_earlier_commands", "apt_alone"))
+FNS = "\n".join(_fn(n) for n in ("starting_note", "starting_now", "starting_done", "install_ended", "installs_below", "install_base", "install_now", "try_install", "current", "after_earlier_commands", "apt_alone"))
 SETUP = """set -euo pipefail
 T={t}; STAMPS=$T/stamps; STARTING_DIR=""; INSTALL_CURL_HOME=""; INSTALLS_AT_ONCE={n}
 declare -A STAMP_WANT=() INSTALL_PIDS=(); INSTALLS_DIR=$T/runs; mkdir $T/runs
@@ -32,6 +32,7 @@ def test_so_many_run_at_once_and_a_failed_one_stops_nobody(tmp_path, n):
     r = _bash4(SETUP.format(t=tmp_path, n=n) + FNS + GO)
     assert r.returncode == 0, r.stderr
     out = r.stdout
+    assert "cut off" not in out                         # b failed and said why itself
     assert "a=v1 b=none c=v1 d=v1 e=v1" in out and "the page is still up" in out and "a is current" in out
     assert int(re.search(r"at once (\d+)", out)[1]) == n
     assert "WARN: could not install Agent b — it will not be available:\n[harnessrouter]   no network for b\n" in out
@@ -96,20 +97,24 @@ echo "both is $(cat $TOOLS/bin/both)'s, left $(ls $INSTALLS_DIR | wc -l | tr -d 
         assert r.stdout.index("could not install Quick") < r.stdout.index("Venv is installed")
 
 
-@pytest.mark.parametrize("earlier, limit, least, most", [("kill -9 $(ps -o ppid= -p $BASHPID) $BASHPID", 900, 0, 3), ("sleep 5", 2, 2, 4)],
+@pytest.mark.parametrize("earlier, limit, least, most", [("kill -9 $(ps -o ppid= -p $BASHPID) $BASHPID", 900, 0, 3), ("sleep 5; false", 2, 2, 4)],
                          ids=["it-was-killed", "it-hangs"])
 def test_an_earlier_one_that_never_tidies_up_holds_nobody(tmp_path, earlier, limit, least, most):
     go = """
-TOOLS=$T/tools; mkdir -p $TOOLS/bin; backend_bin() { echo $TOOLS/bin/$1; }
+TOOLS=$T/tools; mkdir -p $TOOLS/bin $STAMPS $T/page/now; STARTING_DIR=$T/page; backend_bin() { echo $TOOLS/bin/$1; }
+echo older > $TOOLS/bin/first; chmod 755 $TOOLS/bin/first; echo v0 > $STAMPS/first      # an earlier version of it is on the volume
 first() { sleep 0.5; EARLIER; }
 npm() { after_earlier_commands; echo "$SECONDS" > $T/linked; : > $TOOLS/bin/$1; chmod 755 $TOOLS/bin/$1; }
 current first v1 || install_base first First first
 current later v1 || install_base later Later npm later
-installs_below 1; echo "linked after $(cat $T/linked), left $(ls $INSTALLS_DIR | wc -l | tr -d ' ')"
+installs_below 1; [ ! -e $TOOLS/bin/first ] || echo "first is still there"; [ -z "$(ls $T/page/now)" ] || echo "the page still names one"
+echo "linked after $(cat $T/linked), left $(ls $INSTALLS_DIR | wc -l | tr -d ' ')"
 """.replace("EARLIER", earlier)
     assert FNS.count("SECONDS + 900") == 1
     r = _bash4(SETUP.format(t=tmp_path, n=3) + FNS.replace("SECONDS + 900", f"SECONDS + {limit}") + go)
     said = re.search(r"linked after (\d+), left 0", r.stdout)
+    assert ("WARN: the install of first was cut off before its end" in r.stdout) == ("kill" in earlier), r.stdout
+    assert "still" not in r.stdout and "install of later was cut off" not in r.stdout
     assert r.returncode == 0 and "Later is installed" in r.stdout and said and least <= int(said[1]) <= most, (r.stdout, r.stderr)
 
 
