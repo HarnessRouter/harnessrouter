@@ -480,9 +480,12 @@ current() {
 # How many: three, fewer with fewer cores, and one for each 1.5 GB of memory this container has free.
 # HR_INSTALLS_AT_ONCE=1 is one after another.
 installs_at_once() {
-  local n=3 cores mem limit used
+  local n=3 cores mem limit used quota period
   if [[ "${HR_INSTALLS_AT_ONCE:-}" =~ ^[1-9]$ ]]; then echo "$HR_INSTALLS_AT_ONCE"; return 0; fi
   cores="$(nproc 2>/dev/null)" || cores=1
+  # nproc doesn't know a container's own limit (docker run --cpus)
+  if read -r quota period 2>/dev/null < /sys/fs/cgroup/cpu.max && [[ "$quota" =~ ^[0-9]+$ && "$period" =~ ^[1-9][0-9]*$ ]] \
+    && [ $((quota / period)) -lt "$cores" ]; then cores=$((quota / period)); fi
   mem="$(awk '/^MemAvailable:/ { print int($2 / 1024) }' /proc/meminfo 2>/dev/null)" || mem=0
   limit="$(cat /sys/fs/cgroup/memory.max 2>/dev/null)" || limit=""
   used="$(cat /sys/fs/cgroup/memory.current 2>/dev/null)" || used=0
@@ -493,25 +496,44 @@ installs_at_once() {
   echo "$n"
 }
 INSTALLS_AT_ONCE=1
+# The installs that run, pid -> base, and a file for each in INSTALLS_DIR, which an install beside it can look at.
 declare -A INSTALL_PIDS=()
-# installs_below <n>: returns when fewer than <n> installs run. By their pids: the waiting page is this shell's child too.
+INSTALLS_DIR="$(mktemp -d)"
+# installs_below <n>: returns when fewer than <n> installs run. The shell's own list says which do; the waiting page is on it too.
 installs_below() {
-  local p
+  local p running
   while :; do
+    running=" $(jobs -pr | tr '\n' ' ')"
     for p in "${!INSTALL_PIDS[@]}"; do
-      kill -0 "$p" 2>/dev/null || { wait "$p" 2>/dev/null || true; unset "INSTALL_PIDS[$p]"; }
+      [[ "$running" == *" $p "* ]] || { rm -f -- "$INSTALLS_DIR/${INSTALL_PIDS[$p]}"; unset "INSTALL_PIDS[$p]"; }
     done
     [ "${#INSTALL_PIDS[@]}" -ge "$1" ] || return 0
     sleep 0.2
   done
 }
+# after_earlier_commands: returns when every install that began before this one and puts a command into $TOOLS/bin has ended.
+# Two bases can want one name there, and the one that comes first in install_backends has it, however fast the other was.
+# INSTALL_PIDS is this subshell's copy, from when it began, so it only ever waits for earlier ones.
+after_earlier_commands() {
+  local b
+  for b in "${INSTALL_PIDS[@]}"; do
+    case "$(backend_bin "$b")" in "$TOOLS/bin/"*) while [ -e "$INSTALLS_DIR/$b" ]; do sleep 0.2; done ;; esac
+  done
+}
 # apt_alone <command…>: apt and dpkg hold a lock of their own and fail while another holds it, so whoever needs them waits here.
-apt_alone() { ( flock 9 && "$@" ) 9>/run/harnessrouter-apt.lock; }
+# The lock is not handed on: a program a package starts would keep it.
+apt_alone() {
+  (
+    flock -w 900 9 || { echo "[harnessrouter]   WARNING: another install has used apt for 15 minutes; this one doesn't wait any longer"; exit 1; }
+    "$@" 9>&-
+  ) 9>/run/harnessrouter-apt.lock
+}
 # install_base <base> <label> <command…>: install_now beside the others that run. A failed one says so itself and stops nobody.
 install_base() {
   installs_below "$INSTALLS_AT_ONCE"
+  : > "$INSTALLS_DIR/$1"
   ( install_now "$@" || true ) &
-  INSTALL_PIDS[$!]=1
+  INSTALL_PIDS[$!]="$1"
 }
 # install_now <base> <label> <command…>: replace whatever the volume holds with <command>'s install,
 # and stamp it only once that succeeded and left the executable. The old stamp goes first, so an
@@ -2379,7 +2401,7 @@ npm_locked() {
   if [ $# -gt 0 ]; then
     ( cd "$nl_dir" && iu npm rebuild --foreground-scripts "$@" ) || { iu_drop "$nl_dir"; return 1; }
   fi
-  iu_give "$nl_dir" && npm_link_bins "$nl_name" "$nl_dir" || { iu_drop "$nl_dir"; return 1; }
+  iu_give "$nl_dir" && after_earlier_commands && npm_link_bins "$nl_name" "$nl_dir" || { iu_drop "$nl_dir"; return 1; }
 }
 # npm_unlocked <name> <npm install arguments…>: an override, which no lock here covers. It goes where
 # the locked install goes, $TOOLS/npm/<name>, by the same uid: an `npm install -g` into $TOOLS wrote
@@ -2390,7 +2412,7 @@ npm_unlocked() {
   npm_fresh_dir "$nu_name"
   printf '{ "private": true }\n' > "$nu_dir/package.json" && iu_take "$nu_dir" || { rm -rf "$nu_dir"; return 1; }
   ( cd "$nu_dir" && iu npm install --no-audit --no-fund "$@" ) || { iu_drop "$nu_dir"; return 1; }
-  iu_give "$nu_dir" && npm_link_bins "$nu_name" "$nu_dir" || { iu_drop "$nu_dir"; return 1; }
+  iu_give "$nu_dir" && after_earlier_commands && npm_link_bins "$nu_name" "$nu_dir" || { iu_drop "$nu_dir"; return 1; }
 }
 # install_npm <name> <spec> [<package whose install script runs>…]
 install_npm() {
@@ -2779,6 +2801,7 @@ install_backends() {
   export HERMES_DISABLE_LAZY_INSTALLS=1
   # From here on every install has ended, and what each brought can be read.
   installs_below 1
+  rmdir -- "$INSTALLS_DIR" || true
   if [ -n "$HERMES_BREAKER_NOTE_FILE" ]; then
     # the patch's own words, as one line with no control characters
     if [ -s "$HERMES_BREAKER_NOTE_FILE" ]; then

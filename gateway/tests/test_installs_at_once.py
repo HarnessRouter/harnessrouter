@@ -5,10 +5,10 @@ import re
 import pytest
 from test_first_start_page import EP, _bash4, _fn
 
-FNS = "\n".join(_fn(n) for n in ("starting_note", "starting_now", "starting_done", "installs_below", "install_base", "install_now", "try_install", "current"))
+FNS = "\n".join(_fn(n) for n in ("starting_note", "starting_now", "starting_done", "installs_below", "install_base", "install_now", "try_install", "current", "after_earlier_commands", "apt_alone"))
 SETUP = """set -euo pipefail
 T={t}; STAMPS=$T/stamps; STARTING_DIR=""; INSTALL_CURL_HOME=""; INSTALLS_AT_ONCE={n}
-declare -A STAMP_WANT=() INSTALL_PIDS=()
+declare -A STAMP_WANT=() INSTALL_PIDS=(); INSTALLS_DIR=$T/runs; mkdir $T/runs
 root_dir() {{ mkdir -p "$1"; }}
 backend_bin() {{ echo "$T/bin-$1"; }}
 install_env_only() {{ :; }}
@@ -43,13 +43,16 @@ def test_so_many_run_at_once_and_a_failed_one_stops_nobody(tmp_path, n):
 @pytest.mark.parametrize("cores, free_mb, limit, used, asked, want", [
     (4, 16000, "max", 0, "", 3), (2, 16000, "max", 0, "", 2), (1, 16000, "max", 0, "", 1),
     (4, 3200, "max", 0, "", 2), (4, 900, "max", 0, "", 1), (8, 16000, str(4 << 30), 1 << 30, "", 2),
-    (4, 16000, "max", 0, "1", 1), (1, 900, "max", 0, "5", 5), (4, 16000, "max", 0, "many", 3)])
+    (4, 16000, "max", 0, "1", 1), (1, 900, "max", 0, "5", 5), (4, 16000, "max", 0, "many", 3),
+    ("4 of 1.0", 16000, "max", 0, "", 1), ("8 of 2.5", 16000, "max", 0, "", 2), ("2 of 4.0", 16000, "max", 0, "", 2), ("8 of 0.5", 16000, "max", 0, "", 1)])
 def test_fewer_at_once_on_a_smaller_machine(tmp_path, cores, free_mb, limit, used, asked, want):
     (tmp_path / "meminfo").write_text(f"MemTotal: 99999999 kB\nMemAvailable: {free_mb * 1024} kB\n")
     (tmp_path / "max").write_text(f"{limit}\n")
     (tmp_path / "current").write_text(f"{used}\n")
+    cores, _, share = str(cores).partition(" of ")            # what `docker run --cpus` leaves of them
+    (tmp_path / "cpu").write_text(f"{int(float(share) * 100000)} 100000\n" if share else "max 100000\n")
     fn = _fn("installs_at_once")
-    for a, b in (("/proc/meminfo", "meminfo"), ("/sys/fs/cgroup/memory.max", "max"), ("/sys/fs/cgroup/memory.current", "current")):
+    for a, b in (("/proc/meminfo", "meminfo"), ("/sys/fs/cgroup/memory.max", "max"), ("/sys/fs/cgroup/memory.current", "current"), ("/sys/fs/cgroup/cpu.max", "cpu")):
         assert fn.count(a) == 1
         fn = fn.replace(a, str(tmp_path / b))
     r = _bash4(f"set -euo pipefail\nnproc() {{ echo {cores}; }}\nHR_INSTALLS_AT_ONCE='{asked}'\n{fn}\ninstalls_at_once")
@@ -70,3 +73,39 @@ def test_apt_runs_for_one_at_a_time():
         assert len(re.findall(rf"\b{name}_now\b", EP)) == 2
     calls = [ln for ln in EP.splitlines() if "apt-get" in ln and not ln.lstrip().startswith("#")]
     assert len(calls) == 4 and all(ln in _fn("chromium_libs_now") + _fn("dassi_browser_now") for ln in calls)
+
+
+@pytest.mark.parametrize("n", [1, 3])
+def test_two_that_want_one_command_the_earlier_has_it_however_slow(tmp_path, n):
+    """`slow` comes first and takes longest; `quick` is done long before and wants the same name."""
+    go = """
+TOOLS=$T/tools; mkdir -p $TOOLS/bin
+backend_bin() { case "$1" in venv) echo $TOOLS/venv/bin/x ;; *) echo $TOOLS/bin/$1 ;; esac; }
+npm() { sleep $2; after_earlier_commands; [ ! -e $TOOLS/bin/both ] || { echo "both is another base's"; return 1; }; echo "$1" > $TOOLS/bin/both; : > $TOOLS/bin/$1; chmod 755 $TOOLS/bin/$1; }
+venv() { sleep 3; echo "$SECONDS" > $T/venv-ended; mkdir -p $TOOLS/venv/bin; : > $TOOLS/venv/bin/x; chmod 755 $TOOLS/venv/bin/x; }
+current venv v1 || install_base venv Venv venv
+current slow v1 || install_base slow Slow npm slow 1.2
+current quick v1 || install_base quick Quick npm quick 0
+installs_below 1
+echo "both is $(cat $TOOLS/bin/both)'s, left $(ls $INSTALLS_DIR | wc -l | tr -d ' ')"
+"""
+    r = _bash4(SETUP.format(t=tmp_path, n=n) + FNS + go)
+    assert r.returncode == 0 and "both is slow's, left 0" in r.stdout, (r.stdout, r.stderr)
+    assert "Slow is installed" in r.stdout and "could not install Quick" in r.stdout
+    if n == 3:                                          # nobody waits for one that puts no command there
+        assert r.stdout.index("could not install Quick") < r.stdout.index("Venv is installed")
+
+
+def test_the_apt_lock_is_waited_for_and_not_handed_on(tmp_path):
+    """What a package starts and leaves running doesn't keep the lock, and one that waits too long says so and goes on."""
+    fn = _fn("apt_alone").replace("/run/harnessrouter-apt.lock", str(tmp_path / "lock")).replace("-w 900", "-w 1")
+    r = _bash4(f"""set -euo pipefail
+{fn}
+leaves() {{ sleep 20 >/dev/null 2>&1 & echo "$!" > {tmp_path}/left; }}
+apt_alone leaves; apt_alone echo "second had it"
+flock {tmp_path}/lock sleep 4 & sleep 0.5
+apt_alone echo never || echo "went on"
+kill "$(cat {tmp_path}/left)"; wait
+""")
+    assert r.returncode == 0, r.stderr
+    assert "second had it" in r.stdout and "another install has used apt" in r.stdout and r.stdout.rstrip().endswith("went on") and "never" not in r.stdout
