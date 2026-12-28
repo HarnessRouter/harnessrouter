@@ -297,6 +297,15 @@ def test_a_setup_without_the_hand_over_tool_is_not_told_to_call_it(tmp_path):
     go(["deliver_file"]); go([]); assert [b.FILES in json.loads(j)["prompt"] for j in sent] == [False, True]
 
 
+def test_the_record_is_read_from_the_tasks_own_folder_only(tmp_path):
+    ws, away = tmp_path / "ws", tmp_path / "away"; st = ws / b.STATE; st.mkdir(parents=True); away.mkdir()
+    theirs = json.dumps({"id": "t-1"}); (away / "conversation.json").write_text(theirs); mine = st / "conversation.json"
+    mine.write_text(theirs); assert b.session_present(str(ws), [], "t-1") and not b.session_present(str(ws), [], "t-2")
+    mine.unlink(); mine.symlink_to(away / "conversation.json"); assert not b.session_present(str(ws), [], "t-1")
+    mine.unlink(); os.mkfifo(mine); assert not b.session_present(str(ws), [], "t-1")
+    mine.unlink(); st.rmdir(); st.symlink_to(away); assert not b.session_present(str(ws), [], "t-1")
+
+
 def test_what_the_agent_is_told_about_downloads_is_so():
     """The sentence says the call reports a blocked download: true only while the browser's rules block every download."""
     rules = json.loads((Path(d.__file__).resolve().parents[1] / "docker/dassi-policy.json").read_text())

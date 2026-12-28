@@ -22,6 +22,7 @@ import json
 import os
 import pathlib
 import re
+import stat
 
 PROVIDERS = {"openai", "openai-api", "tokenrouter", "anthropic", "azure"}
 DEFAULT_MODEL = os.environ.get("DASSI_DEFAULT_MODEL", "claude-sonnet-5.5")
@@ -43,11 +44,24 @@ _TASK_RE = re.compile(r"[A-Za-z0-9_.:-]{1,200}")          # fullmatch: `$` would
 
 
 def _book(cwd: str) -> dict:
+    """The driver's record in the task's own folder. The task's agent can write there, so no link on the way is followed and only a
+    plain file is read."""
+    fds: list[int] = []
     try:
-        d = json.loads((pathlib.Path(cwd) / STATE / "conversation.json").read_text(encoding="utf-8"))
+        fds.append(os.open(cwd, os.O_RDONLY | os.O_DIRECTORY))
+        for part in STATE.split("/"):
+            fds.append(os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fds[-1]))
+        fds.append(os.open("conversation.json", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fds[-1]))
+        if not stat.S_ISREG(os.fstat(fds[-1]).st_mode):
+            return {}
+        with open(fds[-1], encoding="utf-8", closefd=False) as h:
+            d = json.load(h)
         return d if isinstance(d, dict) else {}
     except (OSError, ValueError):
         return {}
+    finally:
+        for fd in fds:
+            os.close(fd)
 
 
 def session_present(cwd: str, cmd: list, sid: str) -> bool:

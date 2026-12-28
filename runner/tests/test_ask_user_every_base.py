@@ -56,6 +56,9 @@ def start(tmp_path, monkeypatch):
         seen["piped"] = text
         return real_pipe(cwd, text)
     monkeypatch.setattr(server, "_prompt_pipe", pipe)
+    # A turn's start ends what the turn before left running. With a machine per task that is every process of this user, and here
+    # that would be the machine the tests run on.
+    monkeypatch.setattr(server, "_sweep_uid", lambda ws: None)
     real_note = server._disabled_tools_note
 
     def note(backend, tools_disabled):
