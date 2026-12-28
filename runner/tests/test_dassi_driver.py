@@ -297,12 +297,16 @@ def test_a_setup_without_the_hand_over_tool_is_not_told_to_call_it(tmp_path):
     go(["deliver_file"]); go([]); assert [b.FILES in json.loads(j)["prompt"] for j in sent] == [False, True]
 
 
-def test_the_record_is_read_from_the_tasks_own_folder_only(tmp_path):
+def test_the_record_is_read_from_the_tasks_own_folder_only(tmp_path, monkeypatch):
     ws, away = tmp_path / "ws", tmp_path / "away"; st = ws / b.STATE; st.mkdir(parents=True); away.mkdir()
     theirs = json.dumps({"id": "t-1"}); (away / "conversation.json").write_text(theirs); mine = st / "conversation.json"
     mine.write_text(theirs); assert b.session_present(str(ws), [], "t-1") and not b.session_present(str(ws), [], "t-2")
     mine.unlink(); mine.symlink_to(away / "conversation.json"); assert not b.session_present(str(ws), [], "t-1")
     mine.unlink(); os.mkfifo(mine); assert not b.session_present(str(ws), [], "t-1")
+    mine.unlink(); mine.write_text('{"id": "t-1", "said": ' + "[" * 200_000 + "]" * 200_000 + "}"); assert not b.session_present(str(ws), [], "t-1")
+    long = json.dumps({"id": "t-1", "said": [{"role": "user", "text": "x" * (3 << 20)}]}); mine.write_text(long); assert b.session_present(str(ws), [], "t-1")
+    with open(mine, "a") as h: h.truncate(b.BOOK_MAX + 1)
+    monkeypatch.setattr(b.json, "load", lambda h: pytest.fail("read")); assert not b.session_present(str(ws), [], "t-1"); monkeypatch.undo()
     mine.unlink(); st.rmdir(); st.symlink_to(away); assert not b.session_present(str(ws), [], "t-1")
 
 
