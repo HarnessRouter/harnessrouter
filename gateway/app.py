@@ -14264,6 +14264,7 @@ async def _resp_execute(translator: _RespTranslator, *, org: str, member: str, s
     await _memories_person_begin(org, harness_id, hv, sid, task_person or {}, translator, rec)
     # Not on System One: the runner leaves the memory server out of its turn (#783), so a section telling the agent
     # to call memory_recall would name tools it does not have; the turn says the memory is not offered instead.
+    # Not on Dassi either, which takes no server at all (_servers_left_out_note says so).
     _mem_start = (asyncio.create_task(_memories_turn_start(harness_id, org, hv, sid, user_text))
                   if harness_id and backend not in _MEMORY_TOOLS_WITHHELD else None)
     if _mem_start is not None:
@@ -14318,6 +14319,13 @@ async def _resp_execute(translator: _RespTranslator, *, org: str, member: str, s
         # a name the prompt gives; a secret's value is redacted from everything read back.
         turn_env = {**turn_env, **extra_env}
         turn_secret = [*turn_secret, *(extra_secret or [])]
+    _no_servers = backend in _NO_SERVER_BACKENDS
+    _left_out = ""
+    if _no_servers:
+        _apps = await _harness_plug_types(harness_id, org, hv)
+        _label = next((str(b["label"]) for b in _BASE_CATALOG.values() if b.get("backend") == backend), backend)
+        _left_out = "" if resume else _servers_left_out_note(_label, mcp_servers, bool(_apps))
+        mcp_servers = []                               # none reaches its turn, so no address and no credential goes there
     if mcp_servers or skills or skills_suppressed or tools_disabled:
         rec["plugins"] = {"mcp": [m.get("name") for m in mcp_servers], "skills": [s.get("name") for s in skills],
                           "skills_off": skills_suppressed, "tools_off": tools_disabled}
@@ -14333,7 +14341,7 @@ async def _resp_execute(translator: _RespTranslator, *, org: str, member: str, s
     # CLI's default system prompt; persistent project instructions live in the doc the agent reads.
     try:
         agent_doc = _agent_doc_with_plugs(str((hv or {}).get("system_prompt") or ""),
-                                          await _harness_plug_types(harness_id, org, hv))
+                                          [] if _no_servers else await _harness_plug_types(harness_id, org, hv))
     except BaseException:
         _memories_turn_start_drop(_mem_start)
         raise
@@ -14590,6 +14598,12 @@ async def _resp_execute(translator: _RespTranslator, *, org: str, member: str, s
         # own sleep, as before. The first request goes out at once either way.
         held = RESP_HOLD_S > 0
         every = _Every(time.time())
+        if _left_out:                       # once, at the top of the reply, on the first connection that took the turn
+            _note, _left_out = {"type": "system", "subtype": "notice", "text": _left_out, "_ts": time.time()}, ""
+            for oev in translator.feed(_note):
+                await emit(oev)
+            if tr.get("prefix"):
+                await _trace_flush(tr, {"events": [_note]})
         while True:
             if not held:
                 await asyncio.sleep(RESP_POLL_S)
@@ -27953,7 +27967,28 @@ _MEMORIES_ENTRY = {"name": "memories", "id": "mcp.memories"}
 # The backends whose runner leaves the memories server out of the turn: System One chooses among enumerable actions and
 # the memory tools take free text, so none of them could be offered (runner/server.py _start_turn, #783). Their turns
 # get no Memory section in the instructions.
-_MEMORY_TOOLS_WITHHELD = frozenset({"systemone"})
+_MEMORY_TOOLS_WITHHELD = frozenset({"systemone", "dassi"})
+# The backends that take no MCP server at all (Dassi's standalone build), so nothing an agent is given that way reaches
+# their turn: its memory, its connected apps, its own servers. Such a turn is sent none, its instructions name none, and
+# the person reads which ones were left out, once a conversation.
+_NO_SERVER_BACKENDS = frozenset({"dassi"})
+
+
+def _servers_left_out_note(label: str, servers: list[dict], apps: bool) -> str:
+    """What this agent was given and its harness cannot use, in the person's words; "" when there is nothing. A server this
+    gateway hosts is said by what it is for, never by its name here; a server of the person's by the name they gave it."""
+    ours = {_HOSTED_MCP_PREFIX + _MEMORIES_SERVER: "", _HOSTED_MCP_PREFIX + _PLUGS_SERVER: "",
+            _HOSTED_MCP_PREFIX + _MEDIA_SERVER: "image and video"}
+    paths = [_hosted_mcp_path(str(m.get("url") or "")) or "" for m in servers]
+    names = [ours.get(path, str(m.get("name") or "")) for path, m in zip(paths, servers)]
+    names = list(dict.fromkeys(" ".join(n.split()) for n in names if n.strip()))
+    what = [x for x in ("memory" if _HOSTED_MCP_PREFIX + _MEMORIES_SERVER in paths else "", "connected apps" if apps else "",
+                        f"tools ({', '.join(names)})" if names else "") if x]
+    if not what:
+        return ""
+    said = " or ".join(x for x in (", ".join(what[:-1]), what[-1]) if x)
+    return (f"{label} can't use this agent's {said}. This conversation runs without "
+            f"{'it' if what == ['memory'] else 'them'}.")
 
 
 def _is_memories_entry(s: dict) -> bool:
