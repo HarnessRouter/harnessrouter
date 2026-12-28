@@ -1889,7 +1889,7 @@ pages, reads them, fills in forms and can hand back files it made. It is opt-in,
   somebody else and can try to talk the agent into sending on what it knows, as it can with any agent that reads the web.
 - **What the browser may not open:** files on the machine, Chromium's own pages and other extensions. It has no printing,
   password store, camera, microphone or screen capture, and it downloads nothing by itself; files the agent makes are handed
-  over as the task's files.
+  over as the task's files. Uploads use files the page makes.
 - **Memory.** A task needs about 1.6 GB while it works. With less, it ends with a sentence that says so.
 - **Chromium's own sandbox** needs rights that a container usually doesn't have. Where it can't start, the browser runs
   without it, as the task's own user, and the log says so with the reason at every message.

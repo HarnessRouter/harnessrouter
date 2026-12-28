@@ -107,13 +107,19 @@ def test_only_the_extension_connects_and_only_once():
     run(go)
 
 
+def closed(p):
+    """A browser whose switch holds: a file of the machine is refused to a file field."""
+    if p["toolParams"]["method"] == "DOM.setFileInputFiles": return {"error": '{"code":-32000,"message":"Not allowed"}'}
+    return {"details": {"result": {"objectId": "o1"}}}
+
+
 def task(tmp_path, capsys, results, assets_data=b"", **job):
     async def go():
         br, p = await bridge(); it = iter(results); last = []
         def result(_):
             last[:] = [next(it, last[0] if last else None)]; return last[0]
         def part(q): c = assets_data[q["offset"]:q["offset"] + 5]; return {"data": base64.b64encode(c).decode(), "size": len(assets_data), "updatedAt": 1}
-        e = Ext(p.port, {"list_tabs": lambda _: [{"tabId": 1, "url": "chrome-extension://x/options.html"}, {"tabId": 7, "url": "about:blank"}] + [{"tabId": 9, "active": True, "url": "https://u:pw@teas.example/list?token=abc#x"}] * any(m == "open_tab" for m, _ in e.asked), "open_tab": {}, "tool_exec": {}, "run": {"taskId": "t-1"}, "task_result": result, "task_result_file": part})
+        e = Ext(p.port, {"list_tabs": lambda _: [{"tabId": 1, "url": "chrome-extension://x/options.html"}, {"tabId": 7, "url": "about:blank"}] + [{"tabId": 9, "active": True, "url": "https://u:pw@teas.example/list?token=abc#x"}] * any(m == "open_tab" for m, _ in e.asked), "open_tab": {}, "tool_exec": closed, "run": {"taskId": "t-1"}, "task_result": result, "task_result_file": part})
         t = asyncio.ensure_future(e.go()); await br.ready; st = tmp_path / ".harness/dassi"; st.mkdir(parents=True, exist_ok=True)
         rc = await d._task({**{"prompt": "p", "model": "m"}, **job}, br, str(tmp_path), st, []); t.cancel(); return rc, e.asked
     d.POLL_S, d._OUT = .01, sys.stdout; rc, asked = run(go); return rc, asked, [json.loads(x) for x in capsys.readouterr().out.splitlines()]
@@ -129,7 +135,8 @@ def test_a_turn_streams_each_message_once_and_saves_its_file(tmp_path, capsys):
     # what Dassi's own page had stored is cleared before the task starts, and only that page's
     assert asked[1][0] == "tool_exec" and asked[1][1]["toolParams"]["method"] == "Storage.clearDataForOrigin" and asked[1][1]["toolParams"]["params"] == {"origin": d.ORIGIN, "storageTypes": "local_storage"}
     sid = ev[0]["session_id"]; assert sid.startswith("dassi-") and ev[-1]["result"] == "Saved." and not ev[-1]["is_error"] and (tmp_path / "teas.csv").read_bytes() == b"tea,price\n1\n"
-    assert asked[0][0] == "list_tabs" and asked[2] == ("run", {"prompt": "p", "protocolVersion": 4, "tabId": 7}) and b.session_present(str(tmp_path), [], sid) and not b.session_present(str(tmp_path), [], "t-1")
+    assert asked[0][0] == "list_tabs" and [q["toolParams"]["method"] for _, q in asked[2:4]] == ["Runtime.evaluate", "DOM.setFileInputFiles"] and asked[3][1]["toolParams"]["params"]["objectId"] == "o1"
+    assert asked[4] == ("run", {"prompt": "p", "protocolVersion": 4, "tabId": 7}) and b.session_present(str(tmp_path), [], sid) and not b.session_present(str(tmp_path), [], "t-1")
 
 
 def test_a_follow_up_carries_what_was_said_as_a_record_and_opens_nothing_by_itself(tmp_path, capsys):
@@ -164,12 +171,40 @@ def test_every_start_names_the_model_address_before_the_task(tmp_path, capsys, m
     """Whatever a page or a script left in the extension's settings, the next turn works with this turn's address."""
     asked = []
     class Br:
-        async def call(self, m, p=None, timeout=0): asked.append((m, p)); return {"status": {"cliProtocolVersion": d.PROTOCOL}, "list_tabs": [{"tabId": 7, "url": "about:blank"}], "run": {"taskId": "t"}, "task_result": {"status": "completed", "answer": "ok"}}.get(m, {})
+        async def call(self, m, p=None, timeout=0):
+            asked.append((m, p))
+            if m == "tool_exec":
+                a = closed(p)
+                if "error" in a: raise d.Failed(a["error"])
+                return a
+            return {"status": {"cliProtocolVersion": d.PROTOCOL}, "list_tabs": [{"tabId": 7, "url": "about:blank"}], "run": {"taskId": "t"}, "task_result": {"status": "completed", "answer": "ok"}}.get(m, {})
     @contextlib.asynccontextmanager
     async def fake(job, over=None): yield types.SimpleNamespace(model_url="http://turn.example/r/v1"), Br(), asyncio.get_running_loop().create_future()
     monkeypatch.setattr(d, "browser_for", fake); st = tmp_path / ".harness/dassi"; st.mkdir(parents=True); d.POLL_S, d._OUT = .01, sys.stdout
     assert run(lambda: d._run({"cwd": str(tmp_path), "state": str(st), "prompt": "p", "model": "m"})) == 0
     names = [m for m, _ in asked]; assert names.index("standalone_configure") < names.index("run") and dict(asked)["standalone_configure"]["endpoint"] == "http://turn.example/r/v1"
+
+
+@pytest.mark.parametrize("said", [{"details": {}}, d.Failed('{"code":-32000,"message":"Node not found"}')], ids=["it-took-the-file", "it-said-something-else"])
+def test_a_browser_that_would_read_the_machines_files_gets_no_task(said):
+    asked = []
+    class Br:
+        async def call(self, m, p=None, timeout=0):
+            asked.append(m)
+            if p["toolParams"]["method"] == "DOM.setFileInputFiles":
+                if isinstance(said, Exception): raise said
+                return said
+            return {"details": {"result": {"objectId": "o1"}}}
+    with pytest.raises(d.Failed, match="the task wasn't started"): run(lambda: d._page_files_only(Br(), 7))
+    assert asked == ["tool_exec", "tool_exec"]
+
+
+def test_the_switch_is_written_new_at_every_start(tmp_path):
+    p = tmp_path / "profile"; want = {"extensions": {"settings": {d.EXTENSION_ID: {"newAllowFileAccess": False}}}}
+    for _ in range(2):                    # the browser has written its own settings in between
+        d.sites_only(p); d.page_files_only(p); f = p / "Default/Preferences"; assert json.loads(f.read_text()) == want; f.write_text('{"extensions": {"settings": {}}}')
+    outside = tmp_path / "outside"; outside.write_text("theirs"); f.unlink(); f.symlink_to(outside); d.sites_only(p); d.page_files_only(p)
+    assert outside.read_text() == "theirs" and json.loads(f.read_text()) == want and not f.is_symlink()
 
 
 def _jar(f):
