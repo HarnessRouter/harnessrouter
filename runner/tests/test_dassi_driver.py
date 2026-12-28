@@ -363,7 +363,7 @@ def test_a_new_browser_waits_until_none_of_the_old_is_left(monkeypatch):
     with pytest.raises(d.Failed, match="couldn't be ended"): run(go)
 
 
-def _starts(tmp_path, monkeypatch, capsys, records, step_s=.25):
+def _starts(tmp_path, monkeypatch, capsys, records, step_s=.25, silent=()):
     """_run over stand-in browsers, one list of records a browser: (exit code, prompts sent, events, how many browsers ended)."""
     sent, ended, left = [], [], iter(records)
     class Br:
@@ -373,6 +373,7 @@ def _starts(tmp_path, monkeypatch, capsys, records, step_s=.25):
                 if "error" in closed(p): raise d.Failed(closed(p)["error"])
                 return closed(p)
             if m == "run": sent.append(p["prompt"])
+            if m in silent and sent and not ended: await asyncio.sleep(timeout or 65)
             if m == "task_result": self.last = next(self.rs, self.last); return self.last
             return {"status": {"cliProtocolVersion": d.PROTOCOL}, "list_tabs": [{"tabId": 7, "url": f"http://{d.START}/"}, {"tabId": 8, "url": "https://shop.example/p?q=1"}], "run": {"taskId": "t"}}.get(m, {})
     @contextlib.asynccontextmanager
@@ -395,6 +396,12 @@ def test_a_step_that_never_ends_is_ended_with_its_browser_and_the_agent_goes_on(
     assert len([c for c in blocks if "started the browser again" in str(c.get("text"))]) == 1
     assert [x.get("text") for x in record["done"]] == ["Looking.", "rows", None] and record["done"][2]["steps"][0]["arguments"] == {"code": "while (1) {}"} and record["pages"] == ["https://shop.example/p"]
     kept = json.loads((tmp_path / ".harness/dassi/conversation.json").read_text())["said"]; assert [m["text"] for m in kept] == ["the request", "Done."]
+
+
+def test_a_browser_that_answers_nothing_any_more_does_not_hold_up_the_next(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(d, "LEAVE_S", .4); files = [{"id": f"f{i}", "kind": "file", "name": f"{n}.csv", "size": 3, "updatedAt": 1} for i, n in enumerate(("teas", "cups", "pots"))]; t = time.monotonic()
+    rc, sent, ev, ended = _starts(tmp_path, monkeypatch, capsys, [[{**OPEN, "assets": files}], [{"status": "completed", "answer": "Done."}]], silent=("task_result_file", "list_tabs"))
+    assert rc == 0 and ended == 2 and time.monotonic() - t < 5 and all(f"{n}.csv could not be saved: the browser stopped answering." in ev[-1]["result"] for n in ("teas", "cups", "pots"))
 
 
 def test_a_second_one_ends_the_turn_as_incomplete_in_words(tmp_path, monkeypatch, capsys):

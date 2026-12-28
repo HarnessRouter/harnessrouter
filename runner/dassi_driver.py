@@ -60,6 +60,7 @@ PROTOCOL = 4                                             # @dassi_ai/cli 0.8.1, 
 CONNECT_S = 60
 POLL_S = 1.0
 STEP_S = 300                                             # one call without an answer ends then; the longest that answered took 2.4 s (40 calls of six models, 2026-12-28)
+LEAVE_S = 60                                             # for all a stuck browser is still asked: it may be the one that doesn't answer
 SAVED_IN = "/tmp"                                        # where the browser saves, in a folder of each start: outside the task's folder, so nothing of it is ever kept or handed over
 SAVED_MAX, SAVED_ALL = 512 << 20, 1 << 30                # the largest file the browser writes, and what may lie in that folder together
 HEAD_MAX = 64 << 10
@@ -443,15 +444,18 @@ class Saved:
         self.at, self.full = Path(tempfile.mkdtemp(prefix="dassi-saved-", dir=SAVED_IN)), False      # 0700
 
     def clear(self) -> None:
-        with contextlib.suppress(OSError):
-            self.at.chmod(0o700)
-            here = [(f, f.lstat()) for f in self.at.iterdir()]
-            self.full = self.full or sum(st.st_size for _, st in here) > SAVED_ALL
-            for f, st in here:
-                if self.full or time.time() - st.st_mtime > 10:
+        self.at.chmod(0o700)
+        here = []
+        for f in self.at.iterdir():
+            with contextlib.suppress(OSError):                                 # the browser gives it its last name just now
+                here.append((f, f.lstat()))
+        self.full = self.full or sum(st.st_size for _, st in here) > SAVED_ALL
+        for f, st in here:
+            if self.full or time.time() - st.st_mtime > 10:
+                with contextlib.suppress(OSError):
                     f.unlink()
-            if self.full:
-                self.at.chmod(0o500)
+        if self.full:
+            self.at.chmod(0o500)
 
     def close(self) -> None:
         with contextlib.suppress(OSError):
@@ -874,6 +878,23 @@ async def _page_files_only(bridge: Bridge, tab: int) -> None:
     raise Failed("The browser didn't start the way this version of the runner needs, so the task wasn't started.")
 
 
+async def _last_of(bridge: Bridge, task: str, assets: list, files: Files) -> tuple[list[str], list[str]]:
+    """A stuck browser's files and pages, in LEAVE_S together: a sentence for each file that isn't saved by then, and the pages' addresses."""
+    lost: list[str] = []
+    pages: list[str] = []
+
+    async def ask() -> None:
+        lost.extend(await save_files(bridge, task, assets, files))
+        pages.extend(await _pages(bridge))
+    try:
+        await asyncio.wait_for(ask(), LEAVE_S)
+    except asyncio.TimeoutError:
+        if not lost:
+            lost = [f"{safe_name(a.get('name') or 'file')} could not be saved: the browser stopped answering."
+                    for a in assets if isinstance(a, dict) and a.get("kind") == "file" and not files.current(a)]
+    return lost, pages
+
+
 def _waits(messages: list) -> bool:
     """Whether a call of the newest answer still has none: a result for each comes after it."""
     at = next((i for i in range(len(messages) - 1, -1, -1) if messages[i].get("role") == "assistant"), None)
@@ -934,8 +955,8 @@ async def _task(job: dict, bridge: Bridge, cwd: str, state: Path, running: list[
         elif time.monotonic() - since > STEP_S and _waits(messages):
             said.feed(messages, True)
             print(f"dassi driver: a step got no answer in {STEP_S} s", file=sys.stderr, flush=True)
-            lost = await save_files(bridge, task, r.get("assets") or [], files)
-            raise Stuck(talk, record, (stuck.done if stuck else []) + [m for m in messages if m.get("role") != "user"], said.unanswered(), (stuck.lost if stuck else []) + lost, await _pages(bridge))
+            lost, pages = await _last_of(bridge, task, r.get("assets") or [], files)
+            raise Stuck(talk, record, (stuck.done if stuck else []) + [m for m in messages if m.get("role") != "user"], said.unanswered(), (stuck.lost if stuck else []) + lost, pages)
         if job.get("saved"):
             job["saved"].clear()
         await asyncio.sleep(POLL_S)
