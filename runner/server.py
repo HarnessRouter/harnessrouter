@@ -9848,6 +9848,21 @@ class _RelayNoRedirect(urllib.request.HTTPRedirectHandler):
 _RELAY_OPENER = urllib.request.build_opener(_RelayNoRedirect)
 
 
+class _ModelRelayServer(http.server.ThreadingHTTPServer):
+    """An agent that ends hangs up the connection it kept open for its next request. That is no failure, so it is not
+    reported. Every other error is, the same two included once the relay is at work on a request."""
+
+    def handle_error(self, request, client_address) -> None:
+        exc = sys.exc_info()[1]
+        if isinstance(exc, (ConnectionResetError, BrokenPipeError)):
+            tb = exc.__traceback__
+            while tb is not None and tb.tb_frame.f_code.co_filename != __file__:
+                tb = tb.tb_next
+            if tb is None:
+                return
+        super().handle_error(request, client_address)
+
+
 class _HermesRelayHandler(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -10660,7 +10675,7 @@ class _HermesRelayHandler(http.server.BaseHTTPRequestHandler):
                     try:
                         self.wfile.write(f"{len(chunk):x}\r\n".encode() + chunk + b"\r\n")
                         self.wfile.flush()
-                    except BrokenPipeError:
+                    except OSError:
                         # the agent has ended, stopped by a person for one: nobody is left to read the answer
                         self.close_connection = True
                         return
@@ -10674,10 +10689,13 @@ class _HermesRelayHandler(http.server.BaseHTTPRequestHandler):
             call_usage.update(_usage_in_sse_line(pending.strip()))
             seen_thinking = _thinking_in_sse_line(pending.strip())
             _stream_fold(flags, call_usage, seen_thinking if seen_thinking is not None else call_thinking, folded)
-            if _rewrites_stream_lines(flags) and pending:
-                tail_bytes = _rewrite_stream_line(pending, flags, line_state)   # a last line with no newline after it
-                self.wfile.write(f"{len(tail_bytes):x}\r\n".encode() + tail_bytes + b"\r\n")
-            self.wfile.write(b"0\r\n\r\n")
+            try:
+                if _rewrites_stream_lines(flags) and pending:
+                    tail_bytes = _rewrite_stream_line(pending, flags, line_state)   # a last line with no newline after it
+                    self.wfile.write(f"{len(tail_bytes):x}\r\n".encode() + tail_bytes + b"\r\n")
+                self.wfile.write(b"0\r\n\r\n")
+            except OSError:
+                self.close_connection = True   # the agent read its last event and closed first
         else:
             try:
                 data = resp.read()
@@ -11154,7 +11172,7 @@ def _qoder_relay_route(base_url: str, api_key: str) -> tuple[str, str]:
     stored (…/api/v1/cloud), never given a /v1 of its own."""
     with _HERMES_RELAY["lock"]:
         if _HERMES_RELAY["server"] is None:
-            srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _HermesRelayHandler)
+            srv = _ModelRelayServer(("127.0.0.1", 0), _HermesRelayHandler)
             threading.Thread(target=srv.serve_forever, daemon=True).start()
             _HERMES_RELAY["server"], _HERMES_RELAY["port"] = srv, srv.server_address[1]
         tok = "hr-relay-" + uuid.uuid4().hex
@@ -11196,7 +11214,7 @@ def _realtime_relay_route(base_url: str, api_key: str, model: str, provider: str
     resource, for any lifetime, as often as it liked."""
     with _HERMES_RELAY["lock"]:
         if _HERMES_RELAY["server"] is None:
-            srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _HermesRelayHandler)
+            srv = _ModelRelayServer(("127.0.0.1", 0), _HermesRelayHandler)
             threading.Thread(target=srv.serve_forever, daemon=True).start()
             _HERMES_RELAY["server"], _HERMES_RELAY["port"] = srv, srv.server_address[1]
         tok = "hr-relay-" + uuid.uuid4().hex
@@ -11216,7 +11234,7 @@ def _image_relay_route(base_url: str, api_key: str) -> tuple[str, str]:
     them onto the provider's own. A helper route (aux): what it serves is not the turn's model."""
     with _HERMES_RELAY["lock"]:
         if _HERMES_RELAY["server"] is None:
-            srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _HermesRelayHandler)
+            srv = _ModelRelayServer(("127.0.0.1", 0), _HermesRelayHandler)
             threading.Thread(target=srv.serve_forever, daemon=True).start()
             _HERMES_RELAY["server"], _HERMES_RELAY["port"] = srv, srv.server_address[1]
         tok = "hr-relay-" + uuid.uuid4().hex
@@ -11229,7 +11247,7 @@ def _bedrock_anthropic_route(origin: str, api_key: str) -> tuple[str, str]:
     """Register a Bedrock-Anthropic adapter route; -> (relay base_url, placeholder bearer)."""
     with _HERMES_RELAY["lock"]:
         if _HERMES_RELAY["server"] is None:
-            srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _HermesRelayHandler)
+            srv = _ModelRelayServer(("127.0.0.1", 0), _HermesRelayHandler)
             threading.Thread(target=srv.serve_forever, daemon=True).start()
             _HERMES_RELAY["server"], _HERMES_RELAY["port"] = srv, srv.server_address[1]
         tok = "hr-relay-" + uuid.uuid4().hex
@@ -11482,7 +11500,7 @@ def _cloud_route(upstream: str, cred, flags: dict) -> tuple[str, str]:
     """Register a cloud route; → (the relay's origin, the route's token)."""
     with _HERMES_RELAY["lock"]:
         if _HERMES_RELAY["server"] is None:
-            srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _HermesRelayHandler)
+            srv = _ModelRelayServer(("127.0.0.1", 0), _HermesRelayHandler)
             threading.Thread(target=srv.serve_forever, daemon=True).start()
             _HERMES_RELAY["server"], _HERMES_RELAY["port"] = srv, srv.server_address[1]
         tok = "hr-relay-" + uuid.uuid4().hex
@@ -11986,7 +12004,7 @@ def _gemini_relay_route(host_root: str, api_key: str, model: str = "", native_mo
     at the provider's base, the key in x-goog-api-key. → (GOOGLE_GEMINI_BASE_URL, placeholder key)."""
     with _HERMES_RELAY["lock"]:
         if _HERMES_RELAY["server"] is None:
-            srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _HermesRelayHandler)
+            srv = _ModelRelayServer(("127.0.0.1", 0), _HermesRelayHandler)
             threading.Thread(target=srv.serve_forever, daemon=True).start()
             _HERMES_RELAY["server"], _HERMES_RELAY["port"] = srv, srv.server_address[1]
         tok = "hr-relay-" + uuid.uuid4().hex
@@ -12049,7 +12067,7 @@ def _hermes_relay_route(base_url: str, api_key: str, drop_fields: tuple[str, ...
     answer still names what served it, so the served-model check reads the truth (_with_model)."""
     with _HERMES_RELAY["lock"]:
         if _HERMES_RELAY["server"] is None:
-            srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _HermesRelayHandler)
+            srv = _ModelRelayServer(("127.0.0.1", 0), _HermesRelayHandler)
             threading.Thread(target=srv.serve_forever, daemon=True).start()
             _HERMES_RELAY["server"], _HERMES_RELAY["port"] = srv, srv.server_address[1]
         tok = "hr-relay-" + uuid.uuid4().hex
@@ -15815,7 +15833,7 @@ def _systemone_relay_route(provider: str, base_url: str, api_key: str) -> tuple[
         base = _relay_base_with_version(base)
     with _HERMES_RELAY["lock"]:
         if _HERMES_RELAY["server"] is None:
-            srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _HermesRelayHandler)
+            srv = _ModelRelayServer(("127.0.0.1", 0), _HermesRelayHandler)
             threading.Thread(target=srv.serve_forever, daemon=True).start()
             _HERMES_RELAY["server"], _HERMES_RELAY["port"] = srv, srv.server_address[1]
         tok = "hr-relay-" + uuid.uuid4().hex
