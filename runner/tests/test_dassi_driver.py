@@ -290,6 +290,19 @@ def test_every_message_says_how_a_file_reaches_the_person_and_keeps_the_persons_
     assert head == "Instructions for this conversation:\n" and tail == (f"\n\n{own.strip()}" if own.strip() else "") + "\n\nThe request:\nMake a table.\n"
 
 
+def test_a_setup_without_the_hand_over_tool_is_not_told_to_call_it(tmp_path):
+    assert b.prompt_with("Be brief.", "Go.", ["click", "deliver_file"]) == "Instructions for this conversation:\nBe brief.\n\nThe request:\nGo."
+    assert b.prompt_with("", "Go.", ["deliver_file"]) == "Go." and b.FILES in b.prompt_with("", "Go.", ["click"])
+    sent = []; go = lambda off: b.build("openai-api", types.SimpleNamespace(api_key="k", base_url="https://api.example/v1"), "m", "Go.", str(tmp_path), {}, relay=lambda u, x: ("http://127.0.0.1:9/r/v1", "p"), hand_over=sent.append, own_user=True, tools_disabled=off)
+    go(["deliver_file"]); go([]); assert [b.FILES in json.loads(j)["prompt"] for j in sent] == [False, True]
+
+
+def test_what_the_agent_is_told_about_downloads_is_so():
+    """The sentence says the call reports a blocked download: true only while the browser's rules block every download."""
+    rules = json.loads((Path(d.__file__).resolve().parents[1] / "docker/dassi-policy.json").read_text())
+    assert "FILE_BLOCKED" in b.FILES and rules["DownloadRestrictions"] == 3
+
+
 def test_the_browsers_temporary_folder_has_a_name_short_enough_for_its_socket(monkeypatch, tmp_path):
     """Chromium puts a socket under TMPDIR and ends at once when its path is over 107 characters, which every real task's folder makes it (0.47.0-rc.2)."""
     seen = {}

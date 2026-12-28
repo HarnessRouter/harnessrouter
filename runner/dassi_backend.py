@@ -64,13 +64,14 @@ FILES = ("How files work here: call deliver_file once for each file or folder th
          "expected and the file is handed over all the same: don't try again or look for another way, and don't report it as a problem.")
 
 
-def prompt_with(agent_doc: str, prompt: str) -> str:
-    """The message as Dassi gets it. Dassi reads no instructions file, and each turn is a new Dassi task, so they go with every one."""
-    doc = (agent_doc or "").strip()
-    return f"Instructions for this conversation:\n{FILES}{chr(10) * 2 + doc if doc else ''}\n\nThe request:\n{prompt}"
+def prompt_with(agent_doc: str, prompt: str, tools_disabled: list[str] | None = None) -> str:
+    """The message as Dassi gets it. Dassi reads no instructions file, and each turn is a new Dassi task, so they go with every one.
+    A setup that switched deliver_file off isn't told to call it."""
+    doc = "\n\n".join(x for x in ("" if "deliver_file" in (tools_disabled or []) else FILES, (agent_doc or "").strip()) if x)
+    return f"Instructions for this conversation:\n{doc}\n\nThe request:\n{prompt}" if doc else prompt
 
 
-def build(provider, auth, model, prompt, cwd, env, *, relay, hand_over, own_user, resume_session_id=None, agent_doc=""):
+def build(provider, auth, model, prompt, cwd, env, *, relay, hand_over, own_user, resume_session_id=None, agent_doc="", tools_disabled=None):
     """One turn's command line, its job on stdin (hand_over). `relay(base_url, api_key) -> (relay base, placeholder)`; `own_user`:
     whether this task's processes run under a user no other task has."""
     from fastapi import HTTPException
@@ -83,7 +84,7 @@ def build(provider, auth, model, prompt, cwd, env, *, relay, hand_over, own_user
         raise HTTPException(400, "dassi needs a base_url and an API key (none configured)")
     relay_base, env[KEY_ENV] = relay(auth.base_url, auth.api_key)
     resume = resume_session_id if session_present(cwd, [], resume_session_id or "") else ""
-    text = prompt_with(agent_doc, prompt)
+    text = prompt_with(agent_doc, prompt, tools_disabled)
     job = {"cwd": cwd, "state": str(pathlib.Path(cwd) / STATE), "model": model, "prompt": text, "said": prompt, "resume": resume,
            "relay": relay_base, "bearer": env[KEY_ENV], "extension": EXTENSION, "chromium": CHROMIUM}
     hand_over(json.dumps(job))

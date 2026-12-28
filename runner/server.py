@@ -24986,7 +24986,8 @@ def _start_turn(req: TurnReq, identifier: str = "") -> dict:
                                       relay=lambda base, key: _hermes_relay_route(base, key, **dassi_backend.RELAY_FLAGS),
                                       hand_over=lambda job: _prompt_handover(cwd, job, stdin="pipe"),
                                       own_user=_session_uid(cwd) is not None or _SANDBOX_PER_SESSION,
-                                      resume_session_id=req.resume_session_id, agent_doc=agent_doc or "")
+                                      resume_session_id=req.resume_session_id, agent_doc=agent_doc or "",
+                                      tools_disabled=_tool_names_off(req.tools_disabled))
         elif backend == "jcode":
             model = model or JCODE_DEFAULT_MODEL
             cmd = _build_jcode(req.provider, auth, model, req.prompt, cwd, env,
