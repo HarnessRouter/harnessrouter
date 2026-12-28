@@ -365,3 +365,38 @@ def test_the_browsers_temporary_folder_has_a_name_short_enough_for_its_socket(mo
     assert len(seen["env"]["TMPDIR"] + "/org.chromium.Chromium.AbCdEf/SingletonSocket") <= 107 and seen["env"]["TMPDIR"] == "/proc/self/cwd" and seen["cwd"].startswith(str(deep)) and seen["env"]["HOME"] == seen["cwd"]
     line = next(x for x in "".join(said).split("\n") if "chromium ended" in x)
     assert "ended with 1: Socket path too long / key …" in line and "kkk" not in line
+
+
+def test_the_models_own_answer_limit_holds_not_the_one_the_client_sends():
+    """Dassi puts max_completion_tokens on every request. What reaches the provider carries no limit; the rest is as sent."""
+    import http.server, threading, urllib.request
+    import server as rs
+    seen = []
+
+    class H(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):  # noqa: N802
+            seen.append(json.loads(self.rfile.read(int(self.headers["content-length"]))))
+            raw = json.dumps({"model": "m", "choices": [{"index": 0, "message": {"role": "assistant", "content": "hi"}, "finish_reason": "stop"}],
+                              "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2}}).encode()
+            self.send_response(200)
+            self.send_header("content-type", "application/json")
+            self.send_header("content-length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def log_message(self, *a): pass
+
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        base, tok = rs._hermes_relay_route(f"http://127.0.0.1:{srv.server_address[1]}/v1", "sk-test", **b.RELAY_FLAGS)
+        for field in ("max_completion_tokens", "max_tokens"):
+            body = {"model": "nemotron-3-super", "temperature": 0.3, field: 4096, "messages": [{"role": "user", "content": "hi"}]}
+            urllib.request.urlopen(urllib.request.Request(base + "/chat/completions", method="POST", data=json.dumps(body).encode(),
+                                                          headers={"authorization": f"Bearer {tok}", "content-type": "application/json"}), timeout=20).read()
+    finally:
+        srv.shutdown()
+    assert len(seen) == 2
+    for got in seen:
+        assert not {"max_tokens", "max_completion_tokens"} & set(got)
+        assert got["model"] == "nemotron-3-super" and got["temperature"] == 0.3 and got["messages"]
