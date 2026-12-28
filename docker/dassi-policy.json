@@ -13,7 +13,6 @@
  "NativeMessagingBlocklist": [
   "*"
  ],
- "DownloadRestrictions": 3,
  "PrintingEnabled": false,
  "PasswordManagerEnabled": false,
  "AutofillAddressEnabled": false,

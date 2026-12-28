@@ -1,5 +1,5 @@
 """The dassi driver without a browser: where the browser may go, who may connect, what a file may be called, what a turn says."""
-import asyncio, base64, contextlib, json, os, re, sqlite3, sys, tempfile, types
+import asyncio, base64, contextlib, json, os, re, signal, sqlite3, sys, tempfile, time, types
 from pathlib import Path
 import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -228,10 +228,10 @@ def test_a_browser_that_would_read_the_machines_files_gets_no_task(said):
 
 
 def test_the_switch_is_written_new_at_every_start(tmp_path):
-    p = tmp_path / "profile"; want = {"extensions": {"settings": {d.EXTENSION_ID: {"newAllowFileAccess": False}}}}
+    p = tmp_path / "profile"; want = {"extensions": {"settings": {d.EXTENSION_ID: {"newAllowFileAccess": False}}}, "download": {"default_directory": str(tmp_path / "saved"), "prompt_for_download": False}}
     for _ in range(2):                    # the browser has written its own settings in between
-        d.sites_only(p); d.page_files_only(p); f = p / "Default/Preferences"; assert json.loads(f.read_text()) == want; f.write_text('{"extensions": {"settings": {}}}')
-    outside = tmp_path / "outside"; outside.write_text("theirs"); f.unlink(); f.symlink_to(outside); d.sites_only(p); d.page_files_only(p)
+        d.sites_only(p); d.settings(p, tmp_path / "saved"); f = p / "Default/Preferences"; assert json.loads(f.read_text()) == want; f.write_text('{"extensions": {"settings": {}}}')
+    outside = tmp_path / "outside"; outside.write_text("theirs"); f.unlink(); f.symlink_to(outside); d.sites_only(p); d.settings(p, tmp_path / "saved")
     assert outside.read_text() == "theirs" and json.loads(f.read_text()) == want and not f.is_symlink()
 
 
@@ -338,10 +338,90 @@ def test_the_record_is_read_from_the_tasks_own_folder_only(tmp_path, monkeypatch
     mine.unlink(); st.rmdir(); st.symlink_to(away); assert not b.session_present(str(ws), [], "t-1")
 
 
-def test_what_the_agent_is_told_about_downloads_is_so():
-    """The sentence says the call reports a blocked download: true only while the browser's rules block every download."""
-    rules = json.loads((Path(d.__file__).resolve().parents[1] / "docker/dassi-policy.json").read_text())
-    assert "FILE_BLOCKED" in b.FILES and rules["DownloadRestrictions"] == 3
+def test_a_hand_over_can_report_the_truth():
+    """deliver_file saves a copy in the browser and answers "not delivered" when the browser may not (0.47.0-rc.5: agents told people so, or handed one file over 25 times). It may, into a folder of the start alone."""
+    rules = json.loads((Path(d.__file__).resolve().parents[1] / "docker/dassi-policy.json").read_text()); assert "DownloadRestrictions" not in rules and "FILE_BLOCKED" not in b.FILES
+
+
+def test_what_the_browser_saves_is_taken_away_and_has_a_limit(tmp_path, monkeypatch):
+    monkeypatch.setattr(d, "SAVED_IN", str(tmp_path)); monkeypatch.setattr(d, "SAVED_ALL", 100); left = tmp_path / "dassi-saved-old"; left.mkdir(); (left / "x").write_text("x"); left.chmod(0o500)
+    away = tmp_path / "away"; away.mkdir(); (away / "mine").write_text("m"); (tmp_path / "dassi-saved-link").symlink_to(away)
+    s = d.Saved(); assert not left.exists() and (away / "mine").exists() and s.at.parent == tmp_path and s.at.stat().st_mode & 0o777 == 0o700      # a killed turn's folder is gone, a link's aim is not
+    old, new = s.at / "a.bin", s.at / "b.bin"; old.write_text("x"); new.write_text("y"); os.utime(old, (1, 1)); s.clear(); assert not old.exists() and new.exists() and not s.full
+    for i in range(6): (s.at / f"{i}.bin").write_text("z" * 20)
+    s.clear(); assert s.full and not list(s.at.iterdir())
+    with pytest.raises(PermissionError): (s.at / "more.bin").write_text("z")
+    s.clear(); assert s.at.stat().st_mode & 0o777 == 0o500; s.close(); assert not s.at.exists()
+
+
+def test_a_new_browser_waits_until_none_of_the_old_is_left(monkeypatch):
+    alive, killed = [[41, 42], [42], []], []
+    monkeypatch.setattr(d, "_browsers", lambda: alive.pop(0)); monkeypatch.setattr(d.os, "kill", lambda p, s: killed.append((p, s)))
+    async def go(): await d._end_browser(types.SimpleNamespace(returncode=0))
+    run(go); assert killed == [(41, 9), (42, 9), (42, 9)]
+    monkeypatch.setattr(d, "_browsers", lambda: [41]); monkeypatch.setattr(d.asyncio, "sleep", lambda s, real=asyncio.sleep: real(0))
+    with pytest.raises(d.Failed, match="couldn't be ended"): run(go)
+
+
+def _starts(tmp_path, monkeypatch, capsys, records, step_s=.25):
+    """_run over stand-in browsers, one list of records a browser: (exit code, prompts sent, events, how many browsers ended)."""
+    sent, ended, left = [], [], iter(records)
+    class Br:
+        def __init__(self, rs): self.rs, self.last = iter(rs), None
+        async def call(self, m, p=None, timeout=0):
+            if m == "tool_exec":
+                if "error" in closed(p): raise d.Failed(closed(p)["error"])
+                return closed(p)
+            if m == "run": sent.append(p["prompt"])
+            if m == "task_result": self.last = next(self.rs, self.last); return self.last
+            return {"status": {"cliProtocolVersion": d.PROTOCOL}, "list_tabs": [{"tabId": 7, "url": f"http://{d.START}/"}, {"tabId": 8, "url": "https://shop.example/p?q=1"}], "run": {"taskId": "t"}}.get(m, {})
+    @contextlib.asynccontextmanager
+    async def fake(job, over=None):
+        assert job["bearer"] == "x"; job.pop("bearer")
+        try: yield types.SimpleNamespace(model_url="http://turn.example/r/v1"), Br(next(left, [{"status": "completed", "answer": "One browser too many."}])), asyncio.get_running_loop().create_future()
+        finally: ended.append(1)
+    monkeypatch.setattr(d, "browser_for", fake); monkeypatch.setattr(d, "STEP_S", step_s); d.POLL_S, d._OUT = .01, sys.stdout; st = tmp_path / ".harness/dassi"; st.mkdir(parents=True)
+    rc = run(lambda: d._run({"cwd": str(tmp_path), "state": str(st), "prompt": "the request", "model": "m", "bearer": "x"}))
+    return rc, sent, [json.loads(x) for x in capsys.readouterr().out.splitlines()], len(ended)
+
+
+OPEN = {"status": "running", "messages": [{"role": "user", "text": "p"}, CALL, {"role": "toolResult", "toolName": "browser_read", "text": "rows"}, {"role": "assistant", "text": "", "calls": [{"name": "codemode", "arguments": {"code": "while (1) {}"}}]}]}
+def test_a_step_that_never_ends_is_ended_with_its_browser_and_the_agent_goes_on(tmp_path, monkeypatch, capsys):
+    rc, sent, ev, ended = _starts(tmp_path, monkeypatch, capsys, [[OPEN], [{"status": "completed", "answer": "Done.", "messages": [{"role": "assistant", "text": "Done."}]}]])
+    assert rc == 0 and ended == 2 and ev[-1]["subtype"] == "success" and ev[-1]["result"] == "Done." and len([e for e in ev if e.get("subtype") == "init"]) == 1
+    blocks = [c for e in ev for c in (e.get("message") or {}).get("content", [])]; asked = [c["id"] for c in blocks if c["type"] == "tool_use"]; got = {c["tool_use_id"]: c for c in blocks if c["type"] == "tool_result"}
+    assert len(asked) == 2 and set(asked) == set(got) and got[asked[1]]["is_error"] and "didn't finish" in got[asked[1]]["content"]
+    record, rest = _record(sent[1]); assert sent[0] == rest == "the request" and "codemode, didn't finish" in sent[1] and "sign-ins on websites from before may be gone" in sent[1]
+    assert len([c for c in blocks if "started the browser again" in str(c.get("text"))]) == 1
+    assert [x.get("text") for x in record["done"]] == ["Looking.", "rows", None] and record["done"][2]["steps"][0]["arguments"] == {"code": "while (1) {}"} and record["pages"] == ["https://shop.example/p"]
+    kept = json.loads((tmp_path / ".harness/dassi/conversation.json").read_text())["said"]; assert [m["text"] for m in kept] == ["the request", "Done."]
+
+
+def test_a_second_one_ends_the_turn_as_incomplete_in_words(tmp_path, monkeypatch, capsys):
+    rc, sent, ev, ended = _starts(tmp_path, monkeypatch, capsys, [[OPEN], [OPEN]])
+    assert rc == 0 and ended == 2 and len(sent) == 2 and ev[-1]["subtype"] == "incomplete" and not ev[-1]["is_error"] and "second time in this turn" in ev[-1]["result"] and ev[-1]["reason"]
+    assert "second time" in json.loads((tmp_path / ".harness/dassi/conversation.json").read_text())["said"][-1]["text"]
+
+
+def test_a_persons_stop_works_at_once_while_a_step_has_no_answer(tmp_path, monkeypatch, capsys):
+    t = time.monotonic(); real = d.Transcript.feed
+    def feed(self, m, final):
+        if len(m) == 4 and time.monotonic() - t > .3: os.kill(os.getpid(), signal.SIGTERM)
+        return real(self, m, final)
+    monkeypatch.setattr(d.Transcript, "feed", feed); rc, sent, ev, ended = _starts(tmp_path, monkeypatch, capsys, [[OPEN]], 60)
+    assert rc == 143 and ended == 1 and len(sent) == 1 and time.monotonic() - t < 5
+
+
+@pytest.mark.parametrize("still", [OPEN["messages"][:3], [*OPEN["messages"], {"role": "toolResult", "toolName": "codemode", "text": "ok"}], [OPEN["messages"][0]]])
+def test_a_model_that_thinks_long_is_not_a_step_without_an_end(tmp_path, monkeypatch, capsys, still):
+    rc, sent, ev, ended = _starts(tmp_path, monkeypatch, capsys, [[{"status": "running", "messages": still}] * 40 + [{"status": "completed", "answer": "Done."}]], .1)
+    assert rc == 0 and ended == 1 and len(sent) == 1 and ev[-1]["result"] == "Done."
+
+
+def test_a_long_step_that_answers_in_time_is_left_alone(tmp_path, monkeypatch, capsys):
+    done = {"status": "completed", "answer": "Done.", "messages": [*OPEN["messages"], {"role": "toolResult", "toolName": "codemode", "text": "ok"}, {"role": "assistant", "text": "Done."}]}
+    rc, sent, ev, ended = _starts(tmp_path, monkeypatch, capsys, [[OPEN] * 20 + [done]], 2)
+    assert rc == 0 and ended == 1 and len(sent) == 1 and not [c for e in ev for c in (e.get("message") or {}).get("content", []) if c.get("is_error")]
 
 
 def test_the_browsers_temporary_folder_has_a_name_short_enough_for_its_socket(monkeypatch, tmp_path):
