@@ -19,6 +19,7 @@ import http.client
 import json
 import pathlib
 import socket
+import struct
 import sys
 import threading
 
@@ -206,6 +207,51 @@ def test_an_agent_that_ends_in_the_middle_of_an_answer_leaves_no_error_in_the_lo
         up.close()
         rs._HERMES_RELAY["routes"].pop(tok, None)
     assert reported == []
+
+
+def _reports(monkeypatch, handler) -> list:
+    """What a relay server with this handler reports when its caller resets the connection."""
+    reported, handled = [], threading.Event()
+    monkeypatch.setattr(rs.http.server.ThreadingHTTPServer, "handle_error", lambda *_a: reported.append(sys.exc_info()[0]))
+
+    class Server(rs._ModelRelayServer):
+        def handle_error(self, request, client_address):
+            super().handle_error(request, client_address)
+            handled.set()
+    srv = Server(("127.0.0.1", 0), handler)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        c = socket.create_connection(srv.server_address, timeout=5)
+        c.sendall(b"GET / HTTP/1.1\r\n")
+        c.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+        threading.Event().wait(0.2)
+        c.close()
+        assert handled.wait(5), "the server met no error"
+    finally:
+        srv.shutdown()
+        srv.server_close()
+    return reported
+
+
+def test_an_agent_that_hangs_up_between_two_requests_is_not_reported(monkeypatch):
+    assert _reports(monkeypatch, rs._HermesRelayHandler) == []
+
+
+def test_any_other_error_of_the_relay_is_still_reported(monkeypatch):
+    class Broken(rs._HermesRelayHandler):
+        def handle(self):
+            raise ValueError("a fault of ours")
+    assert _reports(monkeypatch, Broken) == [ValueError]
+
+
+def test_a_reset_while_the_relay_works_on_a_request_is_still_reported(monkeypatch):
+    class Working(rs._HermesRelayHandler):
+        def handle(self):
+            self.do_GET()
+
+        def _forward(self, _body):
+            raise ConnectionResetError
+    assert _reports(monkeypatch, Working) == [ConnectionResetError]
 
 
 def test_a_refused_connection_is_reported_rather_than_dropping_the_socket():
