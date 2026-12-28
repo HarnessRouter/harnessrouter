@@ -5,7 +5,8 @@ that owns nothing and with an empty environment, and stops it when the console t
     python3 -I starting.py <port> <progress folder> <wordmark.svg>
 
 The progress folder is written by entrypoint.sh: `total` (how many agents this start looks at), `seen` (one line for
-each it has come to) and `now` (the one being installed). Stdlib only."""
+each it has come to) and `now/` (a file for each one being installed). Stdlib only."""
+import contextlib
 import http.server
 import json
 import pathlib
@@ -60,12 +61,14 @@ def state(folder: pathlib.Path) -> dict:
     except (OSError, ValueError):
         return out
     if total > 0:
-        now = ""
+        busy = []
         try:
-            now = (folder / "now").read_text().strip()[:80]
+            for f in sorted((folder / "now").iterdir()):
+                with contextlib.suppress(OSError):         # it ended while we looked
+                    busy.append(f.read_text().strip())
         except OSError:
             pass
-        out.update(done=min(max(seen - 1, 0) if now else seen, total), total=total, now=now)
+        out.update(done=min(max(seen - len(busy), 0), total), total=total, now=", ".join(b for b in busy if b))
     return out
 
 
