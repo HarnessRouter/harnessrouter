@@ -97,7 +97,7 @@ echo "both is $(cat $TOOLS/bin/both)'s, left $(ls $INSTALLS_DIR | wc -l | tr -d 
         assert r.stdout.index("could not install Quick") < r.stdout.index("Venv is installed")
 
 
-@pytest.mark.parametrize("earlier, limit, least, most", [("kill -9 $(ps -o ppid= -p $BASHPID) $BASHPID", 900, 0, 3), ("sleep 5; false", 2, 2, 4)],
+@pytest.mark.parametrize("earlier, limit, least, most", [("me=$BASHPID; up=$(ps -o ppid= -p $me); echo killed > $T/killed; kill -9 $up $me", 900, 0, 3), ("sleep 5; false", 2, 2, 4)],
                          ids=["it-was-killed", "it-hangs"])
 def test_an_earlier_one_that_never_tidies_up_holds_nobody(tmp_path, earlier, limit, least, most):
     go = """
@@ -113,6 +113,7 @@ echo "linked after $(cat $T/linked), left $(ls $INSTALLS_DIR | wc -l | tr -d ' '
     assert FNS.count("SECONDS + 900") == 1
     r = _bash4(SETUP.format(t=tmp_path, n=3) + FNS.replace("SECONDS + 900", f"SECONDS + {limit}") + go)
     said = re.search(r"linked after (\d+), left 0", r.stdout)
+    assert (tmp_path / "killed").exists() == ("kill" in earlier) and ("could not install First" in r.stdout) != ("kill" in earlier), r.stdout
     assert ("WARN: the install of first was cut off before its end" in r.stdout) == ("kill" in earlier), r.stdout
     assert "still" not in r.stdout and "install of later was cut off" not in r.stdout
     assert r.returncode == 0 and "Later is installed" in r.stdout and said and least <= int(said[1]) <= most, (r.stdout, r.stderr)
