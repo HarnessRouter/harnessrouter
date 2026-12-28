@@ -96,6 +96,23 @@ echo "both is $(cat $TOOLS/bin/both)'s, left $(ls $INSTALLS_DIR | wc -l | tr -d 
         assert r.stdout.index("could not install Quick") < r.stdout.index("Venv is installed")
 
 
+@pytest.mark.parametrize("earlier, limit, least, most", [("kill -9 $(ps -o ppid= -p $BASHPID) $BASHPID", 900, 0, 3), ("sleep 5", 2, 2, 4)],
+                         ids=["it-was-killed", "it-hangs"])
+def test_an_earlier_one_that_never_tidies_up_holds_nobody(tmp_path, earlier, limit, least, most):
+    go = """
+TOOLS=$T/tools; mkdir -p $TOOLS/bin; backend_bin() { echo $TOOLS/bin/$1; }
+first() { sleep 0.5; EARLIER; }
+npm() { after_earlier_commands; echo "$SECONDS" > $T/linked; : > $TOOLS/bin/$1; chmod 755 $TOOLS/bin/$1; }
+current first v1 || install_base first First first
+current later v1 || install_base later Later npm later
+installs_below 1; echo "linked after $(cat $T/linked), left $(ls $INSTALLS_DIR | wc -l | tr -d ' ')"
+""".replace("EARLIER", earlier)
+    assert FNS.count("SECONDS + 900") == 1
+    r = _bash4(SETUP.format(t=tmp_path, n=3) + FNS.replace("SECONDS + 900", f"SECONDS + {limit}") + go)
+    said = re.search(r"linked after (\d+), left 0", r.stdout)
+    assert r.returncode == 0 and "Later is installed" in r.stdout and said and least <= int(said[1]) <= most, (r.stdout, r.stderr)
+
+
 def test_the_apt_lock_is_waited_for_and_not_handed_on(tmp_path):
     """What a package starts and leaves running doesn't keep the lock, and one that waits too long says so and goes on."""
     fn = _fn("apt_alone").replace("/run/harnessrouter-apt.lock", str(tmp_path / "lock")).replace("-w 900", "-w 1")

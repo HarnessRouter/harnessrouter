@@ -513,11 +513,14 @@ installs_below() {
 }
 # after_earlier_commands: returns when every install that began before this one and puts a command into $TOOLS/bin has ended.
 # Two bases can want one name there, and the one that comes first in install_backends has it, however fast the other was.
-# INSTALL_PIDS is this subshell's copy, from when it began, so it only ever waits for earlier ones.
+# INSTALL_PIDS is this subshell's copy, from when it began, so it only ever waits for earlier ones. Their files are the main
+# shell's to remove (installs_below, which looks all the time), so one that was killed is waited for no longer either.
 after_earlier_commands() {
-  local b
+  local b until=$((SECONDS + 900))
   for b in "${INSTALL_PIDS[@]}"; do
-    case "$(backend_bin "$b")" in "$TOOLS/bin/"*) while [ -e "$INSTALLS_DIR/$b" ]; do sleep 0.2; done ;; esac
+    case "$(backend_bin "$b")" in
+      "$TOOLS/bin/"*) while [ -e "$INSTALLS_DIR/$b" ] && [ "$SECONDS" -lt "$until" ]; do sleep 0.2; done ;;
+    esac
   done
 }
 # apt_alone <command…>: apt and dpkg hold a lock of their own and fail while another holds it, so whoever needs them waits here.
