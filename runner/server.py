@@ -22211,6 +22211,9 @@ def _run_turn_proc(turn_id: str, cmd: list[str], env: dict, cwd: str, normalize,
         # reason, and the result event a failed turn shows as its answer. The harness's own account
         # (#504) keeps them: error_detail is read from raw_tail, frames and all.
         raw_tail = "\n".join(errbuf[-30:]).strip()
+        for ln in errbuf:
+            if ln.startswith("dassi driver: chromium ended"):      # the browser's own words, which the turn's sentence can't hold
+                print(f"[runner] turn {turn_id}: {ln}", flush=True)
         tail = _without_traceback_frames(raw_tail)
         ev_err = (result_ev or {}).get("result") or (result_ev or {}).get("error") or ""
         # A TRACEBACK FRAME IS NOT A REFUSAL, and the refusal wins over everything else below.

@@ -270,3 +270,26 @@ def test_the_job_holds_no_key_and_instructions_go_with_every_turn(tmp_path):
     j = go(); assert "real-key" not in json.dumps(j) + json.dumps(env) and j["bearer"] == env[b.KEY_ENV] == "placeholder" and "Be brief." in j["prompt"] and not go(resume_session_id="t-1")["resume"]
     st = tmp_path / b.STATE; st.mkdir(parents=True); (st / "conversation.json").write_text(json.dumps({"id": "t-1"}))
     again = go(resume_session_id="t-1"); assert again["resume"] == "t-1" and again["prompt"] == j["prompt"] and again["said"] == "Do it." and not go(resume_session_id="t-2")["resume"]
+
+
+def test_the_browsers_temporary_folder_has_a_name_short_enough_for_its_socket(monkeypatch, tmp_path):
+    """Chromium puts a socket under TMPDIR and ends at once when its path is over 107 characters, which every real task's folder makes it (0.47.0-rc.2)."""
+    seen = {}
+    class Ended:
+        returncode = 1
+        async def wait(self): return 1
+    async def start(*argv, **k):
+        if argv[0] == "chromium":
+            seen.update(k); k["stdout"].write(b"Socket path too long\nkey " + b"k" * 40); k["stdout"].flush()
+        return Ended()
+    deep = tmp_path / ("d" * 60) / ("e" * 60); deep.mkdir(parents=True); monkeypatch.setattr(tempfile, "tempdir", str(deep)); ext = tmp_path / "ext"; ext.mkdir()
+    async def quiet(self, path): self.path = path
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", start); monkeypatch.setattr(d.Bridge, "start", quiet); said = []
+    monkeypatch.setattr(d.sys, "stderr", types.SimpleNamespace(write=said.append, flush=lambda: None))
+    async def go():
+        with pytest.raises(d.Failed, match="ended before it was ready"):
+            async with d.browser_for({"relay": "http://127.0.0.1:1/v1", "bearer": "x", "cwd": str(tmp_path), "state": str(tmp_path / "st"), "extension": str(ext), "chromium": "chromium"}): pass
+    run(go)
+    assert len(seen["env"]["TMPDIR"] + "/org.chromium.Chromium.AbCdEf/SingletonSocket") <= 107 and seen["env"]["TMPDIR"] == "/proc/self/cwd" and seen["cwd"].startswith(str(deep)) and seen["env"]["HOME"] == seen["cwd"]
+    line = next(x for x in "".join(said).split("\n") if "chromium ended" in x)
+    assert "ended with 1: Socket path too long / key …" in line and "kkk" not in line
