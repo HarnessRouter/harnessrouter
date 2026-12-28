@@ -60,6 +60,9 @@ const LOGO: Record<string, string> = {
   // light surface and on a dark one, as Z Code's does. The Apache-2.0 vercel-labs/fx repository itself
   // ships no brand mark, so the site's icon is the project's own, the way grok's and qoder's are.
   fx: '/logos/fx.svg',
+  // Dassi's own app icon (dassi.ai/icon128.png, unchanged at its own 128 px): a white d on an orange rounded square, so
+  // it carries on a light surface and on a dark one.
+  dassi: '/logos/dassi.png',
 };
 // No entry for vtcode: that base is not in this tree at all (its headless mode drops a harness's
 // MCP servers — docs/support-matrix-notes.md), so neither its mark nor its row is carried here.
