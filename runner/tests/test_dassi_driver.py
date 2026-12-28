@@ -234,6 +234,17 @@ def test_only_what_websites_stored_stays_in_the_profile(tmp_path):
     link = tmp_path / "link"; link.symlink_to(outside); d.sites_only(link); assert not link.exists() and (outside / "a").exists()
 
 
+def test_what_a_cut_off_browser_left_does_not_reach_the_next_start(tmp_path):
+    """Chromium's marks of a running browser are links, one of them to its socket under this process's own short name: a browser that
+    was killed leaves them, and the next start takes them away before its browser looks."""
+    marks = {"SingletonLock": "host-3677", "SingletonCookie": "123", "SingletonSocket": d.HERE + "/org.chromium.Chromium.AbCdEf/SingletonSocket"}
+    (tmp_path / "Default").mkdir()
+    for name, to in marks.items():
+        (tmp_path / name).symlink_to(to)
+    assert d.sites_only(tmp_path)
+    assert not [n for n in marks if (tmp_path / n).is_symlink()] and (tmp_path / "Default").is_dir()
+
+
 def test_the_record_is_private_and_another_tasks_is_not_read(tmp_path):
     c = d.Conversation(tmp_path, ""); c.ask("q"); assert (tmp_path / "conversation.json").stat().st_mode & 0o77 == 0
     assert d.Conversation(tmp_path, c.sid).said and d.Conversation(tmp_path, "dassi-other").before(10**6) == ("", 0)
