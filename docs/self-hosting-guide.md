@@ -1302,6 +1302,9 @@ Aider, OpenHands and Agent Zero are the largest of the set: each environment is 
 a minute or two to install on a fresh volume. All three are in the default list; leave any of them
 out of `HR_BACKENDS` if you will not use it, and the console stops offering it.
 
+The first start installs up to three of them at the same time, fewer when the machine has fewer CPU cores or little
+free memory. Set `HR_INSTALLS_AT_ONCE` to a number from 1 to 9 to choose it yourself; `1` installs them one after another.
+
 JiuwenSwarm (`jiuwenswarm`) is **not** in the default list, and it is the one base where that is
 about size: its environment is 262 distributions and 2.1 GB (workswarm 0.2.10), more than twice
 the largest base above. Add it to `HR_BACKENDS` when you want it:
