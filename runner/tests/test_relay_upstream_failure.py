@@ -15,6 +15,7 @@ above it, so a silent provider could never be reported as one — the cap always
 These tests drive the real handler against a real socket, because that is where the defect lived:
 the shape of what reaches the client when the upstream misbehaves, not the parsing of a body.
 """
+import contextlib
 import http.client
 import json
 import pathlib
@@ -221,9 +222,12 @@ def _reports(monkeypatch, handler) -> list:
     srv = Server(("127.0.0.1", 0), handler)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     try:
-        c = socket.create_connection(srv.server_address, timeout=5)
-        c.sendall(b"GET / HTTP/1.1\r\n")
-        c.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+        c = socket.socket()
+        c.settimeout(5)
+        c.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))   # before the server can close: a closed one refuses it
+        c.connect(srv.server_address)
+        with contextlib.suppress(BrokenPipeError, ConnectionResetError):   # a handler that fails at once may be gone already
+            c.sendall(b"GET / HTTP/1.1\r\n")
         threading.Event().wait(0.2)
         c.close()
         assert handled.wait(5), "the server met no error"
