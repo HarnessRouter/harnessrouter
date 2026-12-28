@@ -96,7 +96,7 @@ For version pinning, Compose, and scripted setup, see the [setup guide](docs/sel
 docker logs -f harnessrouter
 ```
 
-The first launch installs the enabled harness CLIs, which took about 12 minutes on a cloud VM with 4 vCPUs. For a smaller and faster start, [install only the harnesses you want](docs/self-hosting-guide.md#configuration) with `HR_BACKENDS`. Continue when the logs show:
+The first launch installs the enabled harness CLIs, which took about 6 minutes on a cloud VM with 4 vCPUs. For a smaller and faster start, [install only the harnesses you want](docs/self-hosting-guide.md#configuration) with `HR_BACKENDS`. Continue when the logs show:
 
 ```text
 [harnessrouter] ready on :3000

@@ -474,10 +474,12 @@ current() {
   return 1
 }
 # ── several installs at once ─────────────────────────────────────────────────────────────────────
-# One after another they left most of the machine idle and made the first start take about twelve minutes.
+# One after another they left most of the machine idle and made the first start take about twelve minutes
+# (measured on 4 cores, the default list: 697 s one by one, 354 s three at once, the same files).
 # Each already has its own uid, HOME, temporary directories, log and tree, and runs in a subshell; what they share is
 # apt (apt_alone) and the variables of this script, so what needs a finished install comes after installs_below 1.
-# How many: three, fewer with fewer cores, and one for each 1.5 GB of memory this container has free.
+# How many: three, fewer with fewer cores, and one for each GB of memory this container has free
+# (all three together took 665 MB at most).
 # HR_INSTALLS_AT_ONCE=1 is one after another.
 installs_at_once() {
   local n=3 cores mem limit used quota period
@@ -491,7 +493,7 @@ installs_at_once() {
   used="$(cat /sys/fs/cgroup/memory.current 2>/dev/null)" || used=0
   if [[ "$limit" =~ ^[0-9]+$ ]] && [ $(((limit - used) / 1048576)) -lt "${mem:-0}" ]; then mem=$(((limit - used) / 1048576)); fi
   [ "$n" -le "$cores" ] || n="$cores"
-  [ "$n" -le $((${mem:-0} / 1500)) ] || n=$((${mem:-0} / 1500))
+  [ "$n" -le $((${mem:-0} / 1000)) ] || n=$((${mem:-0} / 1000))
   [ "$n" -ge 1 ] || n=1
   echo "$n"
 }

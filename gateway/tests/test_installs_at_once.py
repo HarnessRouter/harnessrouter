@@ -43,7 +43,7 @@ def test_so_many_run_at_once_and_a_failed_one_stops_nobody(tmp_path, n):
 
 @pytest.mark.parametrize("cores, free_mb, limit, used, asked, want", [
     (4, 16000, "max", 0, "", 3), (2, 16000, "max", 0, "", 2), (1, 16000, "max", 0, "", 1),
-    (4, 3200, "max", 0, "", 2), (4, 900, "max", 0, "", 1), (8, 16000, str(4 << 30), 1 << 30, "", 2),
+    (4, 3200, "max", 0, "", 3), (4, 2900, "max", 0, "", 2), (4, 900, "max", 0, "", 1), (8, 16000, str(4 << 30), 2 << 30, "", 2),
     (4, 16000, "max", 0, "1", 1), (1, 900, "max", 0, "5", 5), (4, 16000, "max", 0, "many", 3),
     ("4 of 1.0", 16000, "max", 0, "", 1), ("8 of 2.5", 16000, "max", 0, "", 2), ("2 of 4.0", 16000, "max", 0, "", 2), ("8 of 0.5", 16000, "max", 0, "", 1)])
 def test_fewer_at_once_on_a_smaller_machine(tmp_path, cores, free_mb, limit, used, asked, want):
