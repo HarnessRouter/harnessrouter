@@ -404,6 +404,15 @@ def sites_only(profile: Path) -> bool:
     return False
 
 
+def page_files_only(profile: Path) -> None:
+    """Uploads use files the page makes: Chromium's own switch for the extension's file access is off before every start. sites_only
+    has taken the old settings away, so this is the whole file."""
+    site = profile / "Default"
+    site.mkdir(parents=True, exist_ok=True, mode=0o700)
+    with open(site / "Preferences", "x") as f:
+        json.dump({"extensions": {"settings": {EXTENSION_ID: {"newAllowFileAccess": False}}}}, f)
+
+
 def _readable(jar: Path) -> bool:
     """Whether the cookie file is whole. A browser killed while writing leaves a journal, which SQLite rolls back here."""
     try:
@@ -610,6 +619,7 @@ async def browser_for(job: dict, over: asyncio.Future | None = None):
         ext = scratch / "extension"
         await asyncio.to_thread(shutil.copytree, job["extension"], ext)      # Chromium writes an index beside the manifest and refuses a folder it can't write to
         job["signed_out"] = not await asyncio.to_thread(sites_only, profile)
+        page_files_only(profile)
         await proxy.start()
         proxy.bridge = str(scratch / "dassi.sock")                             # mkdtemp made the folder 0700
         await bridge.start(proxy.bridge)
@@ -741,10 +751,25 @@ async def _own_values_gone(bridge: Bridge, tab: int) -> None:
                                     "params": {"origin": ORIGIN, "storageTypes": "local_storage"}}}, timeout=15)
 
 
+async def _page_files_only(bridge: Bridge, tab: int) -> None:
+    """The switch of page_files_only holds in the browser that runs. A Chromium that no longer knows it ends the turn before the task."""
+    async def cdp(method: str, params: dict) -> dict:
+        return (await bridge.call("tool_exec", {"tool": "cdp", "tabId": tab, "toolParams": {"tabId": tab, "method": method, "params": params}},
+                                  timeout=15)).get("details") or {}
+    field = (await cdp("Runtime.evaluate", {"expression": "Object.assign(document.createElement('input'), {type: 'file'})"})).get("result") or {}
+    try:
+        await cdp("DOM.setFileInputFiles", {"files": ["/dev/null"], "objectId": field.get("objectId")})
+    except Failed as e:
+        if "Not allowed" in str(e):
+            return
+    raise Failed("The browser didn't start the way this version of the runner needs, so the task wasn't started.")
+
+
 async def _task(job: dict, bridge: Bridge, cwd: str, state: Path, running: list[str]) -> int:
     talk = Conversation(state, str(job.get("resume") or ""))
     tab = await _tab(bridge)
     await _own_values_gone(bridge, tab)
+    await _page_files_only(bridge, tab)
     # Three characters a token: fewer than most text has, so the record never fills the window by itself.
     if len(job["prompt"]) > WINDOW * 4:
         raise Failed("This message is longer than the model can take. Send it in parts, or choose a model with a larger window.")
