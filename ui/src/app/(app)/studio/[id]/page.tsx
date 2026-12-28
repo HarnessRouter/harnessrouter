@@ -30,6 +30,7 @@ import { channelOf, PublishPage, type Channel } from '@/components/hrui/setup/Pu
 import { hasSettingsDraft, layerOf, useBrickNav, type CapTab, type LayerKey } from '@/components/hrui/setup/settingsModel';
 import { SetUpApp } from '@/components/hrui/SetUpApp';
 import { Skel, SkLine, SkRows, SkThread } from '@/components/hrui/Skel';
+import { stateOf } from '@/components/hrui/setup/fmt';
 import { filterTasks, NO_FILTER, TaskList, useLinkedTask, useTaskList, type TaskFilter } from '@/components/hrui/setup/TaskRail';
 import { NewTaskHead, RecordedHead, TaskHead } from '@/components/hrui/setup/TaskDetail';
 import { FilesPanel, type OpenFile } from '@/components/hrui/setup/TurnFiles';
@@ -110,6 +111,11 @@ export default function SetupPage() {
   // a setup this tab has just made (start/seed.ts) opens with its record and an empty list in hand
   const [fresh] = useState(() => !!seededSetup(id));
   const list = useTaskList(id, cards, nudge, { fresh });
+  // a call here is over and its task still says running for a moment: the list reads on until it doesn't, and then the
+  // harness is read again, or its panel would say Running now until the page is loaded again
+  const [callOver, setCallOver] = useState('');
+  const overCard = callOver ? list.byId.get(callOver) : undefined, settled = !!overCard && stateOf(overCard) !== 'running';
+  useEffect(() => { if (settled) { setCallOver(''); reload(); } }, [settled, reload]);
   const [f, setF] = useState<TaskFilter>(NO_FILTER);
   const { shown } = useMemo(() => filterTasks(list, f), [list, f]);
   // a produced file open beside the conversation: every file of the task, and the one shown; docked
@@ -382,7 +388,7 @@ export default function SetupPage() {
                   <button type="button" className="link-q inl" onClick={linked.retry}>Try again</button></div>
               ) : null}
               <div className="convo" hidden={linkFailed}>
-                <Playground r={row} onRan={() => { setNudge((n) => n + 1); reload(); }} onCallOver={list.callOver}
+                <Playground r={row} onRan={() => { setNudge((n) => n + 1); reload(); }} onCallOver={(sid) => { list.callOver(sid); setCallOver(sid); }}
                   onPreview={(files, key) => setPreview({ files, key })} previewKey={preview?.key || null}
                   slot={slot} onBorn={bornTest} onLive={setWorking} onModel={setTaskModel} onFollowUp={() => newTest()} onBranch={branchTest} taskHref={pgHref} handedRec={handedRec}
                   onReplay={(on) => { setReplaying(on); if (on) setPlayed(true); }}
