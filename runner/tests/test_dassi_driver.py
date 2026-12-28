@@ -283,6 +283,13 @@ def test_the_job_holds_no_key_and_instructions_go_with_every_turn(tmp_path):
     again = go(resume_session_id="t-1"); assert again["resume"] == "t-1" and again["prompt"] == j["prompt"] and again["said"] == "Do it." and not go(resume_session_id="t-2")["resume"]
 
 
+@pytest.mark.parametrize("own", ["", "  \n", "Be brief.\n\nThe request:\nis what people call it. deliver_file is a word too.  End."])
+def test_every_message_says_how_a_file_reaches_the_person_and_keeps_the_persons_instructions_whole(own):
+    said = b.prompt_with(own, "Make a table.\n")
+    head, tail = said.split(b.FILES)
+    assert head == "Instructions for this conversation:\n" and tail == (f"\n\n{own.strip()}" if own.strip() else "") + "\n\nThe request:\nMake a table.\n"
+
+
 def test_the_browsers_temporary_folder_has_a_name_short_enough_for_its_socket(monkeypatch, tmp_path):
     """Chromium puts a socket under TMPDIR and ends at once when its path is over 107 characters, which every real task's folder makes it (0.47.0-rc.2)."""
     seen = {}

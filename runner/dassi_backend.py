@@ -57,10 +57,17 @@ def session_present(cwd: str, cmd: list, sid: str) -> bool:
     return bool(_TASK_RE.fullmatch(sid or "")) and _book(cwd).get("id") == sid
 
 
+# deliver_file is the call that puts a file among a task's results, where the driver takes it from. It also starts a browser download, which
+# this browser doesn't make. An agent that isn't told keeps trying and reports a failure that isn't one (gpt-5.5, 0.47.0-rc.3).
+FILES = ("How files work here: call deliver_file once for each file or folder the person should get. That call hands it over: it is saved for the "
+         "person when your answer ends. This browser makes no downloads, so the call also reports a blocked download (FILE_BLOCKED). That is "
+         "expected and the file is handed over all the same: don't try again or look for another way, and don't report it as a problem.")
+
+
 def prompt_with(agent_doc: str, prompt: str) -> str:
     """The message as Dassi gets it. Dassi reads no instructions file, and each turn is a new Dassi task, so they go with every one."""
     doc = (agent_doc or "").strip()
-    return f"Instructions for this conversation:\n{doc}\n\nThe request:\n{prompt}" if doc else prompt
+    return f"Instructions for this conversation:\n{FILES}{chr(10) * 2 + doc if doc else ''}\n\nThe request:\n{prompt}"
 
 
 def build(provider, auth, model, prompt, cwd, env, *, relay, hand_over, own_user, resume_session_id=None, agent_doc=""):
