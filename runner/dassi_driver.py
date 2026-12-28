@@ -855,7 +855,11 @@ async def _tab(bridge: Bridge) -> int:
     blank tab takes no command."""
     until, said, tabs = time.monotonic() + TAB_S, "", []
     while time.monotonic() < until:
-        tabs = await bridge.call("list_tabs", {"all": True}, timeout=10)
+        try:
+            tabs = await bridge.call("list_tabs", {"all": True}, timeout=10)
+        except Failed as e:                                                    # not even its tabs can be read: the same trouble
+            print(f"dassi driver: no first page, the tabs can't be read: {e}", file=sys.stderr, flush=True)
+            raise NoPage(str(e)) from None
         for t in tabs:
             if urlsplit(str(t.get("url") or "")).hostname == START:
                 try:
