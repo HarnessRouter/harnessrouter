@@ -220,19 +220,22 @@ export function StackPanel({ r, live, off, onToggle, focus, now, drops, taskMode
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={off ? 'M15 6l-6 6 6 6' : 'M9 6l6 6-6 6'} /></svg>
         </button>
       </div>
-      {/* the status floats over the top of the illustration's room, so one line or two never moves it */}
+      {/* the status floats over the top of the illustration's room, so one line or three never moves it; it ends
+          where the two tabs beside it begin */}
       <div className="stack-art">
-        {/* two small tabs at the drawing's own top right, beside what they change (Vivian, 12-04): the brick, or the
-            same harness standing as its agent */}
-        {r.h.id && !flat ? (
-          <div className="stack-as" role="tablist" aria-label="Show as" onKeyDown={(e) => tabKeys(e, ['stack', 'agent'] as const, asAgent ? 'agent' : 'stack', (k) => setAsAgent(k === 'agent'))}>
-            <button type="button" role="tab" aria-selected={!asAgent} tabIndex={asAgent ? -1 : 0} onClick={() => setAsAgent(false)}>Brick</button>
-            <button type="button" role="tab" aria-selected={asAgent} tabIndex={asAgent ? 0 : -1} onClick={() => setAsAgent(true)}>Agent</button>
+        <div className="stack-top">
+          {/* two small tabs at the drawing's own top right, beside what they change (Vivian, 12-04): the brick, or the
+              same harness standing as its agent */}
+          {r.h.id && !flat ? (
+            <div className="stack-as" role="tablist" aria-label="Show as" onKeyDown={(e) => tabKeys(e, ['stack', 'agent'] as const, asAgent ? 'agent' : 'stack', (k) => setAsAgent(k === 'agent'))}>
+              <button type="button" role="tab" aria-selected={!asAgent} tabIndex={asAgent ? -1 : 0} onClick={() => setAsAgent(false)}>Brick</button>
+              <button type="button" role="tab" aria-selected={asAgent} tabIndex={asAgent ? 0 : -1} onClick={() => setAsAgent(true)}>Agent</button>
+            </div>
+          ) : null}
+          <div className="now">
+            {now ? <><span className="dot run" /><span>{now}</span></> : running.length ? <><span className="dot run" /><span><b>Running now</b> · {running.join(', ')}</span></>
+              : <><span className="dot" /><span>Idle{r.lastAny ? ` · last task ${ago(r.lastAny)}` : ''}</span></>}
           </div>
-        ) : null}
-        <div className="now">
-          {now ? <><span className="dot run" /><span>{now}</span></> : running.length ? <><span className="dot run" /><span><b>Running now</b> · {running.join(', ')}</span></>
-            : <><span className="dot" /><span>Idle{r.lastAny ? ` · last task ${ago(r.lastAny)}` : ''}</span></>}
         </div>
         {/* the brick keeps its place under the agent, unseen, so the column is the same height either way and nothing
             under it moves when the two are switched (Vivian, 12-04); the agent is laid over it, whole at once */}
