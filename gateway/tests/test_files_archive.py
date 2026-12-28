@@ -87,3 +87,28 @@ def test_a_readable_changed_set_still_archives_every_file(monkeypatch, tmp_path)
     assert r.status_code == 200
     assert sorted(zipfile.ZipFile(io.BytesIO(r.content)).namelist()) == [
         "output/notes.txt", "report.pdf"]
+
+
+def test_a_file_with_a_date_no_zip_can_hold_is_in_the_archive(monkeypatch, tmp_path):
+    """A file written by a build that sets every date to zero, or one dated far ahead, refused the whole download."""
+    import tarfile
+    saved = tmp_path / "saved.tgz"
+    dates = {"zero.txt": 0, "before.txt": -5, "now.txt": 1_790_000_000, "far.txt": 2**35}
+    with tarfile.open(saved, "w:gz", format=tarfile.PAX_FORMAT) as t:
+        for name, at in dates.items():
+            m = tarfile.TarInfo("./" + name)
+            m.size, m.mtime = 1, at
+            t.addfile(m, io.BytesIO(b"x"))
+
+    async def tar(sid):
+        return tarfile.open(saved, "r:gz")
+
+    async def nothing(*a, **k):
+        return {}
+    _wire(monkeypatch, tmp_path, {})
+    monkeypatch.setattr(gw, "_workspace_tar", tar)
+    monkeypatch.setattr(gw, "_app_writes_since", nothing)
+    r = TestClient(gw.app).get("/v1/sessions/s1/files/archive")
+    assert r.status_code == 200, r.text
+    years = {i.filename: i.date_time[0] for i in zipfile.ZipFile(io.BytesIO(r.content)).infolist()}
+    assert years == {"zero.txt": 1980, "before.txt": 1980, "now.txt": 2026, "far.txt": 2106}
