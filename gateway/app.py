@@ -12356,7 +12356,8 @@ _NOT_OFFERED: dict[str, frozenset[str]] = {
     #   grok-4.3        said DONE with no file handed over
     #   grok-4.6        declined to answer with a given word
     #   llama-3.3-70b   writes its tool calls as prose
-    "dassi": frozenset({"gpt-5.6-terra", "gpt-6-luna", "grok-4.3", "grok-4.6", "llama-3.3-70b"}),
+    # and OpenRouter has no route for step-5-preview and muse-ember-1.1, so they were not measured.
+    "dassi": frozenset({"gpt-5.6-terra", "gpt-6-luna", "grok-4.3", "grok-4.6", "llama-3.3-70b", "step-5-preview", "muse-ember-1.1"}),
     "vimax": frozenset({"grok-4.6", "claude-fable-5-1", "claude-haiku-4.5", "nemotron-3-super", "gpt-5.4-mini",
                         "nemotron-3.5-lightning"}),
 }

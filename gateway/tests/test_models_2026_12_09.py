@@ -83,15 +83,15 @@ def test_openrouter_and_tokenrouter_hold_muse_ember_1_1_and_vercel_does_not():
 
 
 def test_muse_ember_1_1_sits_just_before_1_0_wherever_1_0_is_offered():
-    assert _bases(NEW) == _bases(SIB) and len(_bases(NEW)) == BASES
+    assert _bases(NEW) | {"dassi"} == _bases(SIB) and len(_bases(SIB)) == BASES      # 1.1 wasn't measured on dassi (no route on OpenRouter)
     for b in _bases(NEW):
         ms = gw._MODEL_CATALOG[b]["models"]
         assert ms.count(NEW) == 1 and ms.index(NEW) + 1 == ms.index(SIB), b
     o = list(gw._MODEL_ORDER)
     i = o.index("muse-spark-1.1")
     assert o[i:i + 5] == ["muse-spark-1.1", NEW, SIB, "muse-glimmer-1.5", "muse-glimmer-30b"]   # glimmer 1.5: 2026-12-19
-    for gone in gw._NOT_OFFERED.values():
-        assert (NEW in gone) == (SIB in gone)
+    for b, gone in gw._NOT_OFFERED.items():
+        assert (NEW in gone) == (SIB in gone or b == "dassi")
     for pair, refused in gw._CHANNEL_REFUSES.items():
         assert (NEW in refused) == (SIB in refused), pair
     assert {"zcode", "jiuwenswarm"} <= _bases(NEW)
@@ -99,7 +99,7 @@ def test_muse_ember_1_1_sits_just_before_1_0_wherever_1_0_is_offered():
 
 def test_the_console_lists_muse_ember_1_1_where_it_lists_1_0():
     ts = HARNESS_TS.read_text()
-    assert ts.count(f"'{NEW}', '{SIB}'") == ts.count(f"'{NEW}'") == ts.count(f"'{SIB}'") == BASES
+    assert ts.count(f"'{NEW}', '{SIB}'") == ts.count(f"'{NEW}'") == ts.count(f"'{SIB}'") - 1 == BASES - 1
 
 
 # ── ling-3.2-flash, back ───────────────────────────────────────────────────────────────────────
