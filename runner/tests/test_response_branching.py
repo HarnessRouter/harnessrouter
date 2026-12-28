@@ -151,6 +151,27 @@ def test_real_runner_branch_is_idempotent_and_its_checkpoint_has_full_commit(run
     assert runner.post(url, content=body).status_code == 409
 
 
+def test_a_branch_of_a_dassi_task_holds_no_sign_in_and_no_conversation_and_the_task_keeps_its_own(runner, history, tmp_path):
+    """Whoever branches a task gets its files, never the first person's sign-ins. In the checkpoint they are, or the task itself
+    would lose them; here even committed ones, as an old workspace could hold them."""
+    source, _, _ = history
+    kept = {".harness/dassi/profile/Default/Cookies": "signed in", ".harness/dassi/conversation.json": "said",
+            ".harness/dassi/files.json": "{}", ".harness/dassi/profile/Default/Local Storage/leveldb/1.log": "a website's"}
+    for name, text in kept.items():
+        (source / name).parent.mkdir(parents=True, exist_ok=True)
+        (source / name).write_text(text)
+    git(source, "add", "--force", "-A")
+    git(source, "commit", "-qm", "with the browser's folder")
+    at = git(source, "rev-parse", "HEAD")
+    body = checkpoint(source, tmp_path / "source.tgz").read_bytes()
+    assert runner.post(f"/hydrate?identifier=branch&branch_commit={at}&branch_head={at}&branch_backend=dassi", content=body).status_code == 200
+    target = Path(server._ws("branch"))
+    assert (target / "answer.txt").read_text() == "turn 3" and not (target / ".harness/dassi").exists()
+    # the task itself, brought back from the same checkpoint, has all of it
+    assert runner.post("/hydrate?identifier=task", content=body).status_code == 200
+    assert {n: (Path(server._ws("task")) / n).read_text() for n in kept} == kept
+
+
 def test_empty_branch_never_becomes_a_fresh_workspace(runner):
     assert runner.post("/hydrate?identifier=empty&branch_commit=" + "a" * 40, content=b"").status_code == 409
     assert not Path(server._ws("empty")).exists()

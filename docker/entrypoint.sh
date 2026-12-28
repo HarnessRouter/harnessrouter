@@ -373,6 +373,8 @@ backend_bin() {
     # vimax has no binary of its own either: the turn process is runner/vimax_driver.py, which
     # imports ViMax from a venv of its own (install_vimax).
     vimax) echo "$TOOLS/vimax-venv/bin/python" ;;
+    # dassi is an extension on the volume and a Chromium in the container: the link is there when both are.
+    dassi) echo "$TOOLS/dassi/chromium" ;;
     mimo)   echo "$TOOLS/bin/mimo" ;;
     jcode)  echo "$TOOLS/bin/jcode" ;;
     opensquilla) echo "$TOOLS/opensquilla-venv/bin/opensquilla" ;;
@@ -510,7 +512,7 @@ install_base() {
 # can gain no privilege (--no-new-privs: no setuid program in the image changes its uid back).
 INSTALL_UID_BASE=19000
 # A new base goes at the END, so no base's uid moves; a base that is gone leaves `-` in its place.
-INSTALL_UID_ORDER=" claude codex hermes pi dsh opencode kilo qwen gemini cline omp goose kimi minimax grok aider openhands agentzero systemone cheetahclaws mimo jcode opensquilla nanobot zeroclaw qoder vibe docker-agent fast-agent dcode - realtime zcode jiuwenswarm fx vimax "
+INSTALL_UID_ORDER=" claude codex hermes pi dsh opencode kilo qwen gemini cline omp goose kimi minimax grok aider openhands agentzero systemone cheetahclaws mimo jcode opensquilla nanobot zeroclaw qoder vibe docker-agent fast-agent dcode - realtime zcode jiuwenswarm fx vimax dassi "
 IU_UID=""; IU_HOME=""
 declare -A IU_HELD=()
 # Every directory the current install has filled, held or given back (a base can fill more than one:
@@ -1180,6 +1182,62 @@ if have != sys.argv[1]:
     sys.exit(f"realtime-harness reports {have}, wanted {sys.argv[1]}")
 ' "$REALTIME_PIN" || { rm -rf "$TOOLS/realtime-venv"; return 1; }
   [ -x "$TOOLS/realtime-venv/bin/rth" ] || { echo "realtime: no rth command in the venv"; rm -rf "$TOOLS/realtime-venv"; return 1; }
+}
+
+# Dassi (dassi.ai, Omnify Labs): an agent that works in a real browser tab. The dassi base runs one task per process,
+# runner/dassi_driver.py, which starts a Chromium of its own with Dassi's extension in it. OPT-IN: add `dassi` to HR_BACKENDS.
+#
+# THE LICENCE decides where it comes from. The standalone build is free to use for any purpose and may not be passed on: an
+# automated install "must download it from Omnify Labs' official release location". So no image of ours holds it, and
+# this downloads it from there, onto this instance's own volume, by version and sha256.
+#
+# The Chromium is Debian's package, with Debian's signature and its own sandbox helper, not the one System One's Playwright
+# brings: that one exists only where System One is installed. It lives in the container, so a container recreated over a
+# volume that has the extension installs it again (dassi_browser), as chromium_libs does.
+DASSI_PIN="${HR_DASSI_VERSION:-0.118.1}"; DASSI_PIN="${DASSI_PIN#v}"
+DASSI_SHA="$(pin_sha DASSI 0.118.1 "$DASSI_PIN" 01e98f50e1a1fc1196ae7bde84780b19e260e2275e23ac2938e9124a2b05bedc)"
+DASSI_POLICY=/etc/chromium/policies/managed/harnessrouter-dassi.json
+dassi_browser() {
+  if [ ! -x /usr/bin/chromium ] || [ ! -x /usr/lib/chromium/chrome-sandbox ]; then
+    echo "[harnessrouter]   installing Chromium for Dassi (this container, Debian's package, by apt)…"
+    if ! db_out="$(DEBIAN_FRONTEND=noninteractive apt-get update -qq 2>&1 \
+                   && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends chromium chromium-sandbox fonts-liberation fonts-noto-color-emoji 2>&1)"; then
+      printf '%s\n' "$db_out" | tail -n 8 | sed 's/^/[harnessrouter]     /'
+      rm -rf /var/lib/apt/lists/*; return 1
+    fi
+    rm -rf /var/lib/apt/lists/*
+  fi
+  # What a page may not open, and what the browser may not do, whatever the agent asks. Debian's Chromium reads it; the one
+  # System One drives has another path for its policies.
+  install -D -m 644 /app/dassi-policy.json "$DASSI_POLICY"
+}
+install_dassi() {
+  dassi_browser || return 1
+  da_tmp="$(mktemp -d)"
+  curl -fsSL "https://github.com/omnify-labs/dassi-sandbox/releases/download/v${DASSI_PIN}/dassi-standalone-v${DASSI_PIN}.tgz" \
+    -o "$da_tmp/dassi.tgz" || { rm -rf "$da_tmp"; return 1; }
+  check_sha "Dassi $DASSI_PIN" "$da_tmp/dassi.tgz" "$DASSI_SHA" || { rm -rf "$da_tmp"; return 1; }
+  da_x="$(unpack_dir "$da_tmp")" && iu_untar "$da_tmp/dassi.tgz" "$da_x" || { rm -rf "$da_tmp"; return 1; }
+  unpacked "$da_x" manifest.json && unpacked "$da_x" options.html && unpacked "$da_x" LICENSE \
+    || { echo "the release archive held no extension"; rm -rf "$da_tmp"; return 1; }
+  # Its version is the pin's, and its key gives the extension id the driver talks to: with another id every turn would fail.
+  "$PY" -I -c '
+import base64, hashlib, json, sys
+m = json.load(open(sys.argv[1] + "/manifest.json", encoding="utf-8"))
+have = "".join(chr(97 + int(c, 16)) for c in hashlib.sha256(base64.b64decode(m["key"])).hexdigest()[:32])
+if have != "bjcngahpcjeililljmfegmlanlpgibdi":
+    sys.exit(f"the extension id is {have}, not the one runner/dassi_driver.py talks to")
+if m["version"] != sys.argv[2]:
+    sys.exit("Dassi reports %s, wanted %s" % (m["version"], sys.argv[2]))
+# The proxy of the driver is what keeps the browser off the internal network, so no version that may set a proxy, manage
+# extensions or start programs is installed.
+asks = {"proxy", "management", "nativeMessaging"} & set(m.get("permissions", []) + m.get("optional_permissions", []))
+if asks:
+    sys.exit("this Dassi asks for %s, which it may not have here" % ", ".join(sorted(asks)))
+' "$da_x" "$DASSI_PIN" || { rm -rf "$da_tmp"; return 1; }
+  rm -rf "$TOOLS/dassi" && mkdir -p "$TOOLS/dassi" && cp -r --no-preserve=ownership "$da_x" "$TOOLS/dassi/extension" \
+    && ln -s /usr/bin/chromium "$TOOLS/dassi/chromium" || { rm -rf "$da_tmp" "$TOOLS/dassi"; return 1; }
+  rm -rf "$da_tmp"
 }
 
 # ViMax (github.com/HKUDS/ViMax, MIT): an agent that plans and renders a film from an idea, a script
@@ -2571,6 +2629,12 @@ install_backends() {
     install_base vimax "ViMax" install_vimax || true
   fi
   [ -x "$TOOLS/vimax-venv/bin/python" ] && export HR_VIMAX_PYTHON="$TOOLS/vimax-venv/bin/python"
+  # The volume may hold the extension while this container has no Chromium yet: that comes first, or the link leads nowhere.
+  if wanted dassi && [ -f "$STAMPS/dassi" ]; then dassi_browser || true; fi
+  if wanted dassi && ! current dassi "$(ident "$DASSI_PIN" "$DASSI_SHA")"; then
+    echo "[harnessrouter] installing Dassi $DASSI_PIN (© Omnify Labs, free to use; its licence is in the archive)…"
+    install_base dassi "Dassi" install_dassi || true
+  fi
   # The archive's digest and the lock its dependencies come from. The lock is used only when the
   # archive yields the requirements it was compiled from, which the pinned archive does (its digest
   # is checked first), so the pin and the default ipython are what decide it here.
