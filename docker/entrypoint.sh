@@ -433,17 +433,18 @@ file_sha() { sha256sum "$1" 2>/dev/null | awk '{print $1}'; }
 
 # What the port answers until the console takes it (docker/starting.py): the first start installs for minutes, and
 # nothing answered meanwhile. The counts are this script's own: `total` = the bases asked for, `seen` = one line for each
-# that install_backends has come to (current is asked once for each), `now` = the one being installed. The page is not
+# that install_backends has come to (current is asked once for each), `now/` = a file for each one being installed. The page is not
 # the instance: if it can't start or be stopped, the start goes on.
 STARTING_DIR=""; STARTING_PID=""
 starting_note() { [ -z "${STARTING_DIR:-}" ] || printf '%s\n' "$1" >> "$STARTING_DIR/seen" || true; }
-starting_now()  { [ -z "${STARTING_DIR:-}" ] || printf '%s\n' "$1" > "$STARTING_DIR/now" || true; }
+starting_now()  { [ -z "${STARTING_DIR:-}" ] || printf '%s\n' "$2" > "$STARTING_DIR/now/$1" || true; }
+starting_done() { [ -z "${STARTING_DIR:-}" ] || rm -f -- "$STARTING_DIR/now/$1" || true; }
 starting_up() {
   local b n=0
   STARTING_DIR="$(mktemp -d /run/hr-starting.XXXXXX)" || { STARTING_DIR=""; return 0; }
   for b in $(printf '%s\n' ${HR_BACKENDS//,/ } | sort -u); do [ -z "$(backend_bin "$b")" ] || n=$((n + 1)); done
-  if ! { : > "$STARTING_DIR/seen" && : > "$STARTING_DIR/now" && printf '%s\n' "$n" > "$STARTING_DIR/total" \
-         && chmod 755 "$STARTING_DIR" && chmod 644 "$STARTING_DIR"/*; } 2>/dev/null; then
+  if ! { : > "$STARTING_DIR/seen" && mkdir "$STARTING_DIR/now" && printf '%s\n' "$n" > "$STARTING_DIR/total" \
+         && chmod 755 "$STARTING_DIR" "$STARTING_DIR/now" && chmod 644 "$STARTING_DIR/seen" "$STARTING_DIR/total"; } 2>/dev/null; then
     rm -rf -- "$STARTING_DIR" || true
     STARTING_DIR=""; return 0
   fi
@@ -462,32 +463,113 @@ starting_down() {
 }
 
 declare -A STAMP_WANT=()
-# current <base> <identity>: the volume holds this base as pinned. Reads two things and runs none.
+# current <base> <identity>: the volume holds this base as pinned. Reads two things and runs none. When it doesn't, this
+# returns once there is a place for its install, so the log names a base when its install begins.
 current() {
   STAMP_WANT[$1]="$2"
+  if [ -x "$(backend_bin "$1")" ] && [ -f "$STAMPS/$1" ] && [ ! -L "$STAMPS/$1" ] \
+    && [ "$(cat "$STAMPS/$1" 2>/dev/null)" = "$2" ]; then starting_note "$1"; return 0; fi
+  installs_below "$INSTALLS_AT_ONCE"
   starting_note "$1"
-  [ -x "$(backend_bin "$1")" ] && [ -f "$STAMPS/$1" ] && [ ! -L "$STAMPS/$1" ] \
-    && [ "$(cat "$STAMPS/$1" 2>/dev/null)" = "$2" ]
+  return 1
 }
-# install_base <base> <label> <command…>: replace whatever the volume holds with <command>'s install,
+# ── several installs at once ─────────────────────────────────────────────────────────────────────
+# One after another they left most of the machine idle and made the first start take about twelve minutes
+# (measured on 4 cores, the default list: 697 s one by one, 354 s three at once, the same files).
+# Each already has its own uid, HOME, temporary directories, log and tree, and runs in a subshell; what they share is
+# apt (apt_alone) and the variables of this script, so what needs a finished install comes after installs_below 1.
+# How many: three, fewer with fewer cores, and one for each GB of memory this container has free
+# (all three together took 665 MB at most).
+# HR_INSTALLS_AT_ONCE=1 is one after another.
+installs_at_once() {
+  local n=3 cores mem limit used quota period
+  if [[ "${HR_INSTALLS_AT_ONCE:-}" =~ ^[1-9]$ ]]; then echo "$HR_INSTALLS_AT_ONCE"; return 0; fi
+  cores="$(nproc 2>/dev/null)" || cores=1
+  # nproc doesn't know a container's own limit (docker run --cpus)
+  if read -r quota period 2>/dev/null < /sys/fs/cgroup/cpu.max && [[ "$quota" =~ ^[0-9]+$ && "$period" =~ ^[1-9][0-9]*$ ]] \
+    && [ $((quota / period)) -lt "$cores" ]; then cores=$((quota / period)); fi
+  mem="$(awk '/^MemAvailable:/ { print int($2 / 1024) }' /proc/meminfo 2>/dev/null)" || mem=0
+  limit="$(cat /sys/fs/cgroup/memory.max 2>/dev/null)" || limit=""
+  used="$(cat /sys/fs/cgroup/memory.current 2>/dev/null)" || used=0
+  if [[ "$limit" =~ ^[0-9]+$ ]] && [ $(((limit - used) / 1048576)) -lt "${mem:-0}" ]; then mem=$(((limit - used) / 1048576)); fi
+  [ "$n" -le "$cores" ] || n="$cores"
+  [ "$n" -le $((${mem:-0} / 1000)) ] || n=$((${mem:-0} / 1000))
+  [ "$n" -ge 1 ] || n=1
+  echo "$n"
+}
+INSTALLS_AT_ONCE=1
+# The installs that run, pid -> base, and a file for each in INSTALLS_DIR, which an install beside it can look at.
+declare -A INSTALL_PIDS=()
+INSTALLS_DIR="$(mktemp -d)"
+# install_ended <base>: its file goes. One that was killed (out of memory, say) couldn't say so and has left what was there before
+# it, unstamped: that goes too, as after an install that failed. What it had begun to write is its uid's, and iu_sweep's to remove.
+install_ended() {
+  if [ "$(cat "$INSTALLS_DIR/$1" 2>/dev/null)" != ended ] && [ ! -f "$STAMPS/$1" ]; then
+    rm -f -- "$(backend_bin "$1")"
+    starting_done "$1"
+    echo "[harnessrouter] WARN: the install of $1 was cut off before its end (this happens when the container runs out of memory) — it will not be available; the next start tries again"
+  fi
+  rm -f -- "$INSTALLS_DIR/$1"
+}
+# installs_below <n>: returns when fewer than <n> installs run. The shell's own list says which do; the waiting page is on it too.
+installs_below() {
+  local p running
+  while :; do
+    running=" $(jobs -pr | tr '\n' ' ')"
+    for p in "${!INSTALL_PIDS[@]}"; do
+      [[ "$running" == *" $p "* ]] || { install_ended "${INSTALL_PIDS[$p]}"; unset "INSTALL_PIDS[$p]"; }
+    done
+    [ "${#INSTALL_PIDS[@]}" -ge "$1" ] || return 0
+    sleep 0.2
+  done
+}
+# after_earlier_commands: returns when every install that began before this one and puts a command into $TOOLS/bin has ended.
+# Two bases can want one name there, and the one that comes first in install_backends has it, however fast the other was.
+# INSTALL_PIDS is this subshell's copy, from when it began, so it only ever waits for earlier ones. Their files are the main
+# shell's to remove (installs_below, which looks all the time), so one that was killed is waited for no longer either.
+after_earlier_commands() {
+  local b until=$((SECONDS + 900))
+  for b in "${INSTALL_PIDS[@]}"; do
+    case "$(backend_bin "$b")" in
+      "$TOOLS/bin/"*) while [ -e "$INSTALLS_DIR/$b" ] && [ "$SECONDS" -lt "$until" ]; do sleep 0.2; done ;;
+    esac
+  done
+}
+# apt_alone <command…>: apt and dpkg hold a lock of their own and fail while another holds it, so whoever needs them waits here.
+# The lock is not handed on: a program a package starts would keep it.
+apt_alone() {
+  (
+    flock -w 900 9 || { echo "[harnessrouter]   WARNING: another install has used apt for 15 minutes; this one doesn't wait any longer"; exit 1; }
+    "$@" 9>&-
+  ) 9>/run/harnessrouter-apt.lock
+}
+# install_base <base> <label> <command…>: install_now beside the others that run. A failed one says so itself and stops nobody.
+install_base() {
+  installs_below "$INSTALLS_AT_ONCE"
+  : > "$INSTALLS_DIR/$1"
+  ( install_now "$@" || true; echo ended > "$INSTALLS_DIR/$1" ) &
+  INSTALL_PIDS[$!]="$1"
+}
+# install_now <base> <label> <command…>: replace whatever the volume holds with <command>'s install,
 # and stamp it only once that succeeded and left the executable. The old stamp goes first, so an
 # install that dies halfway is retried on the next start. A failed install also takes the old
 # executable away: it was unverified or stale, which is why this ran, and a base that is not there
 # is reported as missing, where one left in place would keep running bytes nobody checked.
-install_base() {
+install_now() {
   ib_base="$1"; ib_label="$2"; shift 2
-  ib_want="${STAMP_WANT[$ib_base]}"
-  starting_now "$ib_label"
+  ib_want="${STAMP_WANT[$ib_base]}"; ib_from=$SECONDS
+  starting_now "$ib_base" "$ib_label"
   root_dir "$STAMPS"; rm -f -- "$STAMPS/$ib_base"
   case "$ib_want" in
     *unverified*) echo "[harnessrouter] WARN: $ib_label is an override ($ib_want) with no digest or lock here — NOT verified" ;;
   esac
   if try_install "$ib_label" install_as_uid "$ib_base" "$@" && [ -x "$(backend_bin "$ib_base")" ]; then
     printf '%s\n' "$ib_want" > "$STAMPS/$ib_base"
-    starting_now ""
+    echo "[harnessrouter]   $ib_label is installed ($((SECONDS - ib_from)) s)"
+    starting_done "$ib_base"
     return 0
   fi
-  starting_now ""
+  starting_done "$ib_base"
   [ -x "$(backend_bin "$ib_base")" ] && echo "[harnessrouter]   removing the previous $ib_label: it is not the one pinned"
   rm -f -- "$(backend_bin "$ib_base")"
   return 1
@@ -1063,7 +1145,8 @@ CHROMIUM_LIBS=(
   libxdamage1 libxext6 libxfixes3 libxkbcommon0 libxrandr2
 )
 CHROMIUM_LIBS_MARK=/var/lib/harnessrouter/chromium-libs
-chromium_libs() {
+chromium_libs() { apt_alone chromium_libs_now; }
+chromium_libs_now() {
   [ -f "$CHROMIUM_LIBS_MARK" ] && return 0
   [ "$SYSTEMONE_PLAYWRIGHT_PIN" = "$CHROMIUM_LIBS_PLAYWRIGHT" ] \
     || echo "[harnessrouter]   WARNING: HR_SYSTEMONE_PLAYWRIGHT_VERSION=$SYSTEMONE_PLAYWRIGHT_PIN, but the browser library list is Playwright $CHROMIUM_LIBS_PLAYWRIGHT's; if that version asks for other packages, its Chromium will fail at launch until CHROMIUM_LIBS in docker/entrypoint.sh is updated"
@@ -1197,7 +1280,8 @@ if have != sys.argv[1]:
 DASSI_PIN="${HR_DASSI_VERSION:-0.118.1}"; DASSI_PIN="${DASSI_PIN#v}"
 DASSI_SHA="$(pin_sha DASSI 0.118.1 "$DASSI_PIN" 01e98f50e1a1fc1196ae7bde84780b19e260e2275e23ac2938e9124a2b05bedc)"
 DASSI_POLICY=/etc/chromium/policies/managed/harnessrouter-dassi.json
-dassi_browser() {
+dassi_browser() { apt_alone dassi_browser_now; }
+dassi_browser_now() {
   if [ ! -x /usr/bin/chromium ] || [ ! -x /usr/lib/chromium/chrome-sandbox ]; then
     echo "[harnessrouter]   installing Chromium for Dassi (this container, Debian's package, by apt)…"
     if ! db_out="$(DEBIAN_FRONTEND=noninteractive apt-get update -qq 2>&1 \
@@ -2332,7 +2416,7 @@ npm_locked() {
   if [ $# -gt 0 ]; then
     ( cd "$nl_dir" && iu npm rebuild --foreground-scripts "$@" ) || { iu_drop "$nl_dir"; return 1; }
   fi
-  iu_give "$nl_dir" && npm_link_bins "$nl_name" "$nl_dir" || { iu_drop "$nl_dir"; return 1; }
+  iu_give "$nl_dir" && after_earlier_commands && npm_link_bins "$nl_name" "$nl_dir" || { iu_drop "$nl_dir"; return 1; }
 }
 # npm_unlocked <name> <npm install arguments…>: an override, which no lock here covers. It goes where
 # the locked install goes, $TOOLS/npm/<name>, by the same uid: an `npm install -g` into $TOOLS wrote
@@ -2343,7 +2427,7 @@ npm_unlocked() {
   npm_fresh_dir "$nu_name"
   printf '{ "private": true }\n' > "$nu_dir/package.json" && iu_take "$nu_dir" || { rm -rf "$nu_dir"; return 1; }
   ( cd "$nu_dir" && iu npm install --no-audit --no-fund "$@" ) || { iu_drop "$nu_dir"; return 1; }
-  iu_give "$nu_dir" && npm_link_bins "$nu_name" "$nu_dir" || { iu_drop "$nu_dir"; return 1; }
+  iu_give "$nu_dir" && after_earlier_commands && npm_link_bins "$nu_name" "$nu_dir" || { iu_drop "$nu_dir"; return 1; }
 }
 # install_npm <name> <spec> [<package whose install script runs>…]
 install_npm() {
@@ -2527,8 +2611,9 @@ try_install() {
   label="$1"; shift
   log="$(mktemp)"
   if ( install_env_only; [ -z "${INSTALL_CURL_HOME:-}" ] || export CURL_HOME="$INSTALL_CURL_HOME"; "$@" ) >"$log" 2>&1; then rm -f "$log"; return 0; fi
-  echo "[harnessrouter] WARN: could not install $label — it will not be available:"
-  tail -n 12 "$log" | sed 's/^/[harnessrouter]   /'
+  # in one write, so the lines of an install beside it don't come between
+  printf '%s\n' "[harnessrouter] WARN: could not install $label — it will not be available:
+$(tail -n 12 "$log" | sed 's/^/[harnessrouter]   /')"
   rm -f "$log"
   return 1
 }
@@ -2544,6 +2629,7 @@ lock_ident() {
 # stamps existed reinstalls each base once, which is how what `latest` gave it is replaced.
 install_backends() {
   mkdir -p "$TOOLS"
+  INSTALLS_AT_ONCE="$(installs_at_once)"
   # The npm bases' $TOOLS/bin/<cmd> is a link npm_link_bins makes (or, for an override, the one npm -g
   # makes); install_base checks the executable either way.
   # Claude Code: a model can require a minimum CLI (Claude Opus 5.5 needs 2.1.280, Claude Fable 5.2 2.1.290; the API refuses
@@ -2598,37 +2684,22 @@ install_backends() {
     echo "[harnessrouter] installing System One Harness $SYSTEMONE_PIN (Apache-2.0)…"
     install_base systemone "System One Harness" install_systemone || true
   fi
-  if wanted systemone && [ -x "$TOOLS/systemone-venv/bin/playwright" ]; then
-    # A volume whose Playwright moved on without its browser (a pin change before chromium_current) gets
-    # the build it launches here, on the next start; a current one costs one read of browsers.json. The
-    # download runs as System One's install uid (install_as_uid), outside install_base: a failure here
-    # leaves the base and its stamp as they are, and the next start tries again.
-    chromium_current || try_install "System One's Chromium" install_as_uid systemone chromium_download \
-      || echo "[harnessrouter]   WARNING: the System One base's Chromium could not be downloaded; its browser environments will not start until it is (retried on the next start)"
-    # Root runs apt-get here, so it must resolve on the base PATH: this block stays above the line that
-    # puts $TOOLS/bin, a tree the install uids fill, ahead of it (export PATH="$TOOLS/bin:$PATH").
-    chromium_libs || echo "[harnessrouter]   WARNING: Chromium's system libraries could not be installed; the System One base's browser environments will not start until they are (retried on the next start)"
-  fi
   if wanted cheetahclaws && ! current cheetahclaws "$(pinned_ident cheetahclaws "${CHEETAHCLAWS_REQS[@]}")"; then
     echo "[harnessrouter] installing CheetahClaws $CHEETAHCLAWS_PIN (Apache-2.0)…"
     install_base cheetahclaws "CheetahClaws" install_cheetahclaws || true
   fi
-  [ -x "$TOOLS/cheetahclaws-venv/bin/python" ] && export HR_CHEETAHCLAWS_PYTHON="$TOOLS/cheetahclaws-venv/bin/python"
   if wanted qoder && ! current qoder "$(pinned_ident qoder "${QODER_REQS[@]}")"; then
     echo "[harnessrouter] installing the Qoder Cloud Agents SDK qca-sdk $QODER_PIN (MIT)…"
     install_base qoder "Qoder SDK" install_qoder || true
   fi
-  [ -x "$TOOLS/qoder-venv/bin/python" ] && export HR_QODER_PYTHON="$TOOLS/qoder-venv/bin/python"
   if wanted realtime && ! current realtime "$(pinned_ident realtime "${REALTIME_REQS[@]}")"; then
     echo "[harnessrouter] installing the Realtime Harness $REALTIME_PIN (Apache-2.0)…"
     install_base realtime "Realtime Harness" install_realtime || true
   fi
-  [ -x "$TOOLS/realtime-venv/bin/python" ] && export HR_REALTIME_PYTHON="$TOOLS/realtime-venv/bin/python"
   if wanted vimax && ! current vimax "$(pinned_ident vimax "${VIMAX_REQS[@]}")"; then
     echo "[harnessrouter] installing ViMax $VIMAX_PIN (MIT)…"
     install_base vimax "ViMax" install_vimax || true
   fi
-  [ -x "$TOOLS/vimax-venv/bin/python" ] && export HR_VIMAX_PYTHON="$TOOLS/vimax-venv/bin/python"
   # The volume may hold the extension while this container has no Chromium yet: that comes first, or the link leads nowhere.
   if wanted dassi && [ -f "$STAMPS/dassi" ]; then dassi_browser || true; fi
   if wanted dassi && ! current dassi "$(ident "$DASSI_PIN" "$DASSI_SHA")"; then
@@ -2678,48 +2749,26 @@ install_backends() {
     echo "[harnessrouter] installing nanobot $NANOBOT_PIN (MIT)…"
     install_base nanobot "nanobot" install_nanobot || true
   fi
-  [ -x "$TOOLS/nanobot-venv/bin/python" ] && export HR_NANOBOT_PYTHON="$TOOLS/nanobot-venv/bin/python"
   VIBE_PIN="${HR_VIBE_VERSION:-$VIBE_LOCKED}"; VIBE_PIN="${VIBE_PIN#v}"
   if wanted vibe && ! current vibe "$(lock_ident "$VIBE_PIN" "$VIBE_LOCKED" vibe.lock.txt)"; then
     echo "[harnessrouter] installing Mistral Vibe $VIBE_PIN (Apache-2.0)…"
     install_base vibe "Mistral Vibe" install_vibe || true
   fi
-  [ -x "$TOOLS/vibe-venv/bin/vibe" ] && export HR_VIBE_BIN="$TOOLS/vibe-venv/bin/vibe"
   FAST_AGENT_PIN="${HR_FAST_AGENT_VERSION:-$FAST_AGENT_LOCKED}"; FAST_AGENT_PIN="${FAST_AGENT_PIN#v}"
   if wanted fast-agent && ! current fast-agent "$(lock_ident "$FAST_AGENT_PIN" "$FAST_AGENT_LOCKED" fast-agent.lock.txt)"; then
     echo "[harnessrouter] installing fast-agent $FAST_AGENT_PIN (Apache-2.0)…"
     install_base fast-agent "fast-agent" install_fast_agent || true
-  fi
-  if [ -x "$TOOLS/fast-agent-venv/bin/fast-agent-acp" ]; then
-    export HR_FAST_AGENT_ACP_BIN="$TOOLS/fast-agent-venv/bin/fast-agent-acp"
-    # The driver is stdlib-only, so the agent's own interpreter runs it (dcode's arrangement).
-    export HR_FAST_AGENT_PYTHON="$TOOLS/fast-agent-venv/bin/python"
   fi
   JIUWENSWARM_PIN="${HR_JIUWENSWARM_VERSION:-$JIUWENSWARM_LOCKED}"; JIUWENSWARM_PIN="${JIUWENSWARM_PIN#v}"
   if wanted jiuwenswarm && ! current jiuwenswarm "$(lock_ident "$JIUWENSWARM_PIN" "$JIUWENSWARM_LOCKED" jiuwenswarm.lock.txt)"; then
     echo "[harnessrouter] installing JiuwenSwarm $JIUWENSWARM_PIN (Apache-2.0)…"
     install_base jiuwenswarm "JiuwenSwarm" install_jiuwenswarm || true
   fi
-  if [ -x "$TOOLS/jiuwenswarm-venv/bin/jiuwenswarm-process" ]; then
-    export HR_JIUWENSWARM_BIN="$TOOLS/jiuwenswarm-venv/bin/jiuwenswarm-process"
-    # The config template the builder starts from, named rather than left to a glob of the venv's
-    # lib directory: a layout this script did not predict would otherwise silently write a partial
-    # config, which on this base takes `skill_tool` away and makes a declared skill unreachable.
-    for jw_tpl in "$TOOLS"/jiuwenswarm-venv/lib/python3.*/site-packages/jiuwenswarm/resources/config.yaml; do
-      [ -f "$jw_tpl" ] && export HR_JIUWENSWARM_CONFIG_TEMPLATE="$jw_tpl" && break
-    done
-  fi
   # dcode's identity carries the interpreter it was built on: the pinned CPython, or the operator's.
   DCODE_PIN="${HR_DCODE_VERSION:-$DCODE_LOCKED}"; DCODE_PIN="${DCODE_PIN#v}"
   if wanted dcode && ! current dcode "$(lock_ident "$DCODE_PIN" "$DCODE_LOCKED" dcode.lock.txt) python:${HR_DCODE_BASE_PYTHON:-$DCODE_PY_VERSION+$DCODE_PY_RELEASE}"; then
     echo "[harnessrouter] installing Deep Agents Code $DCODE_PIN (MIT)…"
     install_base dcode "Deep Agents Code" install_dcode || true
-  fi
-  if [ -x "$TOOLS/dcode-venv/bin/dcode" ]; then
-    # The driver is stdlib-only, so the CLI's own interpreter runs it and no second venv exists
-    # for a backend to drift out of (nanobot's arrangement); the same interpreter starts dcode
-    # itself, through runner/dcode_launch.py.
-    export HR_DCODE_PYTHON="$TOOLS/dcode-venv/bin/python"
   fi
   if wanted docker-agent && ! current docker-agent "$(ident "$DOCKER_AGENT_PIN" "$DOCKER_AGENT_SHA")"; then
     echo "[harnessrouter] installing Docker Agent $DOCKER_AGENT_PIN (Apache-2.0) — ~150 MB…"
@@ -2729,14 +2778,12 @@ install_backends() {
     echo "[harnessrouter] installing zeroclaw $ZEROCLAW_PIN (Apache-2.0)…"
     install_base zeroclaw "zeroclaw" install_zeroclaw || true
   fi
-  [ -x "$(backend_bin zeroclaw)" ] && export HR_ZEROCLAW_BIN="$(backend_bin zeroclaw)"
   # The pin names the desktop package the CLI came out of (4.2.0); the CLI inside it is 0.18.4, and
   # install_zcode fails unless doctor says so.
   if wanted zcode && ! current zcode "$(zcode_ident)"; then
     echo "[harnessrouter] installing Z Code $ZCODE_PIN, CLI $ZCODE_CLI_PIN (Apache-2.0)…"
     install_base zcode "Z Code" install_zcode || true
   fi
-  [ -x "$(backend_bin zcode)" ] && export HR_ZCODE_BIN="$(backend_bin zcode)"
   # fx is NOT in HR_BACKENDS' default list, and the reason is not its size — it is the smallest
   # install here. Upstream's own banner reads "Status: Experimental. Use at your own risk.", the
   # release line is 0.0.x (three releases in the four weeks to this pin), and the surfaces this
@@ -2746,10 +2793,6 @@ install_backends() {
     echo "[harnessrouter] installing fx $FX_PIN (Apache-2.0)…"
     install_base fx "fx" install_fx || true
   fi
-  [ -x "$(backend_bin fx)" ] && export HR_FX_BIN="$(backend_bin fx)"
-  # Both venv bases are reached by PATH from the runner, so the interpreter and the console script
-  # are named explicitly — $TOOLS/bin is what PATH carries, and neither of these lives there.
-  [ -x "$TOOLS/opensquilla-venv/bin/opensquilla" ] && export HR_OPENSQUILLA_BIN="$TOOLS/opensquilla-venv/bin/opensquilla"
   # The largest install of the set: ~735 MB and about ninety seconds on a fresh volume
   # (tree-sitter-language-pack 351 MB, scipy 100, numpy 57). In the default list all the same,
   # because the console offers every base the gateway's catalogue lists and a base that is listed
@@ -2767,22 +2810,69 @@ install_backends() {
     echo "[harnessrouter] installing Hermes $HERMES_PIN (check its upstream license before use)…"
     HERMES_BREAKER_NOTE_FILE="$(mktemp)"
     install_base hermes "Hermes" install_hermes || true
+  fi
+
+  # Hermes otherwise tries to install its own dependencies mid-turn.
+  export HERMES_DISABLE_LAZY_INSTALLS=1
+  # From here on every install has ended, and what each brought can be read.
+  installs_below 1
+  rmdir -- "$INSTALLS_DIR" || true
+  if [ -n "$HERMES_BREAKER_NOTE_FILE" ]; then
     # the patch's own words, as one line with no control characters
     if [ -s "$HERMES_BREAKER_NOTE_FILE" ]; then
       echo "[harnessrouter] WARNING: $(head -c 600 "$HERMES_BREAKER_NOTE_FILE" | tr -d '\000-\037\177' )"
     fi
     rm -f -- "$HERMES_BREAKER_NOTE_FILE"; HERMES_BREAKER_NOTE_FILE=""
   fi
-
-  # Hermes otherwise tries to install its own dependencies mid-turn.
-  export HERMES_DISABLE_LAZY_INSTALLS=1
+  if wanted systemone && [ -x "$TOOLS/systemone-venv/bin/playwright" ]; then
+    # A volume whose Playwright moved on without its browser (a pin change before chromium_current) gets
+    # the build it launches here, on the next start; a current one costs one read of browsers.json. The
+    # download runs as System One's install uid (install_as_uid), outside install_base: a failure here
+    # leaves the base and its stamp as they are, and the next start tries again.
+    chromium_current || try_install "System One's Chromium" install_as_uid systemone chromium_download \
+      || echo "[harnessrouter]   WARNING: the System One base's Chromium could not be downloaded; its browser environments will not start until it is (retried on the next start)"
+    # Root runs apt-get here, so it must resolve on the base PATH: this block stays above the line that
+    # puts $TOOLS/bin, a tree the install uids fill, ahead of it (export PATH="$TOOLS/bin:$PATH").
+    chromium_libs || echo "[harnessrouter]   WARNING: Chromium's system libraries could not be installed; the System One base's browser environments will not start until they are (retried on the next start)"
+  fi
+  # The runner reaches a base by PATH, which carries $TOOLS/bin; what lives elsewhere is named here.
+  [ -x "$TOOLS/cheetahclaws-venv/bin/python" ] && export HR_CHEETAHCLAWS_PYTHON="$TOOLS/cheetahclaws-venv/bin/python"
+  [ -x "$TOOLS/qoder-venv/bin/python" ] && export HR_QODER_PYTHON="$TOOLS/qoder-venv/bin/python"
+  [ -x "$TOOLS/realtime-venv/bin/python" ] && export HR_REALTIME_PYTHON="$TOOLS/realtime-venv/bin/python"
+  [ -x "$TOOLS/vimax-venv/bin/python" ] && export HR_VIMAX_PYTHON="$TOOLS/vimax-venv/bin/python"
+  [ -x "$TOOLS/nanobot-venv/bin/python" ] && export HR_NANOBOT_PYTHON="$TOOLS/nanobot-venv/bin/python"
+  [ -x "$TOOLS/vibe-venv/bin/vibe" ] && export HR_VIBE_BIN="$TOOLS/vibe-venv/bin/vibe"
+  [ -x "$(backend_bin zeroclaw)" ] && export HR_ZEROCLAW_BIN="$(backend_bin zeroclaw)"
+  [ -x "$(backend_bin zcode)" ] && export HR_ZCODE_BIN="$(backend_bin zcode)"
+  [ -x "$(backend_bin fx)" ] && export HR_FX_BIN="$(backend_bin fx)"
+  [ -x "$TOOLS/opensquilla-venv/bin/opensquilla" ] && export HR_OPENSQUILLA_BIN="$TOOLS/opensquilla-venv/bin/opensquilla"
+  [ -x "$TOOLS/dsh-venv/bin/python" ] && export HR_DSH_PYTHON="$TOOLS/dsh-venv/bin/python"
+  if [ -x "$TOOLS/fast-agent-venv/bin/fast-agent-acp" ]; then
+    export HR_FAST_AGENT_ACP_BIN="$TOOLS/fast-agent-venv/bin/fast-agent-acp"
+    # The driver is stdlib-only, so the agent's own interpreter runs it (dcode's arrangement).
+    export HR_FAST_AGENT_PYTHON="$TOOLS/fast-agent-venv/bin/python"
+  fi
+  if [ -x "$TOOLS/jiuwenswarm-venv/bin/jiuwenswarm-process" ]; then
+    export HR_JIUWENSWARM_BIN="$TOOLS/jiuwenswarm-venv/bin/jiuwenswarm-process"
+    # The config template the builder starts from, named rather than left to a glob of the venv's
+    # lib directory: a layout this script did not predict would otherwise silently write a partial
+    # config, which on this base takes `skill_tool` away and makes a declared skill unreachable.
+    for jw_tpl in "$TOOLS"/jiuwenswarm-venv/lib/python3.*/site-packages/jiuwenswarm/resources/config.yaml; do
+      [ -f "$jw_tpl" ] && export HR_JIUWENSWARM_CONFIG_TEMPLATE="$jw_tpl" && break
+    done
+  fi
+  if [ -x "$TOOLS/dcode-venv/bin/dcode" ]; then
+    # The driver is stdlib-only, so the CLI's own interpreter runs it and no second venv exists
+    # for a backend to drift out of (nanobot's arrangement); the same interpreter starts dcode
+    # itself, through runner/dcode_launch.py.
+    export HR_DCODE_PYTHON="$TOOLS/dcode-venv/bin/python"
+  fi
   # Where the runner finds the MCP extension to mount (-e) on pi turns with MCP servers.
   if [ -d "$TOOLS/npm/pi-mcp-adapter/node_modules/pi-mcp-adapter" ]; then
     export HR_PI_MCP_EXT="$TOOLS/npm/pi-mcp-adapter/node_modules/pi-mcp-adapter"
   elif [ -d "$TOOLS/lib/node_modules/pi-mcp-adapter" ]; then
     export HR_PI_MCP_EXT="$TOOLS/lib/node_modules/pi-mcp-adapter"
   fi
-  [ -x "$TOOLS/dsh-venv/bin/python" ] && export HR_DSH_PYTHON="$TOOLS/dsh-venv/bin/python"
   # The last command is a test, and under `set -e` a false one as a function's last status aborts
   # the entrypoint (an instance without hermes once died here with no message), so it ends on true.
   return 0

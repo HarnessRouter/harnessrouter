@@ -58,10 +58,12 @@ def page(tmp_path):
     proc.wait(10)
 
 
-def _put(d, total, seen, now=""):
+def _put(d, total, seen, *now):
     (d / "total").write_text(f"{total}\n")
     (d / "seen").write_text("".join(f"b{i}\n" for i in range(seen)))
-    (d / "now").write_text(f"{now}\n")
+    (d / "now").mkdir(exist_ok=True)
+    for i, label in enumerate(now):
+        (d / "now" / f"b{i}").write_text(f"{label}\n")
 
 
 def test_the_counts_are_the_ones_on_disk_and_absent_when_there_are_none(page):
@@ -69,6 +71,9 @@ def test_the_counts_are_the_ones_on_disk_and_absent_when_there_are_none(page):
     assert json.loads(get("/starting.json")[2]) == {"status": "starting"}
     _put(d, 30, 13, "OpenHands")                       # the thirteenth is being installed: twelve are done
     assert json.loads(get("/starting.json")[2]) == {"status": "starting", "done": 12, "total": 30, "now": "OpenHands"}
+    _put(d, 30, 13, "OpenHands", "Pi")                 # two at once: neither is done
+    assert json.loads(get("/starting.json")[2]) == {"status": "starting", "done": 11, "total": 30, "now": "OpenHands, Pi"}
+    (d / "now" / "b0").unlink(); (d / "now" / "b1").unlink()
     _put(d, 30, 30)
     assert json.loads(get("/starting.json")[2])["done"] == 30
 
@@ -88,17 +93,17 @@ def test_a_person_gets_the_page_and_a_program_an_error_it_can_retry(page):
 
 def test_the_start_script_writes_the_counts_and_takes_the_page_down(tmp_path):
     """The script's own functions, run as they are: a page that is no longer there can't hold the console's port."""
-    fns = "\n".join(_fn(n) for n in ("starting_note", "starting_now", "starting_up", "starting_down", "current"))
+    fns = "\n".join(_fn(n) for n in ("starting_note", "starting_now", "starting_done", "starting_up", "starting_down", "current"))
     script = f"""set -euo pipefail
 declare -A STAMP_WANT=(); STAMPS={tmp_path}/none; PY={sys.executable}; PORT=1; HR_BACKENDS=a,b,b,unknown
 STARTING_DIR=""; STARTING_PID=""
 backend_bin() {{ case "$1" in a|b) echo /nope/$1 ;; esac; }}
 mktemp() {{ command mktemp -d {tmp_path}/s.XXXXXX; }}
-setpriv() {{ :; }}; env() {{ exec sleep 60; }}
+setpriv() {{ :; }}; env() {{ exec sleep 60; }}; INSTALLS_AT_ONCE=1; installs_below() {{ :; }}
 {fns}
 starting_up; D=$STARTING_DIR; P=$STARTING_PID
-current a one || true; starting_now "Agent A"
-echo "$(cat $D/total) $(cat $D/seen) $(cat $D/now)"; kill -0 $P && echo up
+current a one || true; starting_now a "Agent A"
+echo "$(cat $D/total) $(cat $D/seen) $(cat $D/now/a)"; starting_done a; [ -z "$(ls $D/now)" ]; kill -0 $P && echo up
 starting_down; kill -0 $P 2>/dev/null || echo down; [ -e "$D" ] || echo gone
 current b two || echo quiet
 """
@@ -109,7 +114,7 @@ current b two || echo quiet
 @pytest.mark.parametrize("breaks", ["mktemp() { return 1; }", "chmod() { return 1; }",
                                     "mktemp() { command mktemp -d $T/s.XXXXXX | tee $T/dir; command chmod 500 $(cat $T/dir); }; printf() { return 1; }"])
 def test_a_page_that_cannot_start_never_stops_the_instance(tmp_path, breaks):
-    fns = "\n".join(_fn(n) for n in ("starting_note", "starting_now", "starting_up", "starting_down"))
+    fns = "\n".join(_fn(n) for n in ("starting_note", "starting_now", "starting_done", "starting_up", "starting_down"))
     r = _bash4(f"""set -euo pipefail
 T={tmp_path}; PY=false; PORT=1; HR_BACKENDS=a; STARTING_DIR=""; STARTING_PID=""
 backend_bin() {{ echo /nope; }}
@@ -117,7 +122,7 @@ mktemp() {{ command mktemp -d $T/s.XXXXXX; }}
 env() {{ echo started; }}
 {fns}
 {breaks}
-starting_up; starting_note a; starting_now A; starting_down
+starting_up; starting_note a; starting_now a A; starting_done a; starting_down
 echo "went on [$STARTING_DIR$STARTING_PID] $(ls -d $T/s.* 2>/dev/null | wc -l | tr -d ' ')"
 """)
     assert r.returncode == 0 and r.stdout == "went on [] 0\n", (r.stdout, r.stderr)
