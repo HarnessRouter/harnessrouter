@@ -100,6 +100,13 @@ class _Upstream:
                     conn.sendall(b"0\r\n\r\n")
                     conn.close()
                     continue
+                if self.mode == "long_answer":
+                    ev = b'data: {"choices":[{"delta":{"content":"' + b"w" * 4000 + b'"}}]}\n\n'
+                    conn.sendall(b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ntransfer-encoding: chunked\r\n\r\n")
+                    while not self.stop.wait(0.02):
+                        conn.sendall(b"%x\r\n" % len(ev) + ev + b"\r\n")
+                    conn.close()
+                    continue
                 if self.mode == "stall_mid_body":
                     conn.sendall(b"HTTP/1.1 200 OK\r\ncontent-type: application/json\r\n"
                                  b"content-length: 500\r\n\r\n" + b'{"id":')
@@ -169,6 +176,36 @@ def test_a_drop_that_does_not_repeat_is_retried_and_the_answer_goes_through():
         up.close()
     assert status == 200 and b"served/by-the-stub" in body
     assert up.requests == 2
+
+
+def test_an_agent_that_ends_in_the_middle_of_an_answer_leaves_no_error_in_the_log(monkeypatch):
+    """A stopped turn's agent is gone while its model still writes. The relay lets go of the answer; it is no failure of the relay's."""
+    ended, reported = threading.Event(), []
+    forward = rs._HermesRelayHandler._forward
+
+    def watched(self, body):
+        try:
+            return forward(self, body)
+        finally:
+            ended.set()
+    monkeypatch.setattr(rs._HermesRelayHandler, "_forward", watched)
+    monkeypatch.setattr(rs.http.server.ThreadingHTTPServer, "handle_error", lambda *_a: reported.append(sys.exc_info()[0]))
+    up = _Upstream("long_answer")
+    relay_base, tok = rs._hermes_relay_route(f"http://127.0.0.1:{up.port}/v1", "sk-real")
+    conn = http.client.HTTPConnection(relay_base.removeprefix("http://").removesuffix("/v1"), timeout=10)
+    try:
+        conn.request("POST", "/v1/chat/completions", body=json.dumps({"model": "m", "messages": [{"role": "user", "content": "hi"}], "stream": True}),
+                     headers={"authorization": f"Bearer {tok}", "content-type": "application/json"})
+        resp = conn.getresponse()
+        assert resp.status == 200 and resp.read(20).startswith(b"data:")
+        resp.close()
+        conn.close()
+        assert ended.wait(10), "the relay went on with an answer nobody reads"
+        threading.Event().wait(0.3)
+    finally:
+        up.close()
+        rs._HERMES_RELAY["routes"].pop(tok, None)
+    assert reported == []
 
 
 def test_a_refused_connection_is_reported_rather_than_dropping_the_socket():

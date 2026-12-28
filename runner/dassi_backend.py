@@ -57,13 +57,21 @@ def session_present(cwd: str, cmd: list, sid: str) -> bool:
     return bool(_TASK_RE.fullmatch(sid or "")) and _book(cwd).get("id") == sid
 
 
-def prompt_with(agent_doc: str, prompt: str) -> str:
-    """The message as Dassi gets it. Dassi reads no instructions file, and each turn is a new Dassi task, so they go with every one."""
-    doc = (agent_doc or "").strip()
+# deliver_file is the call that puts a file among a task's results, where the driver takes it from. It also starts a browser download, which
+# this browser doesn't make. An agent that isn't told keeps trying and reports a failure that isn't one (gpt-5.5, 0.47.0-rc.3).
+FILES = ("How files work here: call deliver_file once for each file or folder the person should get. That call hands it over: it is saved for the "
+         "person when your answer ends. This browser makes no downloads, so the call also reports a blocked download (FILE_BLOCKED). That is "
+         "expected and the file is handed over all the same: don't try again or look for another way, and don't report it as a problem.")
+
+
+def prompt_with(agent_doc: str, prompt: str, tools_disabled: list[str] | None = None) -> str:
+    """The message as Dassi gets it. Dassi reads no instructions file, and each turn is a new Dassi task, so they go with every one.
+    A setup that switched deliver_file off isn't told to call it."""
+    doc = "\n\n".join(x for x in ("" if "deliver_file" in (tools_disabled or []) else FILES, (agent_doc or "").strip()) if x)
     return f"Instructions for this conversation:\n{doc}\n\nThe request:\n{prompt}" if doc else prompt
 
 
-def build(provider, auth, model, prompt, cwd, env, *, relay, hand_over, own_user, resume_session_id=None, agent_doc=""):
+def build(provider, auth, model, prompt, cwd, env, *, relay, hand_over, own_user, resume_session_id=None, agent_doc="", tools_disabled=None):
     """One turn's command line, its job on stdin (hand_over). `relay(base_url, api_key) -> (relay base, placeholder)`; `own_user`:
     whether this task's processes run under a user no other task has."""
     from fastapi import HTTPException
@@ -76,7 +84,7 @@ def build(provider, auth, model, prompt, cwd, env, *, relay, hand_over, own_user
         raise HTTPException(400, "dassi needs a base_url and an API key (none configured)")
     relay_base, env[KEY_ENV] = relay(auth.base_url, auth.api_key)
     resume = resume_session_id if session_present(cwd, [], resume_session_id or "") else ""
-    text = prompt_with(agent_doc, prompt)
+    text = prompt_with(agent_doc, prompt, tools_disabled)
     job = {"cwd": cwd, "state": str(pathlib.Path(cwd) / STATE), "model": model, "prompt": text, "said": prompt, "resume": resume,
            "relay": relay_base, "bearer": env[KEY_ENV], "extension": EXTENSION, "chromium": CHROMIUM}
     hand_over(json.dumps(job))

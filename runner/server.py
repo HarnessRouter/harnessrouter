@@ -10657,8 +10657,13 @@ class _HermesRelayHandler(http.server.BaseHTTPRequestHandler):
                     chunk = b"".join(out_lines)
                 _stream_fold(flags, call_usage, call_thinking, folded)   # on the route before the client has it
                 if chunk:
-                    self.wfile.write(f"{len(chunk):x}\r\n".encode() + chunk + b"\r\n")
-                    self.wfile.flush()
+                    try:
+                        self.wfile.write(f"{len(chunk):x}\r\n".encode() + chunk + b"\r\n")
+                        self.wfile.flush()
+                    except BrokenPipeError:
+                        # the agent has ended, stopped by a person for one: nobody is left to read the answer
+                        self.close_connection = True
+                        return
                 if time.monotonic() - last_event > HR_RELAY_UPSTREAM_TIMEOUT_S:
                     # No event for the whole of the relay's wait, only lines that keep the connection
                     # open: the same silence the socket's timeout reports, by another door.
@@ -24981,7 +24986,8 @@ def _start_turn(req: TurnReq, identifier: str = "") -> dict:
                                       relay=lambda base, key: _hermes_relay_route(base, key, **dassi_backend.RELAY_FLAGS),
                                       hand_over=lambda job: _prompt_handover(cwd, job, stdin="pipe"),
                                       own_user=_session_uid(cwd) is not None or _SANDBOX_PER_SESSION,
-                                      resume_session_id=req.resume_session_id, agent_doc=agent_doc or "")
+                                      resume_session_id=req.resume_session_id, agent_doc=agent_doc or "",
+                                      tools_disabled=_tool_names_off(req.tools_disabled))
         elif backend == "jcode":
             model = model or JCODE_DEFAULT_MODEL
             cmd = _build_jcode(req.provider, auth, model, req.prompt, cwd, env,

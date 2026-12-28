@@ -47,3 +47,9 @@ def test_the_runner_asks_only_where_the_catalog_says_instruction():
 
 def test_enforcement_is_one_of_the_two_words():
     assert {b["tool_enforcement"] for b in A._BASE_CATALOG.values()} <= {"hard", "instruction"}
+
+
+def test_dassi_is_told_to_hand_files_over_with_a_tool_it_has():
+    """The runner tells Dassi to call deliver_file unless the setup switched it off, and the switch is this catalog's entry."""
+    names = [t if isinstance(t, str) else (t[0] if isinstance(t, tuple) else t["name"]) for t in A._BASE_CATALOG["dassi"]["tools"]]
+    assert "deliver_file" in names and "call deliver_file once" in RUNNER.with_name("dassi_backend.py").read_text()
