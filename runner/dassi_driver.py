@@ -49,6 +49,7 @@ from urllib.parse import urlsplit
 
 EXTENSION_ID = "bjcngahpcjeililljmfegmlanlpgibdi"      # from the `key` in its manifest: the same whatever folder it is loaded from
 ORIGIN = f"chrome-extension://{EXTENSION_ID}"
+HERE = "/proc/self/cwd"                                     # the browser's folder for temporary files, its own start folder: a socket's path ends at 107 characters, and a task's folder is longer
 START = "start.invalid"                                    # the empty page the first tab opens with, answered by the proxy: a blank tab takes no command
 DIALS = "localhost:18790"                                # where the extension looks for its maker's command line tool
 PROTOCOL = 4                                             # @dassi_ai/cli 0.8.1, the version this build was released with
@@ -434,6 +435,11 @@ def chromium_args(job: dict, extension: str, profile: str, proxy_port: int) -> l
             f"http://{START}/"]
 
 
+def last_words(log: Path) -> str:
+    """The end of the browser's own log on one line, without anything as long as a key."""
+    return re.sub(r"[A-Za-z0-9_\-]{33,}", "…", " / ".join(log.read_bytes()[-3000:].decode("utf8", "replace").split("\n")))[-2000:]
+
+
 async def _no_sandbox() -> str:
     """Why Chromium's own sandbox can't start here, or "". It needs new user, process and network namespaces, which a container
     usually refuses."""
@@ -623,7 +629,7 @@ async def browser_for(job: dict, over: asyncio.Future | None = None):
         await proxy.start()
         proxy.bridge = str(scratch / "dassi.sock")                             # mkdtemp made the folder 0700
         await bridge.start(proxy.bridge)
-        env = {"HOME": str(scratch), "PATH": "/usr/bin:/bin", "LANG": os.environ.get("LANG") or "C.UTF-8", "TMPDIR": str(scratch),
+        env = {"HOME": str(scratch), "PATH": "/usr/bin:/bin", "LANG": os.environ.get("LANG") or "C.UTF-8", "TMPDIR": HERE,
                **({"TZ": os.environ["TZ"]} if os.environ.get("TZ") else {})}
         with open(scratch / "chromium.log", "wb") as log:
             why = await _no_sandbox()
@@ -635,8 +641,7 @@ async def browser_for(job: dict, over: asyncio.Future | None = None):
         gone = asyncio.ensure_future(browser.wait())
         await asyncio.wait({bridge.ready, gone, *([over] if over else [])}, timeout=CONNECT_S, return_when=asyncio.FIRST_COMPLETED)
         if not bridge.ready.done() and not (over and over.done()):
-            tail = (scratch / "chromium.log").read_bytes()[-3000:].decode("utf8", "replace")
-            print(f"dassi driver: chromium: {tail}", file=sys.stderr)
+            print(f"dassi driver: chromium ended with {browser.returncode}: {last_words(scratch / 'chromium.log')}", file=sys.stderr, flush=True)
             raise Failed("The browser ended before it was ready" + (", with its own sandbox on." if job["sandbox"] else ".") if gone.done() else f"The browser wasn't ready within {CONNECT_S} seconds.")
         yield proxy, bridge, gone
     finally:
