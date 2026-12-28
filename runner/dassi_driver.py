@@ -50,6 +50,7 @@ from urllib.parse import urlsplit
 EXTENSION_ID = "bjcngahpcjeililljmfegmlanlpgibdi"      # from the `key` in its manifest: the same whatever folder it is loaded from
 ORIGIN = f"chrome-extension://{EXTENSION_ID}"
 HERE = "/proc/self/cwd"                                     # the browser's folder for temporary files, its own start folder: a socket's path ends at 107 characters, and a task's folder is longer
+TAB_S = 20                                               # seconds for the browser's first page
 START = "start.invalid"                                    # the empty page the first tab opens with, answered by the proxy: a blank tab takes no command
 DIALS = "localhost:18790"                                # where the extension looks for its maker's command line tool
 PROTOCOL = 4                                             # @dassi_ai/cli 0.8.1, the version this build was released with
@@ -742,11 +743,20 @@ async def _pages(bridge: Bridge) -> list[str]:
 
 
 async def _tab(bridge: Bridge) -> int:
-    """The tab to work in: the one the browser started with."""
-    tabs = [t for t in await bridge.call("list_tabs", {"all": True}) if not str(t.get("url") or "").startswith("chrome-extension:")]
-    if not tabs:
-        raise Failed("The browser has no tab to work in.")
-    return tabs[0]["tabId"]
+    """The tab to work in: the one the browser started with, once its first page is there and answers. Until then it is blank, and a
+    blank tab takes no command."""
+    until, said = time.monotonic() + TAB_S, ""
+    while time.monotonic() < until:
+        for t in await bridge.call("list_tabs", {"all": True}, timeout=10):
+            if urlsplit(str(t.get("url") or "")).hostname == START:
+                try:
+                    await bridge.call("tool_exec", {"tool": "cdp", "tabId": t["tabId"], "toolParams": {"tabId": t["tabId"], "method": "Runtime.evaluate",
+                                      "params": {"expression": "1"}}}, timeout=15)
+                    return t["tabId"]
+                except Failed as e:
+                    said = f" {e}"
+        await asyncio.sleep(.1)
+    raise Failed(f"The browser's first page wasn't ready within {TAB_S} seconds.{said}")
 
 
 async def _own_values_gone(bridge: Bridge, tab: int) -> None:
