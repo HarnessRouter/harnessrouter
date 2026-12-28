@@ -35,6 +35,7 @@ RUNNER_ONLY = frozenset({KEY_ENV})
 NO_OWN_USER = ("Dassi needs every task to run under a user of its own, and this instance runs all tasks under one. "
                "Start it with HR_SESSION_UIDS=1, or choose another harness.")
 STATE = ".harness/dassi"
+BOOK_MAX = 32 << 20                                        # far above any conversation: it holds what was said, no page and no picture
 # What a browser makes again by itself: left out of the checkpoint.
 CACHES = tuple(f"{STATE}/profile/{d}" for d in ("Default/Cache", "Default/Code Cache", "Default/GPUCache", "Default/DawnGraphiteCache",
                "Default/DawnWebGPUCache", "GrShaderCache", "GraphiteDawnCache", "ShaderCache", "component_crx_cache", "extensions_crx_cache"))
@@ -52,12 +53,13 @@ def _book(cwd: str) -> dict:
         for part in STATE.split("/"):
             fds.append(os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fds[-1]))
         fds.append(os.open("conversation.json", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fds[-1]))
-        if not stat.S_ISREG(os.fstat(fds[-1]).st_mode):
+        st = os.fstat(fds[-1])
+        if not stat.S_ISREG(st.st_mode) or st.st_size > BOOK_MAX:
             return {}
         with open(fds[-1], encoding="utf-8", closefd=False) as h:
             d = json.load(h)
         return d if isinstance(d, dict) else {}
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return {}
     finally:
         for fd in fds:
