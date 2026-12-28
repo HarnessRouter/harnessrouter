@@ -76,11 +76,10 @@ def session_present(cwd: str, cmd: list, sid: str) -> bool:
     return bool(_TASK_RE.fullmatch(sid or "")) and _book(cwd).get("id") == sid
 
 
-# deliver_file is the call that puts a file among a task's results, where the driver takes it from. It also starts a browser download, which
-# this browser doesn't make. An agent that isn't told keeps trying and reports a failure that isn't one (gpt-5.5, 0.47.0-rc.3).
-FILES = ("How files work here: call deliver_file once for each file or folder the person should get. That call hands it over: it is saved for the "
-         "person when your answer ends. This browser makes no downloads, so the call also reports a blocked download (FILE_BLOCKED). That is "
-         "expected and the file is handed over all the same: don't try again or look for another way, and don't report it as a problem.")
+# deliver_file is the call that puts a file among a task's results, where the driver takes it from. What a website offers as a download
+# goes to a folder of this turn alone and is gone with it, so the agent is told not to count on it.
+FILES = ("How files work here: call deliver_file once for each file or folder the person should get. It is saved for the person when your "
+         "answer ends. A file a website offers as a download isn't kept, so never say it was saved unless you handed it over with deliver_file.")
 
 
 def prompt_with(agent_doc: str, prompt: str, tools_disabled: list[str] | None = None) -> str:
