@@ -2,6 +2,34 @@
 
 The tables in [support-matrix.md](support-matrix.md) were produced by `scripts/support-matrix` against the self-hosted test instance (a single container, owner trust, the runner beside the gateway), one provider at a time, three workers with one harness each (one worker for the free-tier key), five scenarios per harness x model pair: first turn, follow-up, model switch inside the column, artifact, recycle. A row that failed was re-run once and the first try is kept in its notes; nothing was inherited from the hosted run.
 
+## 0.47.0: Dassi qualification (opt-in), the release matrix (2026-12-28)
+
+Dassi (0.118.1, © Omnify Labs, opt-in: `HR_BACKENDS` must name `dassi`) was measured on this release's own candidates, rc.4, rc.5 and rc.7, on an instance of its own over one OpenRouter connection, five scenarios per model in one conversation. Its second scenario isn't a plain follow-up: the agent opens a public page in its browser and reads one value from it. Its fourth hands over a file it made. How files reach the person changed after rc.5, so the file turn was asked again on rc.7 for every model on the list; the other four turns keep the candidate they were asked on, which each row's note names.
+
+### Columns
+
+| Provider | Dassi |
+|---|---|
+| OpenRouter | 87 models measured; 81 pass all five and are offered |
+| every other provider | not run |
+
+**Off its list.** gpt-5.6-terra, gpt-6-luna, grok-4.3, grok-4.6, llama-3.3-70b and gemini-3.5-flash-lite failed on two candidates. step-5-preview and muse-ember-1.1 have no route on OpenRouter, so nothing measured them.
+
+### The other steps (docs/harness-verification.md)
+
+| Step | Dassi |
+|---|---|
+| 2. Custom harness | not applicable: its standalone build takes no MCP servers and no skills. Instructions reach every turn, and a tool switched off is an instruction to the agent, not a lock |
+| 3. Plugin matrix | not applicable, for the same reason |
+| 4. Family tour (one conversation, every family) | pass on 0.47.0-rc.5: 14 of 14 families |
+| A real task | pass on 0.47.0-rc.5: a table from a public practice shop into a CSV, then, after a restart of the server, one more column in the same task |
+| What the browser may open | pass on 0.47.0-rc.7, in the finished image: files on the machine, Chromium's own pages, this machine's and private addresses stay closed, a website's own download doesn't reach the task, and nothing of the browser is left after a turn |
+
+### What this qualification does NOT cover
+
+* Providers other than OpenRouter, and a custom endpoint.
+* Pages behind a sign-in, and uploads to a real website.
+
 ## Kimi K3.2 Flash and Hunyuan Hy4.1 Flash (2026-12-25), measured on every base that offers them, on two connections
 
 | Model | Id on OpenRouter and Vercel | List price per million tokens: in / out, cache read |

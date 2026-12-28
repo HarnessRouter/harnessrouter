@@ -6145,6 +6145,93 @@ Not run in this column, 177 pairs the provider serves that the harness did not r
 | codex | gpt-6-sol | pass | pass | pass (gpt-6-astra) | pass | pass | OpenRouter |  |
 | codex | gpt-6.1-sol | pass | pass | pass (gpt-6-sol) | pass | pass | OpenRouter | 4 turn(s) unlabelled (finding below) ; cache 50% of input |
 | codex | gpt-6.3-astra | pass | pass | pass (gpt-6.2-astra) | pass | pass | OpenRouter | cache 46% of input |
+| dassi | claude-fable-5 | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter | artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4 |
+| dassi | claude-fable-5-1 | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter | artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4 |
+| dassi | claude-fable-5-2 | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter | artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4 |
+| dassi | claude-haiku-4.5 | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter | all five turns on 0.47.0-rc.7 |
+| dassi | claude-haiku-5.5 | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter | artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4 |
+| dassi | claude-opus-4.7 | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter | artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4 |
+| dassi | claude-opus-4.8 | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter | artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4 |
+| dassi | claude-opus-5 | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter | artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4 |
+| dassi | claude-opus-5.5 | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter | artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4 |
+| dassi | claude-opus-5.6 | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter | artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4 |
+| dassi | claude-sonnet-4.6 | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter | artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4 |
+| dassi | claude-sonnet-5 | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter | artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4 |
+| dassi | claude-sonnet-5.5 | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter | artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4 |
+| dassi | claude-sonnet-5.6 | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter | artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4 |
+| dassi | deepseek-v4-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter | artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4 |
+| dassi | deepseek-v4-pro | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter | artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4 |
+| dassi | deepseek-v4.1-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter | all five turns on 0.47.0-rc.7 |
+| dassi | deepseek-v4.1-flash-1214 | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter | artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4 |
+| dassi | gemini-3-flash-preview | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter | artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4 |
+| dassi | gemini-3.1-flash-lite | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter | artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4 |
+| dassi | gemini-3.1-pro-preview | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter | artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4 |
+| dassi | gemini-3.5-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter | artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4 |
+| dassi | gemini-3.5-flash-lite | pass | pass | pass (claude-haiku-4.5) | FAIL | pass | OpenRouter | artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.5; not offered |
+| dassi | gemini-3.6-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter | artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4 |
+| dassi | gemini-3.7-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter | artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4 |
+| dassi | gemini-3.8-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter | all five turns on 0.47.0-rc.7 |
+| dassi | gemini-4-carbon | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter | artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4 |
+| dassi | gemini-4-hydrogen | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter | artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4 |
+| dassi | gemini-4-neon | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter | artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4 |
+| dassi | gemini-helium | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter | artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4 |
+| dassi | glm-5.3 | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter | artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4 |
+| dassi | glm-5.3-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter | artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4 |
+| dassi | glm-5.3-flashx | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter | artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4 |
+| dassi | glm-5.4 | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter | artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4 |
+| dassi | gpt-5.2 | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter | artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4 |
+| dassi | gpt-5.4 | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter | artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4 |
+| dassi | gpt-5.4-mini | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter | artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.5 |
+| dassi | gpt-5.5 | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter | all five turns on 0.47.0-rc.7 |
+| dassi | gpt-5.6-luna | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter | artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4 |
+| dassi | gpt-5.6-sol | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter | artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4 |
+| dassi | gpt-5.6-terra | pass | pass | pass (claude-haiku-4.5) | pass | FAIL | OpenRouter | 0.47.0-rc.5; not offered |
+| dassi | gpt-6-luna | pass | FAIL | pass (claude-haiku-4.5) | FAIL | n/a | OpenRouter | 0.47.0-rc.5; not offered |
+| dassi | gpt-6-sol | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter | artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4 |
+| dassi | gpt-6.1-sol | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter | artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4 |
+| dassi | gpt-6.2-sol | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter | all five turns on 0.47.0-rc.7 |
+| dassi | grok-4.20 | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter | artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.5 |
+| dassi | grok-4.3 | pass | pass | pass (claude-haiku-4.5) | FAIL | pass | OpenRouter | 0.47.0-rc.5; not offered |
+| dassi | grok-4.5 | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter | artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4 |
+| dassi | grok-4.6 | FAIL | pass | FAIL (claude-haiku-4.5) | pass | pass | OpenRouter | 0.47.0-rc.5; not offered |
+| dassi | grok-4.7 | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter | artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4 |
+| dassi | hunyuan-4 | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter | artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.5 |
+| dassi | hunyuan-4-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter | artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.5 |
+| dassi | hunyuan-4.1-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter | artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4 |
+| dassi | kimi-k2.7-code | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter | artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4 |
+| dassi | kimi-k3 | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter | artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4 |
+| dassi | kimi-k3.1-pro | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter | artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4 |
+| dassi | kimi-k3.2-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter | artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4 |
+| dassi | llama-3.3-70b | pass | FAIL | pass (claude-haiku-4.5) | FAIL | FAIL | OpenRouter | 0.47.0-rc.5; not offered |
+| dassi | mimo-v2.6-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter | artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4 |
+| dassi | mimo-v2.6-pro | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter | artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4 |
+| dassi | mistral-5-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter | artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4 |
+| dassi | mistral-5-nano | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter | artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4 |
+| dassi | mistral-large-4 | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter | artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4 |
+| dassi | mistral-medium-3.5 | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter | artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4 |
+| dassi | muse-ember-1.0 | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter | artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.5 |
+| dassi | muse-glimmer-1.5 | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter | artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.5 |
+| dassi | muse-glimmer-30b | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter | artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4 |
+| dassi | muse-spark-1.1 | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter | all five turns on 0.47.0-rc.7 |
+| dassi | muse-spark-1.2 | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter | artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4 |
+| dassi | muse-spark-1.3 | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter | artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4 |
+| dassi | muse-wonder-1.0 | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter | artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.5 |
+| dassi | nemotron-3-super | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter | artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.5 |
+| dassi | nemotron-3.5-lightning | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter | artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4 |
+| dassi | qwen3.7-max | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter | artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4 |
+| dassi | qwen3.7-plus | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter | artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4 |
+| dassi | qwen3.8-2.4t-a95b | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter | artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4 |
+| dassi | qwen3.8-27b | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter | artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4 |
+| dassi | qwen3.8-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter | artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4 |
+| dassi | qwen3.8-max | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter | artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4 |
+| dassi | qwen3.8-omni-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter | artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4 |
+| dassi | qwen4-35b-a3b | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter | artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4 |
+| dassi | qwen4-max | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter | artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4 |
+| dassi | seed-2.0-lite | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter | artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4 |
+| dassi | seed-2.0-mini | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter | artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.5 |
+| dassi | seed-2.1-turbo | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter | artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4 |
+| dassi | step-3.7-flash | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter | artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4 |
+| dassi | step-5 | pass | pass | pass (claude-haiku-4.5) | pass | pass | OpenRouter | artifact on 0.47.0-rc.7, the other turns on 0.47.0-rc.4 |
 | dcode | claude-fable-5 | pass | pass | pass (gpt-6.1-sol) | pass | pass | OpenRouter | no prompt cache reads (finding below) |
 | dcode | claude-fable-5-1 | pass | pass | pass (gpt-6.1-sol) | pass | pass | OpenRouter | no prompt cache reads (finding below) |
 | dcode | claude-haiku-4.5 | pass | pass | pass (gpt-6.1-sol) | pass | pass | OpenRouter | no prompt cache reads (finding below) |
@@ -6931,7 +7018,7 @@ Not run in this column, 177 pairs the provider serves that the harness did not r
 | zcode | step-5 | pass | pass | pass (gpt-6.2-sol) | pass | pass | OpenRouter | cache 52% of input |
 | zeroclaw | qwen4-max | pass | pass | pass (gpt-6.2-sol) | pass | pass | OpenRouter | cache 24% of input |
 
-825 pairs, 4055 of 4066 scenario runs passed; 11 pairs served by another connection or as another model are findings, not counted.
+912 pairs, 4479 of 4500 scenario runs passed; 11 pairs served by another connection or as another model are findings, not counted.
 
 Findings, pairs served by a connection other than the one under test or as a model other than the id asked for:
 
@@ -6982,7 +7069,7 @@ Findings, pairs served by a connection other than the one under test or as a mod
 - zcode x claude-sonnet-5: no prompt cache reads over 56812 input tokens (every call paid full price)
 - zcode x claude-sonnet-5.5: no prompt cache reads over 56484 input tokens (every call paid full price)
 
-Not run in this column, 2227 pairs the provider serves that the harness did not run, with the reason:
+Not run in this column, 2241 pairs the provider serves that the harness did not run, with the reason:
 
 - agentzero x claude-fable-5: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - agentzero x claude-fable-5-1: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -7451,6 +7538,20 @@ Not run in this column, 2227 pairs the provider serves that the harness did not 
 - codex x seed-2.1-turbo: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x step-3.7-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x step-5: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- dassi x gpt-5.3-codex: not run, the model answers on the Responses API only and this harness speaks chat/completions only
+- dassi x gpt-6-astra: not run, the model answers on the Responses API only and this harness speaks chat/completions only
+- dassi x gpt-6.1-terra: not run, the model answers on the Responses API only and this harness speaks chat/completions only
+- dassi x gpt-6.2-astra: not run, the model answers on the Responses API only and this harness speaks chat/completions only
+- dassi x gpt-6.3-astra: not run, the model answers on the Responses API only and this harness speaks chat/completions only
+- dassi x jev-1.13: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- dassi x jev-latest: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- dassi x ling-3.2-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- dassi x llama-4-maverick: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- dassi x minimax-m3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- dassi x minimax-m3.1-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- dassi x minimax-m4: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- dassi x nemotron-3-ultra: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- dassi x qwen3.7-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - dcode x claude-fable-5-2: not run, not run in this column
 - dcode x claude-opus-5.6: not run, not run in this column
 - dcode x claude-sonnet-5.6: not run, not run in this column
