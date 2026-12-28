@@ -77,9 +77,6 @@ def test_the_line_leads_the_openai_family_newest_first():
     assert list(o[:6]) == ["gpt-6.3-astra", ASTRA, SOL, "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-astra"]
 
 
-OFF = ("dassi", SOL)      # its predecessor passed there and this one didn't, twice (2026-12-28, gw._NOT_OFFERED)
-
-
 def test_each_is_offered_exactly_where_its_predecessor_is():
     for base, cat in gw._MODEL_CATALOG.items():
         models = cat["models"]
@@ -90,7 +87,7 @@ def test_each_is_offered_exactly_where_its_predecessor_is():
             assert {ASTRA, SOL} & set(models) == ran, base
             continue
         for m, pred in PRED.items():
-            assert (m in models) == (pred in models and (base, m) != OFF), (base, m)
+            assert (m in models) == (pred in models), (base, m)
         # placed directly before the predecessor's line entries, astra ahead of sol
         if SOL in models:
             assert models.index(SOL) + 1 == models.index("gpt-6.1-sol"), base
@@ -101,14 +98,14 @@ def test_each_is_offered_exactly_where_its_predecessor_is():
     # and the same exclusions: a base that does not offer the predecessor excludes the successor too
     for base, gone in gw._NOT_OFFERED.items():
         for m, pred in PRED.items():
-            assert (m in gone) == (pred in gone or (base, m) == OFF), (base, m)
+            assert (m in gone) == (pred in gone), (base, m)
 
 
 def test_the_bases_that_offer_them():
     measured = {b: c for b, c in gw._MODEL_CATALOG.items() if b not in gw._STILL_QUALIFYING}
     sol = {b for b, c in measured.items() if SOL in c["models"]}
     astra = {b for b, c in measured.items() if ASTRA in c["models"]}
-    assert sol == {b for b, c in measured.items() if "gpt-6.1-sol" in c["models"]} - {OFF[0]}
+    assert sol == {b for b, c in measured.items() if "gpt-6.1-sol" in c["models"]}
     assert astra == {b for b, c in measured.items() if "gpt-6-astra" in c["models"]}
     assert astra < sol
     assert not (astra & set(gw.CHAT_ONLY_BACKENDS))
