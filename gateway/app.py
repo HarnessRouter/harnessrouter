@@ -18016,6 +18016,11 @@ class WorkspaceWrite(BaseModel):
 # Declared BEFORE the {path:path} routes below: FastAPI matches routes in declaration order, and
 # declared after them "/files/archive" was read as a file named "archive" (404 for every
 # download-all click since the route was added).
+def _zip_date(mtime: float) -> tuple[int, ...]:
+    when = time.localtime(min(max(mtime, 0), 2**32))[:6]
+    return min(max(when, (1980, 1, 1, 0, 0, 0)), (2107, 12, 31, 23, 59, 58))
+
+
 @app.get("/v1/sessions/{sid}/files/archive")
 async def session_files_archive(sid: str, request: Request, changed: bool = False, files: str = ""):
     """Every artifact of a session (or one turn) as a single zip, preserving the workspace's
@@ -18125,7 +18130,8 @@ async def session_files_archive(sid: str, request: Request, changed: bool = Fals
                             seen.add(path.lstrip("/"))
                             # Explicit ZipInfo: bare ZipInfo defaults to STORED (uncompressed),
                             # epoch-1980 mtime, and zero permissions — set them all properly.
-                            zi = zipfile.ZipInfo(path.lstrip("/"), date_time=time.localtime(m.mtime)[:6])
+                            # a zip's dates go from 1980 to 2107; a file dated outside gets the nearest
+                            zi = zipfile.ZipInfo(path.lstrip("/"), date_time=_zip_date(m.mtime))
                             zi.compress_type = zipfile.ZIP_DEFLATED
                             zi.external_attr = (m.mode & 0xFFFF) << 16
                             with fh, z.open(zi, "w") as zw:
