@@ -100,6 +100,10 @@ class Failed(Exception):
     """The turn cannot go on; the text is what the person reads."""
 
 
+class NoPage(Failed):
+    """The browser is up and its first page never came. Nothing of the turn has happened in it yet."""
+
+
 class Stuck(Exception):
     """A call got no answer in STEP_S. Holds what the turn did so far, for the browser that takes over."""
 
@@ -744,12 +748,16 @@ async def _run(job: dict) -> int:
     cwd, state, ended = os.path.realpath(job["cwd"]), Path(job["state"]), asyncio.Event()
     for s in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
         asyncio.get_running_loop().add_signal_handler(s, ended.set)
-    over, stuck = asyncio.ensure_future(ended.wait()), None
-    for _ in range(2):                                                         # a browser with a step that never ends goes whole, and a new one takes over, once
+    over, stuck, ends, blank = asyncio.ensure_future(ended.wait()), None, 0, False
+    while ends < 2:                                                            # a browser with a step that never ends goes whole, and a new one takes over, once
         try:
             return await _with_browser(dict(job), cwd, state, ended, over, stuck)
         except Stuck as e:
-            stuck = e
+            stuck, ends = e, ends + 1
+        except NoPage:                                                         # so does one whose first page never came, once: the turn hasn't begun in it
+            if blank:
+                raise
+            blank = True
     said = "A step in the browser didn't finish, for the second time in this turn, so I stopped here. Files made until then are saved. You can ask me to go on another way."
     stuck.talk.answered(said, stuck.pages)
     _result("\n\n".join([said, *stuck.lost]), True, "A step in the browser didn't finish.")
@@ -845,9 +853,10 @@ async def _pages(bridge: Bridge) -> list[str]:
 async def _tab(bridge: Bridge) -> int:
     """The tab to work in: the one the browser started with, once its first page is there and answers. Until then it is blank, and a
     blank tab takes no command."""
-    until, said = time.monotonic() + TAB_S, ""
+    until, said, tabs = time.monotonic() + TAB_S, "", []
     while time.monotonic() < until:
-        for t in await bridge.call("list_tabs", {"all": True}, timeout=10):
+        tabs = await bridge.call("list_tabs", {"all": True}, timeout=10)
+        for t in tabs:
             if urlsplit(str(t.get("url") or "")).hostname == START:
                 try:
                     await bridge.call("tool_exec", {"tool": "cdp", "tabId": t["tabId"], "toolParams": {"tabId": t["tabId"], "method": "Runtime.evaluate",
@@ -856,7 +865,8 @@ async def _tab(bridge: Bridge) -> int:
                 except Failed as e:
                     said = f" {e}"
         await asyncio.sleep(.1)
-    raise Failed(f"The browser's first page wasn't ready in time.{said}")
+    print(f"dassi driver: no first page after {TAB_S} s, tabs: " + json.dumps([[(u := urlsplit(str(t.get("url") or ""))).scheme, u.hostname, str(t.get("status") or "")] for t in tabs]), file=sys.stderr, flush=True)
+    raise NoPage(f"The browser's first page wasn't ready in time.{said}")
 
 
 async def _own_values_gone(bridge: Bridge, tab: int) -> None:
