@@ -92,7 +92,8 @@ _BULLET = re.compile(r"^(\s*)[*+]\s+")
 _CODE = re.compile(r"`[^`\n]+`")
 _IMAGE = re.compile(r"!\[([^\]\n]*)\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)")
 _LINK = re.compile(r"\[([^\]\n]+)\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)")
-_BOLD = re.compile(r"(\*\*|__)(?=\S)(.+?)(?<=\S)\1")
+# The closing pair is the last one of its run, so `***x***` is bold with `*x*` in it.
+_BOLD = re.compile(r"([*_])\1(?=\S)(.+?)(?<=\S)\1\1(?!\1)")
 _ITALIC_STAR = re.compile(r"(?<![\w*])\*(?=\S)([^*\n]+?)(?<=\S)\*(?![\w*])")
 _STRIKE = re.compile(r"~~(?=\S)(.+?)(?<=\S)~~")
 _HOLD = "\x00{}\x00"
@@ -100,6 +101,10 @@ _HOLD = "\x00{}\x00"
 
 def _link(text: str, url: str) -> str:
     return url if text.strip() in (url, "") else f"{text}: {url}"
+
+
+def _italic(text: str) -> str:
+    return _ITALIC_STAR.sub(lambda m: f"_{m.group(1)}_", text)
 
 
 def _inline(line: str) -> str:
@@ -111,8 +116,8 @@ def _inline(line: str) -> str:
     line = _CODE.sub(lambda m: keep(m.group(0)), line)                 # inline code is kept as it is
     line = _IMAGE.sub(lambda m: keep(_link(m.group(1), m.group(2))), line)
     line = _LINK.sub(lambda m: keep(_link(m.group(1), m.group(2))), line)
-    line = _BOLD.sub(lambda m: keep(f"*{m.group(2)}*"), line)          # bold is *x* on WhatsApp
-    line = _ITALIC_STAR.sub(lambda m: f"_{m.group(1)}_", line)          # so *x* (italic) becomes _x_
+    line = _BOLD.sub(lambda m: keep(f"*{_italic(m.group(2))}*"), line)  # bold is *x* on WhatsApp
+    line = _italic(line)                                               # so *x* (italic) becomes _x_
     line = _STRIKE.sub(lambda m: f"~{m.group(1)}~", line)
     for i in range(len(kept) - 1, -1, -1):                             # a kept part can hold an earlier one
         line = line.replace(_HOLD.format(i), kept[i])

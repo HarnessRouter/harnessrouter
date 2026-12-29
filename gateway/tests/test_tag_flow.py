@@ -725,6 +725,15 @@ def test_the_port_shows_work_then_the_answer_and_remembers_its_messages(w, monke
     assert kept[pid] == ("topic:7", "") and ("topic:7", "**Done**: <b>x</b>") in kept.values() and len(kept) == 2
 
 
+@pytest.mark.parametrize("md, out", [
+    ("***both***", "<b><i>both</i></b>"), ("___both___", "<b><i>both</i></b>"),
+    ("**bold *both***", "<b>bold <i>both</i></b>"), ("**bold *both* bold**", "<b>bold <i>both</i> bold</b>"),
+    ("**one** and **two**, *three*", "<b>one</b> and <b>two</b>, <i>three</i>")])
+def test_italic_inside_bold_closes_before_it(md, out):
+    # `***both***` came out as <b><i>both</b></i>: Telegram refuses crossed tags, so the message went as plain text
+    assert tg.to_html(md) == out
+
+
 def test_a_link_whose_text_is_code_keeps_its_words():
     # a link can't hold code on Telegram, so code in a link's text is its words; elsewhere it stays code
     url = "https://github.com/o/r/blob/main/app.py"
