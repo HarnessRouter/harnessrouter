@@ -42,7 +42,9 @@ CACHES = tuple(f"{STATE}/profile/{d}" for d in ("Default/Cache", "Default/Code C
 # stream_usage: the extension's streamed calls carry no usage to count unless asked. chat_cache, image_media_types: as for vimax.
 # drop_fields: every request carries an answer limit nobody configured, 4096 tokens with the thinking counted in (a turn of
 # nemotron-3-super ended at exactly that, 4094 of them thinking). Left out, the model's own limit holds, as on the other bases.
-RELAY_FLAGS = {"stream_usage": True, "chat_cache": True, "image_media_types": True,
+# tool_finish_fix: the extension runs an answer's tool calls only when it finishes `tool_calls`. Google's OpenAI-compatible surface
+# says `stop`, and the task ended there with its first step not taken (measured with a stand-in provider: `stop` alone did it).
+RELAY_FLAGS = {"stream_usage": True, "chat_cache": True, "image_media_types": True, "tool_finish_fix": True,
                "drop_fields": ("max_tokens", "max_completion_tokens")}
 _TASK_RE = re.compile(r"[A-Za-z0-9_.:-]{1,200}")          # fullmatch: `$` would let a trailing newline through
 

@@ -520,3 +520,43 @@ def test_the_models_own_answer_limit_holds_not_the_one_the_client_sends():
     for got in seen:
         assert not {"max_tokens", "max_completion_tokens"} & set(got)
         assert got["model"] == "nemotron-3-super" and got["temperature"] == 0.3 and got["messages"]
+
+
+@pytest.mark.parametrize("provider, called, want", [("stop", True, "tool_calls"), ("tool_calls", True, "tool_calls"), ("stop", False, "stop")])
+def test_an_answer_with_a_tool_call_finishes_as_one_whatever_the_provider_says(provider, called, want):
+    """Dassi takes `stop` as the end of its work and leaves the call undone, which is how Google finishes such an answer."""
+    import http.server
+    import threading
+    import urllib.request
+
+    import server as rs
+    call = {"tool_calls": [{"id": "c1", "type": "function", "function": {"name": "codemode", "arguments": "{}"}}]}
+    parts = [({"role": "assistant", "content": "I look."}, None), *([(call, None)] if called else []), ({}, provider)]
+
+    class Provider(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def do_POST(self):
+            self.rfile.read(int(self.headers["content-length"]))
+            self.send_response(200)
+            self.send_header("content-type", "text/event-stream")
+            self.end_headers()
+            for delta, fin in parts:
+                self.wfile.write(b"data: " + json.dumps({"id": "a", "object": "chat.completion.chunk", "created": 0, "model": "gemini-3.8-flash",
+                                                         "choices": [{"index": 0, "delta": delta, "finish_reason": fin}]}).encode() + b"\n\n")
+            self.wfile.write(b"data: [DONE]\n\n")
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Provider)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        base, tok = rs._hermes_relay_route(f"http://127.0.0.1:{srv.server_address[1]}/v1", "sk-test", **b.RELAY_FLAGS)
+        body = {"model": "gemini-3.8-flash", "stream": True, "messages": [{"role": "user", "content": "hi"}]}
+        with urllib.request.urlopen(urllib.request.Request(base + "/chat/completions", method="POST", data=json.dumps(body).encode(),
+                                                           headers={"authorization": f"Bearer {tok}", "content-type": "application/json"}), timeout=20) as r:
+            got = [json.loads(x[5:]) for x in r.read().decode().splitlines() if x.startswith("data: {")]
+    finally:
+        srv.shutdown()
+        srv.server_close()
+    choices = [c for g in got for c in g.get("choices") or []]
+    assert [c["finish_reason"] for c in choices if c.get("finish_reason")] == [want]
+    assert sum(len((c.get("delta") or {}).get("tool_calls") or []) for c in choices) == called
