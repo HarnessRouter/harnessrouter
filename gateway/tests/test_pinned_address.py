@@ -137,12 +137,19 @@ def _fake_pg(monkeypatch, peer):
         def transaction(self, readonly=False):
             return _Tx()
 
-        async def cursor(self, sql):   # asyncpg: an awaited cursor factory opens the cursor
+        async def prepare(self, sql):
             ran.append(sql)
-            return Cursor()
+            return Statement()
 
         async def close(self):
             pass
+
+    class Statement:
+        def get_attributes(self):
+            return ()
+
+        async def cursor(self):   # asyncpg: an awaited cursor factory opens the cursor
+            return Cursor()
 
     class Cursor:
         async def fetch(self, n):
