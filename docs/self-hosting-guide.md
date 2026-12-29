@@ -1897,7 +1897,8 @@ pages, reads them, fills in forms and can hand back files it made. It is opt-in,
 - **Memory.** A task needs about 1.6 GB while it works. With less, it ends with a sentence that says so.
 - **Chromium's own sandbox** needs rights that a container usually doesn't have. Where it can't start, the browser runs
   without it, as the task's own user, and the log says so with the reason at every message.
-- **What it runs without.** Dassi's standalone build takes no MCP servers and no skills, and has no shell.
+- **What it runs without.** Dassi's standalone build takes no MCP servers and no skills, and has no shell. If its agent has
+  memory, connected apps or tools of its own, the first reply of a conversation says which ones it can't use.
 - **Switching tools off** is an instruction to the agent, not a lock: its scripts can call every tool Dassi has.
 - **Every task needs a user of its own**, which is how this image runs. Started another way, without `HR_SESSION_UIDS=1`, a Dassi
   task ends with a sentence that says so.
