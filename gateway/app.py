@@ -16307,10 +16307,11 @@ async def create_response(body: CreateResponseBody, request: Request):
 
     if body.stream:
         async def gen():
-            q: asyncio.Queue = asyncio.Queue()
+            q: asyncio.Queue | None = asyncio.Queue()
 
             async def emit(ev):
-                await q.put(ev)
+                if q is not None:
+                    q.put_nowait(ev)
                 _bus_publish(org, harness_id, member, sid, resp_id, ev)  # broadcast to all subscribers
 
             async def run():
@@ -16345,7 +16346,8 @@ async def create_response(body: CreateResponseBody, request: Request):
                     except Exception:  # noqa: BLE001
                         pass
                 finally:
-                    await q.put(None)
+                    if q is not None:
+                        q.put_nowait(None)
 
             task = asyncio.create_task(run())
             _inflight.add(task)                       # keep a ref so it isn't GC'd, and so it
@@ -16367,7 +16369,8 @@ async def create_response(body: CreateResponseBody, request: Request):
                 # Do NOT cancel on client disconnect. Let the turn run to completion and persist so a
                 # dropped browser/SSE connection never loses the work — the frontend recovers by polling
                 # the stored response (GET /v1/responses/{id}) or re-listing the session's turns.
-                pass
+                # Drop unread events and stop buffering new ones for the departed reader.
+                q = None
 
         return StreamingResponse(gen(), media_type="text/event-stream",
                                  headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no",
