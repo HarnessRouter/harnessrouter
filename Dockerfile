@@ -265,7 +265,8 @@ LABEL io.harnessrouter.role=instance
 # needs to be reachable from outside the container.
 # The first start installs the agents before the gateway is up, about 13 minutes on our test machine. The start period is
 # longer than that: until it is over the container reads "starting", not "unhealthy", and the first answer makes it healthy.
-HEALTHCHECK --interval=30s --timeout=5s --start-period=45m \
-  CMD curl -fsS http://127.0.0.1:8080/healthz >/dev/null || exit 1
+# Both are asked, the gateway and the console's sign-in page: the console starts after the gateway answers.
+HEALTHCHECK --interval=30s --timeout=10s --start-period=45m \
+  CMD curl -fsS -m 4 http://127.0.0.1:8080/healthz >/dev/null && curl -fsS -m 4 "http://127.0.0.1:${PORT:-3000}/login" >/dev/null || exit 1
 
 ENTRYPOINT ["/usr/bin/tini", "--", "/app/entrypoint.sh"]
