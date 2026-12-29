@@ -111,7 +111,7 @@ class ScanTreeTests(unittest.TestCase):
     def test_a_base_whose_process_was_not_seen_gets_one_more_turn_and_no_other_does(self):
         for second_is_seen in (True, False):
             t, asked = gate.Table(), []
-            rows = [{"base": b, "backend": b, "status": "", "error": "", "ask": {"for": b}} for b in ("quick", "slow")]
+            rows = [{"base": b, "backend": b, "status": "failed", "error": "no tool", "took": 0.21, "ask": {"for": b}} for b in ("quick", "slow")]
             rows.append({"base": "none", "backend": "none", "status": "", "error": "connection 500"})     # had no turn at all
             for b in ("quick", "slow"):
                 t.add(f"{b}:control:env", f"control-env-{b}-0123456789")
@@ -119,11 +119,12 @@ class ScanTreeTests(unittest.TestCase):
 
             def turn(row, table, api, seen=second_is_seen, asked=asked):
                 asked.append(row["ask"]["for"])
+                row.update(status="completed", error="", took=9.0)
                 if seen:
                     table.scan(b"control-env-quick-0123456789", "process 8")
             real, gate.one_turn = gate.one_turn, turn
             try:
-                self.assertEqual(gate.look_again(rows, t, {}), ["quick"])
+                self.assertEqual(gate.look_again(rows, t, {}), [("quick", "failed after 0.2 s no tool")])
             finally:
                 gate.one_turn = real
             self.assertEqual(asked, ["quick"])

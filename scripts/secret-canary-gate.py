@@ -487,7 +487,9 @@ def run_base(x: dict, stand: str, table: Table, internal: dict, api: dict, seen:
 
 def one_turn(row: dict, table: Table, api: dict) -> None:
     """The base's turn, and what a client can read of it afterwards."""
+    t0 = time.monotonic()
     code, r = call("POST", "/v1/responses", api, row["ask"], timeout=TURN_S)
+    row["took"] = time.monotonic() - t0
     row["status"], row["error"] = str(r.get("status") or code), ""
     err = r.get("error")
     if err:
@@ -505,14 +507,15 @@ def process_seen(table: Table, base: str) -> bool:
     return any(w.startswith("process ") for w in table.where(f"{base}:control:env"))
 
 
-def look_again(rows: list[dict], table: Table, api: dict) -> list[str]:
+def look_again(rows: list[dict], table: Table, api: dict) -> list[tuple[str, str]]:
     """A turn that fails at once can end before the scan of the running processes comes round. Such a base gets one more
     turn, with the same values and while the scans still run: what either turn shows counts, and a base whose processes
-    weren't seen in both stays BLIND."""
+    weren't seen in both stays BLIND. Returns each with how its first turn ended."""
     again = [r for r in rows if r.get("ask") and not process_seen(table, r["base"])]
+    first = [(r["base"], f"{r['status'] or '-'} after {r.get('took', 0):.1f} s {r['error'][:90]}".rstrip()) for r in again]
     for r in again:
         one_turn(r, table, api)
-    return [r["base"] for r in again]
+    return first
 
 
 def at_rest_allowed(kind: str, where: str) -> bool:
@@ -599,8 +602,8 @@ def main() -> int:
     t0 = time.time()
     with cf.ThreadPoolExecutor(args.jobs) as ex:
         rows = list(ex.map(lambda x: run_base(x, stand, table, internal, api, seen), run))
-    for base in look_again(rows, table, api):
-        print(f"      {base}: no process of its turn was seen, so it had one more", flush=True)
+    for base, ended in look_again(rows, table, api):
+        print(f"      {base}: no process of its turn was seen, so it had one more; the first ended: {ended}", flush=True)
     stop.set()
     for w in watchers:
         w.join(60)
