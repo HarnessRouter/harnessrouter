@@ -26,6 +26,7 @@
  "SafeBrowsingProtectionLevel": 0,
  "BuiltInDnsClientEnabled": false,
  "DnsOverHttpsMode": "off",
+ "WebRtcIPHandling": "disable_non_proxied_udp",
  "DefaultNotificationsSetting": 2,
  "DefaultGeolocationSetting": 2,
  "AudioCaptureAllowed": false,
