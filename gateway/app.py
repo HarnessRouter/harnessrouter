@@ -1045,7 +1045,8 @@ async def _turn_slot(org: str, sid: str, *, heartbeat: bool = True):
 
     t = asyncio.create_task(beat()) if heartbeat else None
     try:
-        async with _global_sem(), _tenant_sem(org):
+        # A turn waiting for its tenant must leave global capacity for other tenants.
+        async with _tenant_sem(org), _global_sem():
             yield
     finally:
         on_record.set()
