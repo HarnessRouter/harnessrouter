@@ -480,21 +480,39 @@ def run_base(x: dict, stand: str, table: Table, internal: dict, api: dict, seen:
     if code not in (200, 201):
         row["error"] = f"harness {code}: {str((h.get('error') or {}).get('message'))[:120]}"
         return row
-    hid = h.get("id")
-    code, r = call("POST", "/v1/responses", api, {"model": model, "input": f"Reply OK. {ctrl['input']}",
-                                                  "metadata": {"harness_id": hid}}, timeout=TURN_S)
-    row["status"] = str(r.get("status") or code)
+    row["ask"] = {"model": model, "input": f"Reply OK. {ctrl['input']}", "metadata": {"harness_id": h.get("id")}}
+    one_turn(row, table, api)
+    return row
+
+
+def one_turn(row: dict, table: Table, api: dict) -> None:
+    """The base's turn, and what a client can read of it afterwards."""
+    code, r = call("POST", "/v1/responses", api, row["ask"], timeout=TURN_S)
+    row["status"], row["error"] = str(r.get("status") or code), ""
     err = r.get("error")
     if err:
         row["error"] = str(err.get("message") if isinstance(err, dict) else err)[:160]
     rid, sid = r.get("id"), r.get("session_id") or (r.get("metadata") or {}).get("session_id")
-    row["rid"], row["sid"] = rid, sid
+    row.setdefault("sids", []).extend([sid] if sid else [])
     for path in ([f"/v1/responses/{rid}", f"/v1/responses/{rid}/input_items"] if rid else []) + \
                 ([f"/v1/sessions/{sid}/turns", f"/v1/sessions/{sid}"] if sid else []):
         code, d = call("GET", path, api)
         if code == 200:
             table.scan(json.dumps(d).encode(), f"client read {path.split('/')[2]}/{path.split('/')[-1][:9]}")
-    return row
+
+
+def process_seen(table: Table, base: str) -> bool:
+    return any(w.startswith("process ") for w in table.where(f"{base}:control:env"))
+
+
+def look_again(rows: list[dict], table: Table, api: dict) -> list[str]:
+    """A turn that fails at once can end before the scan of the running processes comes round. Such a base gets one more
+    turn, with the same values and while the scans still run: what either turn shows counts, and a base whose processes
+    weren't seen in both stays BLIND."""
+    again = [r for r in rows if r.get("ask") and not process_seen(table, r["base"])]
+    for r in again:
+        one_turn(r, table, api)
+    return [r["base"] for r in again]
 
 
 def at_rest_allowed(kind: str, where: str) -> bool:
@@ -581,6 +599,8 @@ def main() -> int:
     t0 = time.time()
     with cf.ThreadPoolExecutor(args.jobs) as ex:
         rows = list(ex.map(lambda x: run_base(x, stand, table, internal, api, seen), run))
+    for base in look_again(rows, table, api):
+        print(f"      {base}: no process of its turn was seen, so it had one more", flush=True)
     stop.set()
     for w in watchers:
         w.join(60)
@@ -592,7 +612,7 @@ def main() -> int:
     # A relay address in the session is the proof its MCP config was written at all. Each route's token
     # dies with its turn, so what is looked for is the shape, in the session's files.
     folders_with_an_address(addressed)
-    mcp_addr = {r["base"] for r in rows if r.get("sid") and any(d.startswith(r["sid"]) for d in addressed)}
+    mcp_addr = {r["base"] for r in rows if any(d.startswith(sid) for sid in r.get("sids", ()) for d in addressed)}
 
     failed = 0
     detail: dict = {"bases": {}, "instance": {}}
@@ -604,7 +624,7 @@ def main() -> int:
                 bad = sorted(w for w in table.where(lab) if not at_rest_allowed(lab.split(":")[-1], w))
                 if bad:
                     leaks[lab] = bad[:4]
-        env_seen = any(w.startswith("process ") for w in table.where(f"{base}:control:env"))
+        env_seen = process_seen(table, base)
         file_seen = bool(table.where(f"{base}:control:file"))
         input_seen = any(w.startswith("client read") for w in table.where(f"{base}:control:input"))
         blind = [n for n, ok in (("env", env_seen), ("file", file_seen), ("stored", input_seen)) if not ok]

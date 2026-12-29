@@ -108,6 +108,34 @@ class ScanTreeTests(unittest.TestCase):
         body = ast.get_source_segment(src, main)
         self.assertLess(body.index("Stand.look = staticmethod(lambda: folders_with_an_address(addressed))"), body.index("ex.map("))
 
+    def test_a_base_whose_process_was_not_seen_gets_one_more_turn_and_no_other_does(self):
+        for second_is_seen in (True, False):
+            t, asked = gate.Table(), []
+            rows = [{"base": b, "backend": b, "status": "", "error": "", "ask": {"for": b}} for b in ("quick", "slow")]
+            rows.append({"base": "none", "backend": "none", "status": "", "error": "connection 500"})     # had no turn at all
+            for b in ("quick", "slow"):
+                t.add(f"{b}:control:env", f"control-env-{b}-0123456789")
+            t.scan(b"control-env-slow-0123456789", "process 7")
+
+            def turn(row, table, api, seen=second_is_seen, asked=asked):
+                asked.append(row["ask"]["for"])
+                if seen:
+                    table.scan(b"control-env-quick-0123456789", "process 8")
+            real, gate.one_turn = gate.one_turn, turn
+            try:
+                self.assertEqual(gate.look_again(rows, t, {}), ["quick"])
+            finally:
+                gate.one_turn = real
+            self.assertEqual(asked, ["quick"])
+            self.assertIs(gate.process_seen(t, "quick"), second_is_seen)      # unseen twice stays blind
+
+    def test_the_second_turn_runs_while_the_scans_do(self):
+        src = HERE.read_text()
+        main = next(n for n in ast.walk(ast.parse(src)) if isinstance(n, ast.FunctionDef) and n.name == "main")
+        body = ast.get_source_segment(src, main)
+        self.assertLess(body.index("ex.map("), body.index("look_again("))
+        self.assertLess(body.index("look_again("), body.index("stop.set()"))
+
 
 if __name__ == "__main__":
     unittest.main()
