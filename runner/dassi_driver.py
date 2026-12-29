@@ -491,7 +491,7 @@ def chromium_args(job: dict, extension: str, profile: str, proxy_port: int) -> l
             "--disable-gpu", "--disable-dev-shm-usage", f"--user-data-dir={profile}", "--password-store=basic",
             "--no-first-run", "--no-default-browser-check", "--disable-background-networking", "--disable-component-update",
             "--disable-sync", "--disable-breakpad", "--disable-crash-reporter", "--disable-domain-reliability", "--no-pings", "--disable-quic",
-            "--force-webrtc-ip-handling-policy=disable_non_proxied_udp", "--deny-permission-prompts",
+            "--deny-permission-prompts",
             f"--proxy-server=http://127.0.0.1:{proxy_port}", "--proxy-bypass-list=<-loopback>",
             f"--load-extension={extension}", f"--disable-extensions-except={extension}", "--window-size=1440,900",
             f"http://{START}/"]
