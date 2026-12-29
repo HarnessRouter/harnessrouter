@@ -392,7 +392,8 @@ def chunk(text: str, limit: int = MAX_TEXT) -> list[str]:
 
 _FENCE = re.compile(r"```[^\n]*\n(.*?)```", re.S)
 _INLINE_CODE = re.compile(r"`([^`\n]+)`")
-_LINK = re.compile(r"\[([^\]\n]+)\]\((https?://[^\s)]+)\)")
+# a URL may hold balanced parentheses (Wikipedia's Mercury_(planet)), one level deep, as CommonMark reads them
+_LINK = re.compile(r"\[([^\]\n]+)\]\((https?://(?:[^\s()]|\([^\s()]*\))+)\)")
 # The closing pair is the last one of its run: `***x***` is italic inside bold, and tags that cross are refused.
 _BOLD = re.compile(r"\*\*(.+?)\*\*(?!\*)|__(.+?)__(?!_)", re.S)
 _ITALIC = re.compile(r"(?<![\w*])\*(?!\s)([^*\n]+?)(?<!\s)\*(?![\w*])|(?<![\w_])_(?!\s)([^_\n]+?)(?<!\s)_(?![\w_])")

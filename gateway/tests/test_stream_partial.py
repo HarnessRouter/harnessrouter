@@ -9,9 +9,12 @@ gate, so none of it was reachable.
 The default is unchanged: the gate is opt-in, through HARNESS_STREAM_PARTIAL=1 or
 metadata.stream_partial, so a rollback is flipping the env with no redeploy.
 """
+import asyncio
+import json
 import os
 import pathlib
 import sys
+import weakref
 
 import pytest
 from fastapi.testclient import TestClient  # noqa: E402
@@ -94,3 +97,48 @@ def test_a_backend_with_no_partial_path_is_not_asked_for_partial_messages(api, m
     assert kw.get("partial_messages") is False, (
         f"the executor was handed {kw.get('partial_messages')!r} for a backend that cannot stream "
         "partials")
+
+
+async def test_disconnect_releases_unread_events_but_the_turn_still_finishes(api, monkeypatch):
+    class Delta(dict):
+        pass
+
+    async def chain(org, backend, model):
+        return [{"backend": backend}]
+
+    disconnected = asyncio.Event()
+    published = []
+    released = []
+    running = asyncio.get_running_loop().create_future()
+
+    async def execute(tr, *, emit, **kw):
+        async def delta(text):
+            event = Delta(type="response.output_text.delta", delta=text)
+            await emit(event)
+            return weakref.ref(event)
+
+        unread = await delta("unread")
+        running.set_result(asyncio.current_task())
+        await disconnected.wait()
+        later = await delta("after disconnect")
+        # Check while the producer still owns emit. Finishing the turn would free the queue anyway.
+        released.extend([unread() is None, later() is None])
+        return "completed", [], {}
+
+    monkeypatch.setattr(A, "_resolve_chain", chain)
+    monkeypatch.setattr(A, "_resp_execute", execute)
+    monkeypatch.setattr(A, "_bus_publish", lambda *args: published.append(args[-1]["type"]))
+    body = A.CreateResponseBody(input="hi", stream=True, metadata={"harness_id": "grok"})
+    response = await A.create_response(body, A.Request({"type": "http", "headers": []}))
+    stream = response.body_iterator
+    first = await anext(stream)
+    task = await asyncio.wait_for(running, 2)
+    await stream.aclose()
+    disconnected.set()
+    await asyncio.wait_for(task, 2)
+
+    assert released == [True, True]
+    assert published.count("response.output_text.delta") == 2
+    assert published[-1] == "response.completed"
+    rid = json.loads(first.removeprefix("data: "))["response"]["id"]
+    assert (await A._resp_get(rid))["status"] == "completed"

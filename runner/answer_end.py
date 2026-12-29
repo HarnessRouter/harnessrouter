@@ -153,6 +153,8 @@ class Answer:
         self.tool = self.tool or str(it.get("type") or "").endswith("_call")
 
     def _response(self, r: dict) -> None:
+        if r.get("status") == "failed":
+            return                      # broke off on the provider's side: an error, not an end
         self._ended((r.get("incomplete_details") or {}).get("reason") or r.get("status") or "completed")
 
 
