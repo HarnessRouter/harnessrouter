@@ -742,6 +742,12 @@ def test_a_link_whose_text_is_code_keeps_its_words():
     assert tg.to_html("`a<b` [`a<b`](https://x.io)") == '<code>a&lt;b</code> <a href="https://x.io">a&lt;b</a>'
 
 
+def test_a_link_whose_url_has_parentheses_keeps_all_of_it():
+    url = "https://en.wikipedia.org/wiki/Mercury_(planet)"
+    assert tg.to_html(f"See [Mercury]({url}).") == f'See <a href="{url}">Mercury</a>.'
+    assert tg.to_html(f"([Mercury]({url}))") == f'(<a href="{url}">Mercury</a>)'
+
+
 def test_an_answer_that_cannot_be_sent_leaves_the_progress_message_saying_so(w, monkeypatch):
     port = telegram_outbound.TelegramPort(w.make(), TOKEN)
     task = {"id": "ttask.x", "chat_id": GROUP, "thread_key": "msg:300", "trigger_message_id": "300",
