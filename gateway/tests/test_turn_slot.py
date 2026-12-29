@@ -24,6 +24,31 @@ def _gates(monkeypatch, n=1):
     return g
 
 
+def test_a_turn_waiting_on_its_tenant_leaves_capacity_for_another_tenant(monkeypatch):
+    monkeypatch.setattr(gw, "_CONC_ENV_GLOBAL", "2")
+    monkeypatch.setattr(gw, "_CONC_ENV_TENANT", "1")
+
+    async def main():
+        queued = asyncio.Event()
+
+        async def second_turn():
+            queued.set()
+            async with gw._turn_slot("a", "a2"):
+                pass
+
+        async with gw._turn_slot("a", "a1"):
+            task = asyncio.create_task(second_turn())
+            await queued.wait()  # a2 has run up to its first blocking acquire
+            assert not task.done()
+            assert not gw._global_sem().locked()
+            async with gw._turn_slot("b", "b1"):
+                assert gw._global_sem().locked()
+                assert not task.done()
+        await asyncio.wait_for(task, 1)
+
+    asyncio.run(main())
+
+
 def test_a_turn_waiting_for_a_slot_keeps_its_heartbeat_fresh_and_stops_once_admitted(monkeypatch):
     beats: list = []
 
@@ -137,9 +162,9 @@ def test_the_accept_time_write_stamps_the_heartbeat():
     i = src.index('"running_response_id": resp_id, "runner_turn_id": "",')
     assert '"heartbeat": str(time.time())' in src[i:i + 200]
     assert src.count("async with _turn_slot(org, sid):") == 3
-    assert src.count("async with _global_sem(), _tenant_sem(org):") == 1   # inside _turn_slot only
+    assert src.count("async with _tenant_sem(org), _global_sem():") == 1   # inside _turn_slot only
     slot = src[src.index("async def _turn_slot("):src.index("def _pool_is_local(")]
-    assert "async with _global_sem(), _tenant_sem(org):" in slot
+    assert "async with _tenant_sem(org), _global_sem():" in slot
     # a branch's preparation takes the same gates, through the slot, without its heartbeat: a typed branch's, and a
     # call's placed with branch_from
     assert src.count("async with _turn_slot(org, sid, heartbeat=False):") == 2
