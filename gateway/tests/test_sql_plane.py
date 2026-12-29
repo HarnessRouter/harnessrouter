@@ -92,6 +92,26 @@ def test_trailing_semicolon_is_fine_but_stripped():
     assert check_readonly("SELECT 1;") == "SELECT 1"
 
 
+@pytest.mark.parametrize("engine", ["postgres", "mysql"])
+@pytest.mark.parametrize("sql, sent", [
+    ("SELECT a FROM t; -- all of them", "SELECT a FROM t"),
+    ("SELECT a FROM t; /* all; of them */", "SELECT a FROM t"),
+    ("SELECT a FROM t;; -- twice", "SELECT a FROM t"),
+    ("SELECT ';' AS a /* ; */ FROM t; -- b", "SELECT ';' AS a /* ; */ FROM t"),
+    ("SELECT a FROM t -- not the end;\nWHERE a > 1; -- b", "SELECT a FROM t -- not the end;\nWHERE a > 1"),
+])
+def test_a_comment_after_the_closing_semicolon_goes_with_it(engine, sql, sent):
+    """The semicolon stayed when a comment followed it, so the row cap landed after it as a statement of its own
+    ("SELECT a FROM t; -- all of them\\nLIMIT 11") and the database refused the query."""
+    checked = check_readonly(sql, engine)
+    assert checked == sent
+    assert with_limit(checked, 11, engine) == (f"{sent}\nLIMIT 11", True)
+
+
+def test_a_comment_with_no_semicolon_before_it_is_left_as_written():
+    assert check_readonly("SELECT a FROM t -- all;of them", "postgres") == "SELECT a FROM t -- all;of them"
+
+
 # ── the row cap ──────────────────────────────────────────────────────────────────
 
 def test_limit_is_added_when_absent():
