@@ -103,6 +103,19 @@ def test_an_answer_that_called_a_tool_is_not_judged(path, call):
     assert ended(answer(path, [*STREAMS[path][0], call])) == ""
 
 
+FAILED = {"type": "response.failed", "response": {"status": "failed", "error": {"code": "server_error"}}}
+
+
+def test_a_response_that_failed_has_not_ended_its_answer():
+    """The Responses API says `response.failed` when the answer broke off on its side: that is no end."""
+    said = STREAMS["/responses"][0]
+    assert ended(answer("/responses", [*said, FAILED])) == "broken"
+    a = answer_end.begin("/responses")
+    a.whole({"object": "response", "status": "failed", "error": {"code": "server_error"},
+             "output": [{"type": "message", "content": [{"type": "output_text", "text": HALF}]}]})
+    assert (a.text, a.end) == (HALF, "")
+
+
 def test_a_provider_that_only_closes_the_stream_properly_has_ended_its_answer():
     """Some never give a reason. Their every answer would be broken otherwise."""
     assert ended(answer(CHAT, STREAMS[CHAT][0], done=True)) == ""
