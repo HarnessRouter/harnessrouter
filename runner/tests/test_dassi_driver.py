@@ -343,6 +343,11 @@ def test_a_hand_over_can_report_the_truth():
     rules = json.loads((Path(d.__file__).resolve().parents[1] / "docker/dassi-policy.json").read_text()); assert "DownloadRestrictions" not in rules and "FILE_BLOCKED" not in b.FILES
 
 
+def test_the_browsers_connections_go_only_through_the_tasks_proxy():
+    rules = json.loads((Path(d.__file__).resolve().parents[1] / "docker/dassi-policy.json").read_text())
+    assert rules["WebRtcIPHandling"] == "disable_non_proxied_udp" and rules["DnsOverHttpsMode"] == "off"
+
+
 def test_what_the_browser_saves_is_taken_away_and_has_a_limit(tmp_path, monkeypatch):
     monkeypatch.setattr(d, "SAVED_IN", str(tmp_path)); monkeypatch.setattr(d, "SAVED_ALL", 100); left = tmp_path / "dassi-saved-old"; left.mkdir(); (left / "x").write_text("x"); left.chmod(0o500)
     away = tmp_path / "away"; away.mkdir(); (away / "mine").write_text("m"); (tmp_path / "dassi-saved-link").symlink_to(away)
