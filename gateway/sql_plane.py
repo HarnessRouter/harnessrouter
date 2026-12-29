@@ -373,22 +373,24 @@ async def _pg_query(dsn: str, sql: str, timeout: float, max_rows: int | None) ->
             # because a statement's own large LIMIT is never rewritten and would otherwise
             # load every row into memory before slicing. A server-side cursor streams the
             # first max_rows + 1 rows and the database never materialises the rest.
-            # conn.cursor() returns a CursorFactory, not a Cursor: awaiting it opens the
+            # stmt.cursor() returns a CursorFactory, not a Cursor: awaiting it opens the
             # real server-side cursor. (asyncpg's Cursor exposes fetch/fetchrow/forward
             # only — there is no Cursor.close() and no async context manager; the portal
             # is bound to this read-only transaction and is destroyed when the block exits.)
             async def first_rows():
-                cur = await conn.cursor(sql)          # prepares and binds: under the timeout too
+                stmt = await conn.prepare(sql)        # under the timeout too, as the bind is
+                # named by the statement, not by a row: an answer with no rows still has its columns
+                cols = [a.name for a in stmt.get_attributes()]
+                cur = await stmt.cursor()
                 if max_rows is not None:
-                    return await cur.fetch(max_rows + 1)
+                    return cols, await cur.fetch(max_rows + 1)
                 got = []                              # every row, a page at a time
                 while True:
                     page = await cur.fetch(_PAGE_ROWS)
                     got += page
                     if len(page) < _PAGE_ROWS:
-                        return got
-            recs = await asyncio.wait_for(first_rows(), timeout=timeout)
-        cols = list(recs[0].keys()) if recs else []
+                        return cols, got
+            cols, recs = await asyncio.wait_for(first_rows(), timeout=timeout)
         return _rows_out(cols, [tuple(r.values()) for r in recs], max_rows)
     except asyncio.TimeoutError as e:
         raise SqlError(f"The query did not finish within {int(timeout)}s.") from e

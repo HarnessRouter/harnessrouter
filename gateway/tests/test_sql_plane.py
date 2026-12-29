@@ -265,14 +265,26 @@ class _PgCursor:
         return self._rows[:n]
 
 
-class _PgConn:
-    def __init__(self, cursor):
-        self._cursor = cursor
+class _PgStatement:
+    def __init__(self, cursor, columns):
+        self._cursor, self._columns = cursor, columns
 
-    async def cursor(self, sql):
-        # Mirrors asyncpg: Connection.cursor() returns an awaitable CursorFactory,
+    def get_attributes(self):
+        import types
+        return tuple(types.SimpleNamespace(name=c) for c in self._columns)
+
+    async def cursor(self):
+        # Mirrors asyncpg: PreparedStatement.cursor() returns an awaitable CursorFactory,
         # and awaiting it opens the real server-side cursor.
         return self._cursor
+
+
+class _PgConn:
+    def __init__(self, cursor, columns=("x",)):
+        self._cursor, self._columns = cursor, columns
+
+    async def prepare(self, sql):
+        return _PgStatement(self._cursor, self._columns)
 
     def transaction(self, readonly=False):
         class _Tx:
@@ -380,6 +392,18 @@ def test_the_postgres_fetch_never_asks_for_more_than_the_cap_plus_one(monkeypatc
     # is bound to the read-only transaction and dies when the block exits.
 
 
+@pytest.mark.parametrize("max_rows", [None, 100])
+def test_an_answer_with_no_rows_still_names_its_columns(monkeypatch, max_rows):
+    """The names were read off the first row, so a Postgres query that matched nothing answered `columns: []`.
+    MySQL's come from the cursor and were always there."""
+    import asyncio
+    import sql_plane
+
+    _stub_asyncpg(monkeypatch, _PgConn(_PgCursor([]), ["day", "total"]))
+    out = asyncio.run(sql_plane._pg_query("postgres://u@h/db", "SELECT day, total FROM t", 5.0, max_rows))
+    assert out["columns"] == ["day", "total"] and out["rows"] == [] and out["row_count"] == 0
+
+
 def test_the_mysql_fetch_never_asks_for_more_than_the_cap_plus_one(monkeypatch):
     """MySQL's all-rows idiom `LIMIT 0, 18446744073709551615` is never rewritten; with a
     bounded fetchmany the driver still hands over at most max_rows + 1 rows."""
@@ -401,7 +425,7 @@ def test_the_mysql_fetch_never_asks_for_more_than_the_cap_plus_one(monkeypatch):
 
 
 def test_the_postgres_cursor_calls_match_real_asyncpg():
-    """Regression guard for the #497 review thread: asyncpg's Connection.cursor() returns
+    """Regression guard for the #497 review thread: asyncpg's PreparedStatement.cursor() returns
     an awaitable CursorFactory (NOT a Cursor), and Cursor exposes fetch/fetchrow/forward
     only — no close(), no async context manager. The stub above mirrors this; if a future
     asyncpg changes the interface, this fails loudly instead of shipping a broken call."""
@@ -409,8 +433,11 @@ def test_the_postgres_cursor_calls_match_real_asyncpg():
 
     asyncpg = pytest.importorskip("asyncpg")
     from asyncpg.cursor import Cursor, CursorFactory
+    from asyncpg.prepared_stmt import PreparedStatement
 
-    assert not inspect.iscoroutinefunction(asyncpg.Connection.cursor)
+    assert inspect.iscoroutinefunction(asyncpg.Connection.prepare)
+    assert not inspect.iscoroutinefunction(PreparedStatement.cursor)
+    assert not inspect.iscoroutinefunction(PreparedStatement.get_attributes)
     assert hasattr(CursorFactory, "__await__")
     assert not hasattr(CursorFactory, "fetch")
     assert hasattr(Cursor, "fetch")
