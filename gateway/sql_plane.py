@@ -267,7 +267,15 @@ def check_readonly(sql: str, engine: str = "") -> str:
         raise SqlRefused(
             f"Only SELECT is allowed here, and this contains {hit.upper()}. "
             "If that word is a column or table name, alias it — the check cannot tell them apart.")
-    return raw
+    return _without_end(raw, engine)
+
+
+def _without_end(sql: str, engine: str) -> str:
+    """One checked statement without its closing semicolon and the comments after it: a row cap is added at the end,
+    and after a semicolon it would be a second statement."""
+    lex = _LEX_POSTGRES if engine == "postgres" else _LEX_MYSQL
+    end = lex.sub(lambda m: " " * len(m.group(0)), sql).find(";")
+    return sql if end < 0 else sql[:end].rstrip()
 
 
 # The row-limit clauses a statement can end in: `LIMIT n`, MySQL's `LIMIT offset, count`, Postgres's
