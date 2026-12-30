@@ -17,6 +17,7 @@ import json
 import os
 import sys
 import time
+import types
 import urllib.parse
 import zlib
 from pathlib import Path
@@ -493,6 +494,50 @@ def test_a_turn_browses_and_the_session_is_priced_metered_and_stopped(client, wo
     assert len(ven.stopped) == 1
     assert _call(client, tok, "get_url")["isError"] is False and len(ven.created) == 2
     asyncio.run(gw._browser_close(sid, "turn_end"))
+
+
+@pytest.mark.parametrize("asked, opened", [
+    ("example.com/login?next=https://example.com/home", "https://example.com/login?next=https://example.com/home"),
+    ("example.com", "https://example.com"),
+    ("http://example.com/?u=https://a.example", "http://example.com/?u=https://a.example"),
+    ("HTTPS://example.com/", "HTTPS://example.com/"),
+])
+def test_an_address_without_a_scheme_may_hold_another_address(monkeypatch, asked, opened):
+    """The :// of an address in the query was read as the address's own scheme, and the page was refused as "a non-web
+    address"."""
+    went = []
+
+    class Tab:
+        url = "https://example.com/"
+
+        async def goto(self, url, wait_until=None):
+            went.append(url)
+
+        async def title(self):
+            return ""
+
+        async def evaluate(self, js, arg=None):
+            return []
+
+    async def quiet(*a, **k):
+        return None
+
+    async def public(host):
+        return False
+    monkeypatch.setattr(browser_plane.registry, "bump", quiet)
+    monkeypatch.setattr(browser_plane, "resolves_private", public)
+    s = types.SimpleNamespace(sid="s1", page=Tab(), pointer=None, vendor_id="bu_1", allow=[], deny=[], host_cache={})
+    asyncio.run(browser_plane.call(s, "navigate", {"url": asked}))
+    assert went == [opened]
+
+
+def test_another_scheme_is_still_refused(monkeypatch):
+    async def quiet(*a, **k):
+        return None
+    monkeypatch.setattr(browser_plane.registry, "bump", quiet)
+    s = types.SimpleNamespace(sid="s1", page=None, pointer=None, vendor_id="bu_1", allow=[], deny=[], host_cache={})
+    with pytest.raises(browser_plane.BrowserToolError, match="a file address"):
+        asyncio.run(browser_plane.call(s, "navigate", {"url": "file:///etc/passwd"}))
 
 
 def test_whole_number_tool_arguments_are_validated_before_the_browser_acts(client, world):
