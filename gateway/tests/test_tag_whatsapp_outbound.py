@@ -302,6 +302,14 @@ def test_markdown_becomes_whatsapp_formatting(md, out):
     assert wo.to_whatsapp(md) == out
 
 
+@pytest.mark.parametrize("part", ["__a ", "[a"])
+def test_a_very_long_line_is_sent_unformatted(part):
+    long = (part * 32000)[:32000].strip()
+    began = time.monotonic()
+    assert wo.to_whatsapp(f"**a**\n{long}\n**b**") == f"*a*\n{long}\n*b*"
+    assert time.monotonic() - began < 0.5
+
+
 # ── the port turns.py reaches ────────────────────────────────────────────────
 def test_the_port_is_registered_for_whatsapp_with_the_stored_token(w):
     port = run(turns.PORTS["whatsapp"](w.acct))
