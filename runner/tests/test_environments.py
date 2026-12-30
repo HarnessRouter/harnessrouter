@@ -80,6 +80,16 @@ def test_a_path_out_of_the_source_is_refused(store):
         E._check_id("../henv")
 
 
+def test_the_file_count_does_not_stop_where_the_tree_does(store, monkeypatch):
+    """The count and the size were read off the listing, so a larger project was reported as TREE_MAX entries."""
+    monkeypatch.setattr(E, "TREE_MAX", 3)
+    for i in range(4):
+        E.write_file("henv_many", f"d{i}/a.txt", b"12345")
+    assert len(E.tree("henv_many")) == 3
+    assert E.source_stat("henv_many") == {"count": 4, "bytes": 20}
+    assert E.source_stat("henv_none") == {"count": 0, "bytes": 0}
+
+
 def test_import_strips_one_wrapping_directory_and_drops_escapes_and_links(store, tmp_path):
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as zf:

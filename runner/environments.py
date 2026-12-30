@@ -359,11 +359,15 @@ def tree(env_id: str) -> list[dict]:
 
 
 def source_stat(env_id: str) -> dict:
+    """How many files the source holds and their bytes. Not off tree(): that stops at TREE_MAX."""
     n = b = 0
-    for e in tree(env_id):
-        if not e["dir"]:
+    for dirpath, _, filenames in os.walk(source_dir(env_id)):
+        for f in filenames:
+            try:
+                b += os.lstat(os.path.join(dirpath, f)).st_size
+            except OSError:
+                continue
             n += 1
-            b += e["bytes"]
     return {"count": n, "bytes": b}
 
 
