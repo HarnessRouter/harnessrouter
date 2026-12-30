@@ -332,9 +332,10 @@ def _safe_rel(root: pathlib.Path, rel: str) -> pathlib.Path:
 
 
 # ── the source: files a person edits ─────────────────────────────────────────────────────────────
-def tree(env_id: str) -> list[dict]:
+def tree(env_id: str, whole: bool = False) -> list[dict]:
     """Every entry under the source, deepest last within a directory, as the console's tree wants
-    it: path, dir flag, bytes, mtime. Symlinks are listed as what they are and never followed."""
+    it: path, dir flag, bytes, mtime. Symlinks are listed as what they are and never followed.
+    It stops at TREE_MAX entries, unless `whole`."""
     src = source_dir(env_id)
     out: list[dict] = []
     if not src.is_dir():
@@ -353,21 +354,18 @@ def tree(env_id: str) -> list[dict]:
             out.append({"path": os.path.normpath(os.path.join(rel_dir, f)), "dir": False,
                         "bytes": int(st.st_size), "mtime": int(st.st_mtime),
                         **({"link": True} if stat.S_ISLNK(st.st_mode) else {})})
-        if len(out) >= TREE_MAX:
+        if not whole and len(out) >= TREE_MAX:
             break
-    return out[:TREE_MAX]
+    return out if whole else out[:TREE_MAX]
 
 
 def source_stat(env_id: str) -> dict:
-    """How many files the source holds and their bytes. Not off tree(): that stops at TREE_MAX."""
+    """How many files the source holds and their bytes: the whole project, also past TREE_MAX."""
     n = b = 0
-    for dirpath, _, filenames in os.walk(source_dir(env_id)):
-        for f in filenames:
-            try:
-                b += os.lstat(os.path.join(dirpath, f)).st_size
-            except OSError:
-                continue
+    for e in tree(env_id, whole=True):
+        if not e["dir"]:
             n += 1
+            b += e["bytes"]
     return {"count": n, "bytes": b}
 
 
@@ -1180,7 +1178,12 @@ def _pip_release(pin: str, versions: set[str]) -> str:
         return pin
 
     def short(v: str) -> str:
-        return re.sub(r"(?:\.0+)+$", "", v) if re.fullmatch(r"\d+(?:\.\d+)*", v) else v
+        parts = v.split(".")
+        if not all(p.isdecimal() for p in parts):
+            return v
+        while len(parts) > 1 and not parts[-1].strip("0"):
+            parts.pop()
+        return ".".join(parts)
     return next((v for v in sorted(versions) if short(v) == short(pin)), "")
 
 

@@ -794,7 +794,8 @@ async def call(s: Session, name: str, args: dict):
         url = str(args.get("url") or "").strip()
         if not url:
             raise BrowserToolError("Give a web address to open.")
-        if not re.match(r"[A-Za-z][A-Za-z0-9+.-]*://", url):     # at the start only: a query may hold an address too
+        head, sep, _ = url.partition("://")
+        if not sep or not re.fullmatch(r"[A-Za-z][A-Za-z0-9+.-]*", head):   # at the start only: a query may hold an address too
             url = "https://" + url
         why = await _allowed(s, url)
         if why:
