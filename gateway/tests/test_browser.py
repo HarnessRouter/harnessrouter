@@ -15,6 +15,8 @@ import asyncio
 import base64
 import json
 import os
+import shutil
+import subprocess
 import sys
 import time
 import urllib.parse
@@ -1375,3 +1377,32 @@ def test_a_long_page_and_a_wide_snapshot_come_back_whole(monkeypatch):
     with pytest.raises(browser_plane.BrowserToolError) as e:
         asyncio.run(browser_plane.call(s, "click", {"ref": "e1"}))
     assert str(e.value) == "The click did not land: first line\n" + "detail " * 100
+
+
+_DOM_JS = r"""
+const fs = require('fs');
+const snapshot = eval(fs.readFileSync(0, 'utf8'));
+const button = (name) => { const at = {}; return {tagName: 'BUTTON', innerText: name, hidden: false,
+  getAttribute: (k) => (k in at ? at[k] : null), setAttribute: (k, v) => { at[k] = v; }, removeAttribute: (k) => { delete at[k]; },
+  getBoundingClientRect() { return this.hidden ? {width: 0, height: 0} : {width: 80, height: 20}; }}; };
+const all = ['Menu item', 'Save', 'Delete'].map(button);
+global.getComputedStyle = () => ({visibility: 'visible', display: 'block'});
+global.document = {querySelectorAll: (sel) => (sel === '[data-hr-ref]' ? all.filter((el) => el.getAttribute('data-hr-ref') !== null) : all)};
+const holders = () => { const out = {}; for (const el of all) { const r = el.getAttribute('data-hr-ref'); if (r) (out[r] = out[r] || []).push(el.innerText); } return out; };
+snapshot(0); const open = holders();
+all[0].hidden = true; snapshot(0); const closed = holders();
+all[0].hidden = false; snapshot(1); const first = holders();
+console.log(JSON.stringify({open, closed, first}));
+"""
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node is not here")
+def test_a_ref_stands_on_one_element_after_another_snapshot():
+    """An element that was hidden by the second snapshot kept its ref from the first, so e1 was both the closed menu's
+    item and the first button on the page, and a click on e1 went to the menu's item."""
+    r = subprocess.run(["node", "-e", _DOM_JS], input=browser_plane._SNAPSHOT_JS, capture_output=True, text=True, timeout=30)
+    assert r.returncode == 0, r.stderr
+    got = json.loads(r.stdout)
+    assert got["open"] == {"e1": ["Menu item"], "e2": ["Save"], "e3": ["Delete"]}
+    assert got["closed"] == {"e1": ["Save"], "e2": ["Delete"]}
+    assert got["first"] == {"e1": ["Menu item"]}              # max_elements=1: nothing past it keeps an old ref
