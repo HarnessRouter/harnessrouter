@@ -93,8 +93,11 @@ can use these parameters to create a harness without attaching memory.
 ```
 
 **Update replaces the configuration.** Start from your original settings. The result of
-`harness_get` omits sensitive values. Leaving out the system prompt, environment variables,
-servers, skills or plugins can clear them. The base cannot change. As with REST, updating
+`harness_get` omits sensitive values. If the harness has a system prompt, environment variables,
+an environment, servers, skills, plugins, disabled tools or header names and the call leaves one
+out, the update fails with `settings_missing`, names what is missing and changes nothing. Send an
+empty value (`""`, `[]`, `{}` or `null`) to clear a setting. The REST route has no such check and
+clears what a request leaves out. The base cannot change. As with REST, updating
 preserves the source and memory attachment, and omitting `ask_user` preserves its value.
 
 Clients that can set HTTP headers per call can send `Idempotency-Key` with `harness_create`.

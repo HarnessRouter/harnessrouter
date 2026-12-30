@@ -483,9 +483,9 @@ def test_write_lifecycle_and_rest_visibility(client, world, version):
     assert rest(client, f"/v1/harnesses/{hid}", key="b").status_code == 404
     assert rest(client, f"/v1/harnesses/{hid}").json()["systemPrompt"] == "Keep it short."
 
-    # PUT replaces the prompt but keeps ask_user when omitted, even when it was explicitly false.
+    # The replacement clears the prompt it names as empty but keeps ask_user when omitted, even when it was explicitly false.
     updated = ok(client, "harness_update", {"harness_id": hid, "name": "Edited", "base": "codex",
-                                             "max_step": 8}, version=version)
+                                             "system_prompt": "", "max_step": 8}, version=version)
     assert updated["id"] == hid and updated["name"] == "Edited" and updated["maxStep"] == 8
     assert not updated["hasSystemPrompt"] and not updated["askUser"]
     assert rest(client, f"/v1/harnesses/{hid}").json()["name"] == "Edited"
@@ -592,6 +592,41 @@ def test_update_respects_if_match_and_immutable_base(client, world):
     assert update("Stale")["error"]["code"] == "precondition_failed"
     assert refused(client, "harness_update", {**body, "base": "hermes"})["code"] == "harness_mismatch"
     assert rest(client, path).json()["name"] == "First"
+
+
+_SET = {"system_prompt": "Keep it short.", "env": {"REGION": "west"},
+        "mcp_servers": [{"name": "crm", "url": "https://crm.example/mcp"}],
+        "skills": [{"name": "notes", "content": "Take notes."}], "disabled_tools": ["bash"],
+        "additional_headers": ["X-Team"]}
+
+
+@pytest.mark.parametrize("field", _SET)
+def test_an_update_that_leaves_out_a_setting_is_refused_and_changes_nothing(client, field):
+    hid = ok(client, "harness_create", {**_CREATE, **_SET})["id"]
+    before = rest(client, f"/v1/harnesses/{hid}").json()
+    body = {**_CREATE, **_SET, "harness_id": hid, "name": "Edited"}
+    said = refused(client, "harness_update", {k: v for k, v in body.items() if k != field})
+    assert (said["code"], said["param"]) == ("settings_missing", field)
+    assert f"leaves out: {field}. " in said["message"]
+    assert rest(client, f"/v1/harnesses/{hid}").json() == before
+    assert ok(client, "harness_update", body)["name"] == "Edited"
+
+
+@pytest.mark.parametrize("empty", ["", None])
+def test_an_empty_value_clears_a_setting_and_all_missing_ones_are_named(client, empty):
+    hid = ok(client, "harness_create", {**_CREATE, **_SET})["id"]
+    said = refused(client, "harness_update", {**_CREATE, "harness_id": hid})
+    assert f"leaves out: {', '.join(f for f in ('system_prompt', 'env', 'mcp_servers', 'skills', 'disabled_tools', 'additional_headers'))}. " in said["message"]
+    cleared = {f: (type(v)() if empty == "" else None) for f, v in _SET.items()}
+    after = ok(client, "harness_update", {**_CREATE, **cleared, "harness_id": hid})
+    assert not after["hasSystemPrompt"] and not after["envNames"] and not after["mcpServers"] and not after["skills"]
+    assert not after["additionalHeaders"] and not after.get("disabledTools")
+
+
+def test_an_update_over_rest_still_clears_what_it_leaves_out(client):
+    hid = ok(client, "harness_create", {**_CREATE, **_SET})["id"]
+    put = client.put(f"/v1/harnesses/{hid}", headers={"Authorization": "Bearer a"}, json=_CREATE)
+    assert put.status_code == 200 and not put.json()["systemPrompt"]
 
 
 def test_a_plain_skill_refusal_returns_no_input(client):
