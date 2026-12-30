@@ -2776,6 +2776,7 @@ async def _write_running_card(tr: dict, *, sid: str, org: str, member: str, harn
         "title": title,
         **({"title_custom": "1"} if chosen else {}),
         "user_prompt": user_text, "status": "running",          # whole, as the person wrote it
+        "last_response_id": tr.get("last_response_id") or "",
         "trace_blob": tr.get("prefix"), "chunks": [],
         "finished_at": time.time(), "schema_version": 1,
         "credits": prior_credits, "usage": prior_usage,
@@ -16522,7 +16523,9 @@ async def harness_events(harness_id: str, request: Request):
             catchup = first_pass
             first_pass = False
             try:
-                cards = (await list_traces(org=org, limit=40, member=member, harness=harness_id)).get("sessions", [])
+                # The subscription already authenticated the caller. Keep the same scope as list_traces.
+                page = await _session_cards(org, 40, "", member, harness_id, workspace=_key_scope(principal))
+                cards = page.get("sessions", [])
             except Exception:  # noqa: BLE001
                 continue
             for c in cards:
@@ -16549,10 +16552,17 @@ async def harness_events(harness_id: str, request: Request):
                     # time-ordered and immutable once written, so fetching only keys > the last-seen
                     # key yields exactly the new events. The old line-index cursor forced a FULL
                     # re-download+rejoin of the session every 2.5s poll (O(session) per tick).
-                    if sid not in started:
-                        _put(sid, c.get("last_response_id") or "", {"type": "harness.turn.started", "user_text": c.get("user_prompt") or ""}, replay=catchup)
-                        translators[sid] = _RespTranslator(c.get("last_response_id") or sid, c.get("model") or "", None, True, time.time(), sid=sid)
-                        cursors[sid] = ""; started.add(sid)
+                    rid = c.get("last_response_id") or ""
+                    if sid not in started or (rid and translators[sid].resp_id != rid):
+                        # Trace chunks span the whole session. Start at this response even if the
+                        # previous turn finished and the next began between two polls.
+                        since = _turn_since_ms(await _resp_get(rid), for_result=False) if rid else 0
+                        if not since:
+                            continue  # retry next poll rather than replay every turn in the session
+                        cursors[sid] = f"{base}/events/{since:013d}-"
+                        _put(sid, rid, {"type": "harness.turn.started", "user_text": c.get("user_prompt") or ""}, replay=catchup)
+                        translators[sid] = _RespTranslator(rid, c.get("model") or "", None, True, time.time(), sid=sid)
+                        started.add(sid)
                     try:
                         listed = await _blob_list_all(f"{base}/events/", kb=TRACE_KB)
                         new_ids = sorted(it["file_id"] for it in listed
@@ -16587,7 +16597,7 @@ async def harness_events(harness_id: str, request: Request):
                         cursors[sid] = new_ids[-1]
                 if terminal:                       # emit the terminal event, then stop tailing this sid
                     tr = translators.get(sid)
-                    st = "failed" if status in ("failed", "error") else ("incomplete" if status in ("incomplete", "max_turns") else "completed")
+                    st = _RESP_STATUS_MAP[status]
                     if tr:
                         try:
                             for oev in tr.complete(st):
