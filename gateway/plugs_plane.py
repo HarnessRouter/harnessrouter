@@ -418,6 +418,12 @@ def _m365_drive(config: dict, args: dict) -> tuple[str, str]:
     return f"{prefix}/drive", f"OneDrive of {who}"
 
 
+def _file_text(data: bytes) -> str:
+    """A text file's text. Windows programs write UTF-16 (Excel's "Unicode Text", PowerShell's >), and name it, or
+    UTF-8, in the first bytes: those are no part of the text."""
+    return data.decode("utf-16" if data.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8-sig", "replace")
+
+
 def _m365_path(args: dict) -> str:
     return _file_path(str(args.get("path") or "").strip())
 
@@ -540,7 +546,7 @@ async def _(c, f, cfg, a):
         out["note"] = "Not a text file: its bytes are not read here. The person can open it at webUrl."
         return out
     r = await _graph(c, f, cfg, "GET", f"{root}/root:/{_in_path(path)}:/content", raw=True)
-    text = r.content.decode("utf-8", "replace")
+    text = _file_text(r.content)
     out["content"] = text[:cap] if cap else text
     if cap and len(text) > cap:
         out["truncated"] = f"{len(text) - cap} more characters not shown"
