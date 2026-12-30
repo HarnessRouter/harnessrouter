@@ -19,6 +19,10 @@ from pydantic import BaseModel, ValidationError
 _HARNESS = ("id", "name", "kit", "base", "baseLabel", "defaultModel", "maxStep", "timeoutSeconds", "reasoningEffort",
             "voice", "askUser", "brainModel", "whenContextIsFull", "contextWindowTokens", "contextReservePercent",
             "contextTargetPercent", "calibrates", "environment", "workspace", "createdAt", "disabledTools")
+# What a replacement clears when the call leaves it out, by the name a call gives it and the name REST answers it with.
+_CLEARED = (("system_prompt", "systemPrompt"), ("env", "env"), ("environment", "environment"),
+            ("mcp_servers", "mcpServers"), ("skills", "skills"), ("plugins", "plugins"),
+            ("disabled_tools", "disabledTools"), ("additional_headers", "additionalHeaders"))
 _MEMORY = ("id", "name", "engine", "scope", "provisioned")
 _MODELS = ("harness_id", "backend", "default", "fallback")
 _MODEL = ("id", "label", "backend", "available", "default", "needs",
@@ -55,8 +59,9 @@ def _writes(model: type[BaseModel]) -> list[dict]:
         {"name": "harness_update", "inputSchema": update,
          "annotations": {"readOnlyHint": False, "destructiveHint": True, "idempotentHint": True},
          "description": "Replace a harness configuration by id. Supply name, the same base and the complete desired "
-                        "settings. Omitted prompts, environment variables, servers, skills and plugins can be cleared. "
-                        "Use your original configuration, since harness_get omits sensitive fields. "
+                        "settings. Start from your original configuration, since harness_get omits sensitive fields. An "
+                        "update that leaves out a prompt, variables, an environment, servers, skills, plugins, disabled "
+                        "tools or header names the harness has is refused and names them. Send an empty value to clear one. "
                         "An update leaves memory and source unchanged."},
         {"name": "harness_delete", "inputSchema": _BY_ID,
          "annotations": {"readOnlyHint": False, "destructiveHint": True, "idempotentHint": True},
@@ -127,6 +132,18 @@ def _refusal(exc: HTTPException) -> CallToolResult | None:
     return _result({"error": _pick(said, ("type", "code", "message", "param"))}, True)
 
 
+def _left_out(body: BaseModel, stored: dict) -> CallToolResult | None:
+    """The refusal of a replacement that says nothing about a setting the harness has. None when every one is named:
+    an empty value or null clears it, as over REST. harness_get doesn't show most of these values, so a caller who
+    sends back what it read would lose them without a word."""
+    missing = [name for name, shown in _CLEARED if stored.get(shown) and name not in body.model_fields_set]
+    if not missing:
+        return None
+    return _result({"error": {"type": "invalid_request_error", "code": "settings_missing", "param": missing[0],
+                              "message": f"This harness has settings the update leaves out: {', '.join(missing)}. "
+                                         "Send each one, or an empty value to clear it. Nothing was changed."}}, True)
+
+
 def _write_refusal(exc: HTTPException, model: type[BaseModel]) -> CallToolResult | None:
     """Write errors may quote submitted values or upstream details. Only return known field names."""
     said = exc.detail
@@ -170,6 +187,8 @@ def register(registry: MCPRegistry, *, listed: Callable[[dict], Awaitable[dict]]
             if name == "harness_create":
                 return _result(_harness(await create(body, request)))
             if name == "harness_update":
+                if refusal := _left_out(body, await one(caller, arguments["harness_id"])):
+                    return refusal
                 return _result(_harness(await update(arguments["harness_id"], body, request)))
             raise ValueError("Unknown harness tool")
         except HTTPException as exc:
