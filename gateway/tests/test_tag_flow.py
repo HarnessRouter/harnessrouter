@@ -743,6 +743,16 @@ def test_a_double_underscore_inside_a_name_is_not_bold(md, out):
     assert tg.to_html(md) == out
 
 
+@pytest.mark.parametrize("md, out", [
+    ("Run ```npm i``` first\nthen **check** it and ```npm t``` last",
+     "Run <code>npm i</code> first\nthen <b>check</b> it and <code>npm t</code> last"),
+    ("```a < b```", "<code>a &lt; b</code>"),
+    ("```sh\nnpm i\n```\nand ```npm t```", "<pre>npm i</pre>\nand <code>npm t</code>")])
+def test_two_triple_backticks_on_one_line_are_inline_code(md, out):
+    # the first line's code and the words after it were lost, and the text up to the next ``` was shown as a block
+    assert tg.to_html(md) == out
+
+
 def test_a_link_whose_text_is_code_keeps_its_words():
     # a link can't hold code on Telegram, so code in a link's text is its words; elsewhere it stays code
     url = "https://github.com/o/r/blob/main/app.py"
