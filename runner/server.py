@@ -5891,7 +5891,9 @@ def _sanitize_codex_rollout(rollouts: list[str], *, content_only: bool = True) -
             raw = pathlib.Path(path).read_text()
         except OSError:
             continue
-        lines = raw.splitlines()
+        # At line feeds only: str.splitlines also cuts at U+2028, U+2029 and U+0085, which codex writes as they are
+        # inside a JSON string, and the join below would then leave half a record on each of two lines.
+        lines = raw.split("\n")
 
         parsed: list[tuple[str, dict | None]] = []
         for line in lines:
@@ -5937,7 +5939,7 @@ def _sanitize_codex_rollout(rollouts: list[str], *, content_only: bool = True) -
 
         out = [line for line, _ in parsed]
         if out != lines:
-            pathlib.Path(path).write_text("\n".join(out) + ("\n" if out else ""))
+            pathlib.Path(path).write_text("\n".join(out))
 
     return counts
 
@@ -16619,7 +16621,8 @@ def _opensquilla_transcript(state: dict) -> list[dict]:
         # As the session: the transcript is in its tree, and a link it planted at that name leads nowhere
         # it could not read itself. This runs on the turn's thread, which is root's.
         with _fs_as(_session_uid(cwd)):
-            lines = transcript.read_text(errors="replace").splitlines()
+            # at line feeds only: a JSON string may hold U+2028, U+2029 or U+0085, where str.splitlines also cuts
+            lines = transcript.read_text(errors="replace").split("\n")
     except OSError:
         return []
     msgs: list[dict] = []
