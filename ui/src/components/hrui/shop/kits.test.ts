@@ -7,7 +7,7 @@ jest.mock('@/lib/auth', () => ({ getSession: () => null }));
 jest.mock('@/lib/workspace', () => ({ syncWorkspaceCookie: () => {} }));
 
 import { harnessFetch } from '@/lib/hfetch';
-import { envLine, envPending, fetchKitBases, launchKit, runtimeOf, type Kit } from './kits';
+import { appHref, envLine, envPending, fetchKitBases, hasApp, launchKit, refreshKit, runtimeOf, type Kit } from './kits';
 
 const fetchMock = harnessFetch as jest.Mock;
 const KIT = (over: Partial<Kit> = {}): Kit => ({
@@ -80,5 +80,24 @@ describe('envPending', () => {
     expect(envPending(KIT({ launched: false, environment: { id: 'henv_1', status: 'building' } }))).toBe(false);
     expect(envPending(KIT({ launched: true }))).toBe(false);
     expect(envPending(null)).toBe(false);
+  });
+});
+
+describe('hasApp', () => {
+  it('is whether the kit names a route: one with none has no app to frame, whatever address one would have had', () => {
+    expect(hasApp(KIT({ route: '/kits/dashboard' }))).toBe(true);
+    expect(hasApp(KIT({ id: 'lovestory', route: '' }))).toBe(false);
+    expect(appHref(KIT({ id: 'lovestory', route: '' }))).toBe('/kits/lovestory');   // why the route, not this, decides
+  });
+});
+
+describe('refreshKit', () => {
+  it('launches the kit again and returns at once; a launch that fails is not thrown', async () => {
+    (harnessFetch as jest.Mock).mockResolvedValue({ ok: false, status: 503, json: async () => ({}) });
+    expect(refreshKit('lovestory')).toBeUndefined();
+    await new Promise((r) => setTimeout(r, 0));
+    const calls = (harnessFetch as jest.Mock).mock.calls.filter(([u]) => String(u).endsWith('/kits/lovestory/launch'));
+    expect(calls).toHaveLength(1);
+    expect(calls[0][1].method).toBe('POST');
   });
 });

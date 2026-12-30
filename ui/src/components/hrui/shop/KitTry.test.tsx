@@ -8,7 +8,8 @@ import { createRoot, type Root } from 'react-dom/client';
 import type { Kit } from './kits';
 
 jest.mock('next/link', () => ({ __esModule: true, default: ({ children, href, className }: { children: React.ReactNode; href: string; className?: string }) => <a className={className} href={href}>{children}</a> }));
-jest.mock('next/navigation', () => ({ useRouter: () => ({ push: jest.fn() }) }));
+const nav = { push: jest.fn(), replace: jest.fn() };
+jest.mock('next/navigation', () => ({ useRouter: () => nav }));
 jest.mock('@/lib/workspace', () => ({ useWorkspace: () => ({ current: { id: 'ws1', name: 'Default' }, loading: false }) }));
 jest.mock('@/lib/harness', () => ({ getCustom: jest.fn(), testDatabase: jest.fn() }));
 jest.mock('@/lib/revamp-data', () => ({ RUNNING: new Set(['running']), TERMINAL_OK: new Set(['completed']), TERMINAL_BAD: new Set(['failed']) }));
@@ -24,9 +25,10 @@ jest.mock('../trace/TraceView', () => ({
   turnsOf: (rows: unknown[]) => (rows.length ? [rows] : []), turnSpan: () => ({ t0: null, t1: null }),
 }));
 jest.mock('./useKitRun', () => ({ useKitRun: jest.fn() }));
-jest.mock('./kits', () => ({ ...jest.requireActual('./kits'), fetchKits: jest.fn(), fetchKitBases: jest.fn(), launchKit: jest.fn() }));
+jest.mock('./kits', () => ({ ...jest.requireActual('./kits'), fetchKits: jest.fn(), fetchKitBases: jest.fn(), launchKit: jest.fn(), refreshKit: jest.fn() }));
 
-import { fetchKitBases, fetchKits, launchKit } from './kits';
+import { fetchKitBases, fetchKits, launchKit, refreshKit } from './kits';
+import { openNewSetup } from '../start/open';
 import { useKitRun, type KitRun } from './useKitRun';
 import { KitTryPage } from './KitTry';
 
@@ -58,6 +60,7 @@ beforeEach(() => {
   run = { card: null, st: null, rows: null, failed: false, retry: jest.fn() };
   (useKitRun as jest.Mock).mockImplementation(() => run);
   (fetchKits as jest.Mock).mockResolvedValue([KIT]);
+  (openNewSetup as jest.Mock).mockReset(); (refreshKit as jest.Mock).mockReset(); nav.push.mockReset(); nav.replace.mockReset();
   (fetchKitBases as jest.Mock).mockReset().mockResolvedValue(BASES);
   (launchKit as jest.Mock).mockReset().mockResolvedValue({ harnessId: 'h1', route: '/kits/dashboard', created: true, runningOn: { base: 'codex', model: 'gpt-b' } });
   el = document.createElement('div'); document.body.appendChild(el);
@@ -190,4 +193,77 @@ describe('the kit’s environment, on its own page', () => {
     await act(async () => { go.click(); }); await tick(0);
     expect(line()).toBe('Preparing what this agent needs.');
   });
+});
+
+// A kit with no app of its own (the Love Story kit, route ""): its page frames nothing and names no app address, so
+// nothing on it can answer "Not found". It is what the kit is and one button. Not yet added, its launch sheet opens
+// at once and Add opens its harness; added, its harness opens at once, in the page's place.
+const LOVE: Kit = { ...KIT, id: 'lovestory', title: 'Love Story', tagline: 'Your photos, your story.', description: 'The agent films it.', route: '' };
+async function openLove() { await act(async () => { root.render(<KitTryPage kitId="lovestory" />); }); await flush(); }
+
+it('a kit with no app: no frame, no app address, no Launch to your users; Add sets it up and opens its harness', async () => {
+  (fetchKits as jest.Mock).mockResolvedValue([LOVE]);
+  (launchKit as jest.Mock).mockResolvedValue({ harnessId: 'h5', route: '', created: true, runningOn: null, environment: null });
+  await openLove();
+  expect(document.querySelector('iframe')).toBeNull();
+  expect(document.querySelector('.kt-app, .kt-url, .kt-tabs')).toBeNull();
+  expect(document.body.textContent).not.toContain('kits/lovestory');
+  expect(document.body.textContent).not.toContain('Launch to your users');
+  expect(document.querySelector('.kt-lead')?.textContent).toBe('Your photos, your story.');
+  expect(document.querySelector('.kt-desc')?.textContent).toBe('The agent films it.');
+  expect(launchKit).not.toHaveBeenCalled();
+  expect(useKitRun).toHaveBeenLastCalledWith(null);
+  expect(openNewSetup).not.toHaveBeenCalled();
+  const d = document.querySelector('[role="dialog"]')!;
+  expect(d.querySelector('h2, [id="klh"]')?.textContent).toBe('Add Love Story');
+  await click('Add', d);
+  expect(launchKit).toHaveBeenCalledWith('lovestory', expect.anything());
+  expect(openNewSetup).toHaveBeenCalledWith(expect.anything(), { id: 'h5' });
+});
+
+it('a kit with no app, its sheet closed: the page stays, with Add, and still frames nothing', async () => {
+  (fetchKits as jest.Mock).mockResolvedValue([LOVE]);
+  await openLove();
+  await click('Cancel', document.querySelector('[role="dialog"]')!);
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+  expect(document.querySelector('iframe')).toBeNull();
+  expect(openNewSetup).not.toHaveBeenCalled();
+  await click('Add', document.querySelector('.kt-act')!);
+  expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+});
+
+it('a kit with no app, added: its harness opens at once, in the page\u2019s place, and is brought current on the way without waiting', async () => {
+  (fetchKits as jest.Mock).mockResolvedValue([{ ...LOVE, launched: true, harnessId: 'h9' }]);
+  await openLove();
+  expect(refreshKit).toHaveBeenCalledTimes(1);
+  expect(refreshKit).toHaveBeenCalledWith('lovestory');
+  expect(launchKit).not.toHaveBeenCalled();             // nothing is waited on: the refresh runs on its own
+  expect(useKitRun).toHaveBeenLastCalledWith(null);
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+  expect(document.querySelector('iframe')).toBeNull();
+  expect(openNewSetup).toHaveBeenCalledTimes(1);
+  const [how, to] = (openNewSetup as jest.Mock).mock.calls[0];
+  expect(to).toEqual({ id: 'h9' });
+  // the page's place in the history: Back from the chat never lands on this page and is sent on again
+  expect(how.push).toBe(nav.replace);
+  // Open stays, for a person who comes back to it, and brings the kit current too
+  await click('Open', document.querySelector('.kt-act')!);
+  expect(openNewSetup).toHaveBeenLastCalledWith(expect.anything(), { id: 'h9' });
+  expect(refreshKit).toHaveBeenCalledTimes(2);
+});
+
+it('a kit with no app, added, whose environment is being made: the page says so', async () => {
+  (fetchKits as jest.Mock).mockResolvedValue([{ ...LOVE, launched: true, harnessId: 'h9', environment: { id: 'e1', status: 'building' } }]);
+  await openLove();
+  expect((document.querySelector('p.kt-env')?.textContent || '').trim()).toBe('Preparing what this agent needs.');
+});
+
+it('a kit with an app is framed as before and never sent to its harness on opening', async () => {
+  (fetchKits as jest.Mock).mockResolvedValue([{ ...KIT, launched: true, harnessId: 'h1' }]);
+  await open();
+  expect(launchKit).toHaveBeenCalledWith('dashboard');
+  expect(useKitRun).toHaveBeenLastCalledWith('h1');
+  expect(document.querySelector('.kt-app')).not.toBeNull();
+  expect(openNewSetup).not.toHaveBeenCalled();
+  expect(refreshKit).not.toHaveBeenCalled();
 });

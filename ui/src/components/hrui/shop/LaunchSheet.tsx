@@ -10,7 +10,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { testDatabase } from '@/lib/harness';
 import { Sheet, SheetTop } from '../Sheet';
 import { toast } from '../toast';
-import { ENGINE_EXAMPLE, ENGINE_LABEL, launchError, launchKit, type Base, type Kit, type Launched } from './kits';
+import { ENGINE_EXAMPLE, ENGINE_LABEL, hasApp, launchError, launchKit, type Base, type Kit, type Launched } from './kits';
 import { HLogo } from './parts';
 
 const CHECK = <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={3} aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>;
@@ -86,8 +86,11 @@ export function LaunchSheet({ kit, bases, basesFailed = false, onRetryBases, mod
     }
   }
 
-  const title = reconnect ? `Reconnect ${kit.title}` : mode === 'try' ? `Try ${kit.title}` : `Launch ${kit.title}`;
-  const goLabel = busy ? (reconnect ? 'Connecting…' : 'Setting up…') : reconnect ? 'Reconnect' : mode === 'try' ? 'Try it' : 'Launch';
+  // a kit with no app of its own (an agent used in its harness's chat) is added to the workspace, not launched
+  const adding = mode === 'launch' && !hasApp(kit);
+  const title = reconnect ? `Reconnect ${kit.title}` : mode === 'try' ? `Try ${kit.title}` : adding ? `Add ${kit.title}` : `Launch ${kit.title}`;
+  const goLabel = busy ? (reconnect ? 'Connecting…' : adding ? 'Adding…' : 'Setting up…')
+    : reconnect ? 'Reconnect' : mode === 'try' ? 'Try it' : adding ? 'Add' : 'Launch';
 
   return (
     <Sheet onClose={onClose} labelledBy="klh" className="ship-sheet kl-sheet" busy={busy} initialFocus={reconnect ? dbRef : 'dialog'}>

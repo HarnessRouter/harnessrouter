@@ -169,6 +169,17 @@ export function launchError(e: unknown, kit: Kit, reconnect: boolean): string {
   }
 }
 
+/** A kit with an app of its own names the route it is served at. One with none (route "", the Love Story kit: an
+ *  agent used in its harness's own chat) has no app to frame or open: adding it opens its harness. */
+export const hasApp = (kit: Kit) => !!kit.route;
+
+/** Bring an added kit's setup current as it opens: launch again, which is what opening a kit with an app does on
+ *  its page. In the background: opening never waits on it, and a refresh that fails says nothing (the setup as it
+ *  was still works, and the next open tries again). */
+export function refreshKit(kitId: string): void {
+  void launchKit(kitId).catch(() => { /* the setup as it was still works; the next open tries again */ });
+}
+
 /** The app's address as the address bar shows it ("kits/dashboard"). */
 export const appPath = (kit: Kit) => (kit.route || `/kits/${kit.id}`).replace(/^\/+/, '');
 export const appHref = (kit: Kit) => kit.route || `/kits/${kit.id}`;
