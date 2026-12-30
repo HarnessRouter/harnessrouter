@@ -31,12 +31,15 @@ The driver's own turn with the tool, on the Realtime Harness, is in test_realtim
 from __future__ import annotations
 
 import asyncio
+import io
 import json
 import os
 import pathlib
+import signal
 import sys
 import threading
 import time
+import types
 
 import pytest
 
@@ -165,6 +168,151 @@ def test_output_past_one_answer_is_said_with_its_count_and_how_to_read_it_all(tm
 def test_a_command_the_session_cannot_start_raises_for_the_caller_to_say(tmp_path):
     with pytest.raises(OSError):
         run("true", tmp_path / "missing")
+
+
+# ── what is left of a command's group ───────────────────────────────────────────────────────────
+GROUP = 500
+
+
+def _stat(pid: int, name: bytes = b"sleep", state: bytes = b"S", pgid: int = GROUP) -> bytes:
+    return b"%d (%s) %s 1 %d 500 0 -1" % (pid, name, state, pgid)
+
+
+def _opened(said: bytes, mode: str = "r"):
+    return io.BytesIO(said) if "b" in mode else io.TextIOWrapper(io.BytesIO(said), encoding="utf-8")
+
+
+@pytest.fixture
+def box(monkeypatch):
+    """The box as _kill_group sees it, on any platform: `procs`, what each /proc/<pid>/stat reads as (or raises), or None
+    where there is no /proc; `killed`, the groups sent SIGKILL; `now`, a clock that moves only while the helper sleeps;
+    and `after_kill`, called after each signal. No real process is read or signalled."""
+    b = types.SimpleNamespace(procs={}, killed=[], now=0.0, after_kill=lambda: None)
+
+    def listdir(path):
+        if isinstance(b.procs, Exception):
+            raise b.procs
+        return ["self", "meminfo", *map(str, b.procs)]
+
+    def read(path, mode="r"):
+        said = b.procs[int(path.split("/")[2])]
+        if isinstance(said, Exception):
+            raise said
+        return _opened(said, mode)
+
+    def signalled(pgid, sig):
+        assert sig == signal.SIGKILL
+        b.killed.append(pgid)
+        b.after_kill()
+
+    def sleep(seconds):
+        b.now += seconds
+    monkeypatch.setattr(sh, "os", types.SimpleNamespace(
+        path=types.SimpleNamespace(isdir=lambda path: b.procs is not None), listdir=listdir))
+    monkeypatch.setattr(sh, "open", read, raising=False)
+    monkeypatch.setattr(sh, "time", types.SimpleNamespace(monotonic=lambda: b.now, sleep=sleep))
+    monkeypatch.setattr(sh, "_signal_group", signalled)
+    return b
+
+
+@pytest.mark.parametrize("name", [b"sleep", b"a) Z 1 1 (b", b"\xff\xfe"], ids=["plain", "like-a-stat", "not-utf-8"])
+def test_a_member_still_running_is_killed_until_it_is_gone(box, name):
+    """The command chooses its processes' names, so no name may hide one."""
+    box.procs = {7: ProcessLookupError(), 8: b"", 9: _stat(9, name)}      # after one that went and one that says nothing
+
+    def third_time():
+        if len(box.killed) == 3:
+            del box.procs[9]
+    box.after_kill = third_time
+    sh._kill_group(GROUP)
+    assert box.killed == [GROUP] * 3 and 0 < box.now < sh.DRAIN_S
+
+
+@pytest.mark.parametrize("procs", [
+    None, OSError(), {}, {9: _stat(9, state=b"Z")}, {9: _stat(9, pgid=501), 10: _stat(10, pgid=5000)},
+    {9: FileNotFoundError()}, {9: ProcessLookupError()}, {9: PermissionError()}, {9: b"9 (sleep"}, {9: b"9 (sleep) S 1 x"},
+], ids=["no-proc", "unreadable-proc", "empty", "zombie", "other-groups", "gone", "went-while-read", "denied", "cut", "no-number"])
+def test_a_group_with_nothing_seen_running_is_killed_once_with_no_wait(box, procs):
+    box.procs = procs
+    sh._kill_group(GROUP)
+    assert box.killed == [GROUP] and box.now == 0
+
+
+def test_a_member_that_never_goes_is_given_up_on_in_time(box):
+    box.procs = {9: _stat(9)}
+    sh._kill_group(GROUP)
+    assert len(box.killed) > 1 and sh.DRAIN_S <= box.now < sh.DRAIN_S + 0.1
+
+
+class _OS:
+    """`os` for the shell module alone, with a /proc of the test's own: none, or one that lists `pids()`."""
+
+    def __init__(self, pids=None):
+        self.path = types.SimpleNamespace(isdir=lambda path: pids is not None)
+        self.listdir = lambda path: [str(p) for p in pids()]
+
+    def __getattr__(self, name):
+        return getattr(os, name)
+
+
+@pytest.fixture
+def left(tmp_path):
+    """Reads the id of the process a command left in bg.pid, and ends that process after the test, whatever it found."""
+    def pid() -> int:
+        return int((tmp_path / "bg.pid").read_text() or 0)
+    yield pid
+    if (tmp_path / "bg.pid").exists() and pid() and _alive(pid()):
+        os.kill(pid(), signal.SIGKILL)
+
+
+@pytest.mark.parametrize("procfs", ["simulated", pytest.param("real", marks=pytest.mark.skipif(
+    not os.path.isdir("/proc/self"), reason="reads the box's own /proc; CI runs this"))])
+def test_what_outlives_the_first_kill_is_killed_again(tmp_path, monkeypatch, left, procfs):
+    real, kills = sh._signal_group, []
+
+    def first_kill_lost(pgid, sig):
+        if sig == signal.SIGKILL:
+            kills.append(pgid)
+            if len(kills) == 1:
+                return
+        real(pgid, sig)
+    monkeypatch.setattr(sh, "_signal_group", first_kill_lost)
+    if procfs == "simulated":
+        monkeypatch.setattr(sh, "os", _OS(lambda: [left()] if _alive(left()) else []))
+        monkeypatch.setattr(sh, "open", lambda path, mode="r": _opened(_stat(left(), pgid=kills[0]), mode), raising=False)
+    assert run("sleep 30 & echo $! > bg.pid", tmp_path)["exit_code"] == 0
+    deadline = time.monotonic() + 3
+    while time.monotonic() < deadline and _alive(left()):
+        time.sleep(0.05)
+    assert not _alive(left())
+
+
+@pytest.mark.parametrize("pids", [None, lambda: []], ids=["no-proc", "nothing-left"])
+def test_a_command_that_ended_has_its_group_killed_once(tmp_path, monkeypatch, pids):
+    """Not again on the way out: with no waitid the leader is reaped by then, and its id may be another group's."""
+    real, sent = sh._signal_group, []
+    monkeypatch.setattr(sh, "_signal_group", lambda pgid, sig: (sent.append(sig), real(pgid, sig)))
+    monkeypatch.setattr(sh, "os", _OS(pids))
+    assert run("echo done", tmp_path)["stdout"] == "done\n"
+    assert sent == [signal.SIGKILL]
+
+
+def test_an_exception_leaves_nothing_running(tmp_path, monkeypatch, left):
+    leader = []
+
+    def fails(proc):
+        if (tmp_path / "bg.pid").exists() and left():
+            leader.append(proc)
+            raise RuntimeError("on the way")
+        return False
+    monkeypatch.setattr(sh, "_leader_gone", fails)
+    with pytest.raises(RuntimeError, match="on the way"):
+        run("sleep 30 & echo $! > bg.pid; wait", tmp_path)
+    assert leader[0].returncode == -signal.SIGKILL
+    deadline = time.monotonic() + 3
+    while time.monotonic() < deadline and _alive(left()):
+        time.sleep(0.05)
+    assert not _alive(left())
 
 
 # ── the model's arguments ───────────────────────────────────────────────────────────────────────
