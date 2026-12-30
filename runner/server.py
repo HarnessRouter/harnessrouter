@@ -5893,7 +5893,7 @@ def _sanitize_codex_rollout(rollouts: list[str], *, content_only: bool = True) -
             continue
         # At line feeds only: str.splitlines also cuts at U+2028, U+2029 and U+0085, which codex writes as they are
         # inside a JSON string, and the join below would then leave half a record on each of two lines.
-        lines = raw.split("\n")
+        lines = raw.removesuffix("\n").split("\n")
 
         parsed: list[tuple[str, dict | None]] = []
         for line in lines:
@@ -5939,9 +5939,8 @@ def _sanitize_codex_rollout(rollouts: list[str], *, content_only: bool = True) -
 
         out = [line for line, _ in parsed]
         if out != lines:
-            if out[-1]:
-                out.append("")   # an interrupted write left no line feed: codex appends, and its record starts a line
-            pathlib.Path(path).write_text("\n".join(out))
+            # Always ends with a line feed, also after an interrupted write: codex appends, and its record starts a line.
+            pathlib.Path(path).write_text("\n".join(out) + ("\n" if out else ""))
 
     return counts
 
