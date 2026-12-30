@@ -169,7 +169,7 @@ export function HruiShell({ children }: { children: React.ReactNode; ownStyles?:
   }, [wsOpen, wsAt, meOpen, wsPop, wsBtn, mePop, meBtn]);
 
   const go = (href: string) => { setMeOpen(false); setWsOpen(false); router.push(href); };
-  const meMore = ['/byok', '/profile', '/extensions', '/keys'].some((p) => pathname === p || pathname.startsWith(p + '/'));
+  const meMore = ['/byok', '/mcp', '/profile', '/extensions', '/keys'].some((p) => pathname === p || pathname.startsWith(p + '/'));
   return (
     <div id="hrui" data-theme="light">
       <div className="app">
@@ -194,7 +194,7 @@ export function HruiShell({ children }: { children: React.ReactNode; ownStyles?:
             aria-current={here === 'letter' ? 'page' : undefined} title="How it works · a letter from the team" aria-label="How it works, a letter from the team">
             {Ic.letter}Letter<i className="letter-dot" aria-hidden="true" hidden={!unread} />
           </Link>
-          <button ref={meBtn} type="button" className={`rail-me${meOpen || pathname.startsWith('/profile') || pathname.startsWith('/byok') ? ' on' : ''}${meMore ? ' more-on' : ''}${unread ? ' dot' : ''}`}
+          <button ref={meBtn} type="button" className={`rail-me${meOpen || pathname.startsWith('/profile') || pathname.startsWith('/byok') || pathname.startsWith('/mcp') ? ' on' : ''}${meMore ? ' more-on' : ''}${unread ? ' dot' : ''}`}
             aria-haspopup="menu" aria-expanded={meOpen} aria-label="Account and settings"
             onClick={() => { setWsOpen(false); setMeOpen(!meOpen); }}>
             <MyPic className="me-av" /><span className="me-l">More</span>
@@ -264,6 +264,7 @@ export function HruiShell({ children }: { children: React.ReactNode; ownStyles?:
           {/* the instance's sign-in: its username and password */}
           <button type="button" className={`me-row${pathname.startsWith('/profile') ? ' on' : ''}`} role="menuitem" onClick={() => go('/profile')}>{Ic.account}Profile</button>
           <button type="button" className={`me-row${pathname.startsWith('/byok') ? ' on' : ''}`} role="menuitem" onClick={() => go('/byok')}>{Ic.byok}Bring your own key</button>
+          <button type="button" className={`me-row${pathname.startsWith('/mcp') ? ' on' : ''}`} role="menuitem" onClick={() => go('/mcp')}>{Ic.mcp}MCP</button>
           <a className="me-row" href={LINKS.docs} target="_blank" rel="noopener noreferrer" role="menuitem">{Ic.docs}Docs<span className="me-n" aria-hidden="true">↗</span></a>
           <hr />
           <div className="me-h me-sec" role="presentation">Get help</div>

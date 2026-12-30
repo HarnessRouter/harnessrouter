@@ -11,6 +11,9 @@ open with `initialize` on `2025-06-18`.
 
 ## Connecting
 
+In the console, **MCP** in the account menu shows the address and the steps for Claude Code, Codex, Cursor and any other
+client, and can make a key for them.
+
 Clients behind the console use the same-origin proxy path:
 
 ```text

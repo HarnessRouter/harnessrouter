@@ -78,7 +78,7 @@ test('the account menu: the signed-in user, Profile, Bring your own key, Docs, h
   await openMe();
   expect(el.querySelector('.me-pop .me-h')?.textContent).toBe('harnessrouter');
   const rows = meRows();
-  for (const want of ['How it works', 'Profile', 'Bring your own key', 'Docs', 'Join our Discord', 'Book a demo', 'Star us on GitHub', 'Log out']) {
+  for (const want of ['How it works', 'Profile', 'Bring your own key', 'MCP', 'Docs', 'Join our Discord', 'Book a demo', 'Star us on GitHub', 'Log out']) {
     expect(rows).toContain(want);
   }
   expect(rows[0]).toBe('How it works');
