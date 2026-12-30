@@ -32,7 +32,7 @@ def public(monkeypatch):
             "workspace_default": False, "via": "api_key", "key_id": "hash-1",
         } if token == "good-key" else None
 
-    monkeypatch.setattr(gw, "_apikey_resolve", resolve)
+    monkeypatch.setattr(gw, "_key_principal", resolve)
     with TestClient(gw.app) as client:
         yield client
 
