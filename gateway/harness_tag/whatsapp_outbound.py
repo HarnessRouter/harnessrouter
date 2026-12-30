@@ -93,7 +93,8 @@ _CODE = re.compile(r"`[^`\n]+`")
 _IMAGE = re.compile(r"!\[([^\]\n]*)\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)")
 _LINK = re.compile(r"\[([^\]\n]+)\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)")
 # The closing pair is the last one of its run, so `***x***` is bold with `*x*` in it.
-_BOLD = re.compile(r"([*_])\1(?=\S)(.+?)(?<=\S)\1\1(?!\1)")
+# `__` inside a word is part of a name (mcp__github__create_issue), as CommonMark reads it.
+_BOLD = re.compile(r"(\*|(?<!\w)_)\1(?=\S)(.+?)(?<=\S)\1\1(?!\1|(?<=_)\w)")
 _ITALIC_STAR = re.compile(r"(?<![\w*])\*(?=\S)([^*\n]+?)(?<=\S)\*(?![\w*])")
 _STRIKE = re.compile(r"~~(?=\S)(.+?)(?<=\S)~~")
 _HOLD = "\x00{}\x00"
