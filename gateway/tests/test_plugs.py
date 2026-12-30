@@ -514,6 +514,16 @@ def test_a_variable_vercel_did_not_take_is_an_error(monkeypatch):
     assert json.loads(set_env())["ids"] == ["env_1"]
 
 
+def test_vercels_refusal_never_repeats_the_value(monkeypatch):
+    value = "s3cret.+(value)/x="
+    answer = {"failed": [{"error": {"message": f"Invalid value '{value}' for DB_URL, got {value}"}}]}
+    monkeypatch.setattr(plugs_plane, "transport", httpx.MockTransport(lambda r: httpx.Response(201, json=answer)))
+    with pytest.raises(plugs_plane.PlugToolError) as e:
+        asyncio.run(plugs_plane.call("vercel", "set_env", {"key": "DB_URL", "value": value},
+                                     {"token": VC_TOKEN}, _record("vercel")["config"]))
+    assert str(e.value) == "Vercel did not set DB_URL: Invalid value '[the value]' for DB_URL, got [the value]"
+
+
 def test_a_plug_over_several_repositories_takes_the_one_meant(world):
     _, ven, _ = world
     many = {"repos": ["acme/site", "acme/docs"], "default_branch": "main"}

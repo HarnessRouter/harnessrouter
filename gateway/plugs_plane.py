@@ -1211,8 +1211,10 @@ async def _(c, f, cfg, a):
     # a variable Vercel did not take is under `failed` in an answer that is a success all the same
     refused = [x.get("error") or {} for x in d.get("failed") or [] if isinstance(x, dict)]
     if refused:
-        raise PlugToolError(f"Vercel did not set {row['key']}: "
-                            + "; ".join(str(e.get("message") or e.get("code") or "no reason given") for e in refused))
+        why = "; ".join(str(e.get("message") or e.get("code") or "no reason given") for e in refused)
+        if row["value"]:                       # the reason is passed on, never the value it may repeat
+            why = re.sub(rf"(?<!\w){re.escape(row['value'])}(?!\w)", lambda m: "[the value]", why)
+        raise PlugToolError(f"Vercel did not set {row['key']}: {why}")
     created = d.get("created") or []
     return {"key": row["key"], "target": row["target"], "ids": [x.get("id") for x in created if isinstance(x, dict)]}
 
