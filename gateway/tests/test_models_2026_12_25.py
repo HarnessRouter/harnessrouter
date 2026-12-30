@@ -35,7 +35,7 @@ def test_openrouter_and_vercel_name_it_by_their_id_and_no_other_carries_it(m):
 
 @pytest.mark.parametrize("m", SIB)
 def test_it_is_offered_where_its_sibling_is_and_just_before_it(m):
-    assert _bases(m) == _bases(SIB[m]) - {"vimax"} and len(_bases(m)) == 29
+    assert _bases(m) == _bases(SIB[m]) - {"vimax"} and len(_bases(m)) == 30
     for b in _bases(m):
         ms = gw._MODEL_CATALOG[b]["models"]
         assert ms.count(m) == 1 and ms.index(m) + 1 == ms.index(SIB[m]), b

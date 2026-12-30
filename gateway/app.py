@@ -1838,6 +1838,13 @@ _INTEGRATION_WIRING: dict[tuple[str, str], str] = {
     ("google", "vimax"): "openai-api",
     ("tokenrouter", "vimax"): "tokenrouter",   ("vercel", "vimax"): "tokenrouter",
     ("llmtr", "vimax"): "tokenrouter",         ("harnessrouter", "vimax"): "tokenrouter",
+    # deeptutor (DeepTutor) speaks OpenAI chat completions to one base address through the runner's
+    # loopback relay (runner/deeptutor_backend.py), matching vimax and dassi.
+    ("anthropic", "deeptutor"): "anthropic",   ("openai", "deeptutor"): "openai",
+    ("azure-foundry", "deeptutor"): "azure",   ("google", "deeptutor"): "openai-api",
+    ("openrouter", "deeptutor"): "openai-api", ("custom", "deeptutor"): "openai-api",
+    ("tokenrouter", "deeptutor"): "tokenrouter", ("vercel", "deeptutor"): "tokenrouter",
+    ("llmtr", "deeptutor"): "tokenrouter",     ("harnessrouter", "deeptutor"): "tokenrouter",
     # No vtcode rows: VT Code is not in this tree. It was built, measured (a column of 55 green
     # rows out of 56) and then taken out whole, because in `vtcode exec` a harness's MCP servers
     # cannot reach the model — the CLI spawns the server its config names and never sends
@@ -6880,7 +6887,7 @@ UHP_CONFORMANCE_CLASS = "full"
 # - qwen: its non-interactive mode tells the model never to ask, even when asked to.
 # A harness whose askUser is false is served none, on any base (_harness_asks). GET /v1/bases says which can.
 _INPUT_REQUEST_BASES = {
-    "agentzero", "aider", "cheetahclaws", "claude", "cline", "codex", "dcode", "docker-agent", "dsh", "fast-agent",
+    "agentzero", "aider", "cheetahclaws", "claude", "cline", "codex", "dcode", "deeptutor", "docker-agent", "dsh", "fast-agent",
     "fx", "gemini", "goose", "grok", "hermes", "jcode", "kilo", "kimi", "mimo", "minimax", "nanobot", "omp",
     "opencode", "openhands", "opensquilla", "pi", "realtime", "vibe", "vimax", "zcode", "zeroclaw"}
 _CANNOT_ASK = {"qoder", "systemone", "jiuwenswarm", "qwen", "dassi"}
@@ -8137,7 +8144,9 @@ _CUSTOM_FORMAT_BACKENDS = {
                # vimax: its client is the OpenAI SDK's chat.completions on a base address, and nothing else
                "vimax",
                # dassi: the extension speaks chat completions only
-               "dassi"},
+               "dassi",
+               # deeptutor: DeepTutor's OpenAI client calls chat.completions through the loopback relay
+               "deeptutor"},
     "anthropic": {"claude", "opencode", "kilo", "pi", "dsh", "omp", "goose", "hermes", "openhands",
                   "mimo", "zcode"},
     # The OpenAI Responses API: codex and dcode use it natively; omp and pi can select it for a
@@ -12080,7 +12089,7 @@ _MODEL_CATALOG["mimo"] = {"default": "gpt-6.1-sol", "models": list(_MODEL_CATALO
 # person configured. Sonnet also reaches more of these bases' channels: TokenRouter refuses
 # gpt-6.2-sol with function tools on chat completions (_CHANNEL_REFUSES below) and serves Sonnet.
 for _b in ("jcode", "opensquilla", "nanobot", "zeroclaw",
-           "vibe", "docker-agent", "fast-agent", "dcode", "zcode", "jiuwenswarm", "fx", "dassi"):
+           "vibe", "docker-agent", "fast-agent", "dcode", "zcode", "jiuwenswarm", "fx", "dassi", "deeptutor"):
     # _CHAT_BASE_DEFAULT, but dcode, which drives the Responses API (see _GPT_6_1_DEFAULT below)
     _MODEL_CATALOG[_b] = {"default": "gpt-6.1-sol" if _b == "dcode" else _CHAT_BASE_DEFAULT,
                           "models": list(_MODEL_CATALOG["kimi"]["models"])}
@@ -12478,7 +12487,9 @@ CHAT_ONLY_BACKENDS = ("qwen", "cline", "goose", "kimi", "aider", "openhands", "m
                       # vimax: ViMax's client calls chat.completions and has no Responses path
                       "vimax",
                       # dassi: the extension speaks chat completions only
-                      "dassi")
+                      "dassi",
+                      # deeptutor: speaks chat completions only through the loopback relay
+                      "deeptutor")
 _BARE_MODELS = {"", "claude", "codex", "anthropic", "bedrock", "openai", "hermes", "pi", "dsh", "deepseek", "omp"}
 # Models whose serving CHANNEL refuses image input outright. Measured, not assumed — probed
 # 2026-08-19 on the TokenRouter connection with a data-URI image in a user message:
@@ -12698,6 +12709,10 @@ _CHANNEL_REFUSES[("harnessrouter", "vimax")] = _HR_API_SOL_REFUSED
 for _p in ("tokenrouter", "openai", "openai-api", "azure-foundry", "azure"):
     _CHANNEL_REFUSES[(_p, "dassi")] = _CHANNEL_REFUSES.get((_p, "dassi"), frozenset()) | _SOL_PASSTHROUGH_REFUSED
 _CHANNEL_REFUSES[("harnessrouter", "dassi")] = _HR_API_SOL_REFUSED
+# deeptutor sends function tools on every chat-completions request, so the same channels refuse the same ids.
+for _p in ("tokenrouter", "openai", "openai-api", "azure-foundry", "azure"):
+    _CHANNEL_REFUSES[(_p, "deeptutor")] = _CHANNEL_REFUSES.get((_p, "deeptutor"), frozenset()) | _SOL_PASSTHROUGH_REFUSED
+_CHANNEL_REFUSES[("harnessrouter", "deeptutor")] = _HR_API_SOL_REFUSED
 # TokenRouter's route for claude-fable-5-1 declines docker-agent's first turn before a word is written
 # (finish_reason content_filter, 3 of 3, 2026-10-25), while on the same route vibe passes with it and
 # docker-agent passes with claude-fable-5, claude-opus-5.5 and claude-sonnet-5.5, and docker-agent
@@ -26629,6 +26644,29 @@ _BASE_CATALOG: dict[str, dict] = {
         # No environment and no skills: both are files for a shell, and this base has none.
         "environments": False,
         "skills": False,
+    },
+    "deeptutor": {
+        "label": "DeepTutor", "backend": "deeptutor", "status": "ready",
+        # Delivered in the job and appended to DeepTutor's LoopPromptAssembler output
+        # (runner/deeptutor_driver.py): this base reads no instruction file from the workspace.
+        "system_prompt": ("You are DeepTutor, an interactive tutoring and study agent. Explain concepts "
+                          "clearly, produce study notes and practice quizzes in workspace files when asked, "
+                          "grade answers with constructive feedback, and track learner progress across turns."),
+        # Exact tool ids offered by runner/deeptutor_driver.py (pinned to deeptutor_backend.ALL_DEEPTUTOR_TOOLS).
+        # `cron` is unconditionally withheld; `ask_user`, `load_skill`, `read_skill_resource`, and MCP tools
+        # are runtime-managed.
+        "tools": [("read_file", "File Read"), ("write_file", "File Write"), ("edit_file", "Edit"),
+                  ("list_dir", "List Files"), ("workspace_search", "Search"), ("exec", "Shell / Run Code"),
+                  ("read_memory", "Memory Read"), ("write_memory", "Memory Write"),
+                  ("learning_status", "Learning Status"), ("learning_update", "Learning Update"),
+                  ("question_bank", "Question Bank"), ("practice_review", "Spaced Review"),
+                  ("web_fetch", "Web Fetch"), ("web_search", "Web Search")],
+        # "hard": disabled tools (and `cron`) are removed from both tool schemas and the turn's
+        # ToolRegistry before the loop starts (pinned by runner/tests/test_deeptutor_driver.py).
+        "tool_enforcement": "hard",
+        # A turn can pause on DeepTutor's AskUserTool via resolve_pause() -> False, emitting an
+        # incomplete/input_required result with a UHP §3.2.1 input_request.
+        "input_requests": True,
     },
     "opensquilla": {
         "label": "OpenSquilla", "backend": "opensquilla", "status": "ready",
