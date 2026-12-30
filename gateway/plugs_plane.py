@@ -1354,8 +1354,9 @@ def _telem_answer(r: httpx.Response) -> dict | None:
     carries our id and a result or an error. A notification ahead of it is passed over."""
     found: list = []
     if "text/event-stream" in r.headers.get("content-type", ""):
+        # split at line feeds only: str.splitlines also cuts at U+2028, U+2029 and U+0085, which JSON may hold as they are
         for event in re.split(r"\r?\n\r?\n", r.text):
-            data = [ln[5:].removeprefix(" ") for ln in event.splitlines() if ln.startswith("data:")]
+            data = [ln[5:].removeprefix(" ") for ln in re.split(r"\r?\n", event) if ln.startswith("data:")]
             if not data:
                 continue
             try:
