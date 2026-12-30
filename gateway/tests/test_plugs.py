@@ -485,6 +485,21 @@ def test_push_files_deploy_and_insert_drive_the_vendors_as_documented(world):
                                      _record("insforge")["config"]))
 
 
+def test_a_variable_vercel_did_not_take_is_an_error(monkeypatch):
+    # Vercel answers 201 and names it under `failed`: the agent was told it was set
+    answer = {"created": [], "failed": [{"error": {"code": "ENV_CONFLICT", "message": "Another variable has this name."}}]}
+    monkeypatch.setattr(plugs_plane, "transport", httpx.MockTransport(lambda r: httpx.Response(201, json=answer)))
+
+    def set_env():
+        return asyncio.run(plugs_plane.call("vercel", "set_env", {"key": "API_URL", "value": "v"},
+                                            {"token": VC_TOKEN}, _record("vercel")["config"]))
+    with pytest.raises(plugs_plane.PlugToolError) as e:
+        set_env()
+    assert str(e.value) == "Vercel did not set API_URL: Another variable has this name."
+    answer = {"created": [{"id": "env_1", "key": "API_URL"}], "failed": []}
+    assert json.loads(set_env())["ids"] == ["env_1"]
+
+
 def test_a_plug_over_several_repositories_takes_the_one_meant(world):
     _, ven, _ = world
     many = {"repos": ["acme/site", "acme/docs"], "default_branch": "main"}

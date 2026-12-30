@@ -1190,6 +1190,11 @@ async def _(c, f, cfg, a):
            "type": "sensitive" if sensitive else "encrypted",
            "target": a.get("target") or ["production", "preview", "development"]}
     d = await _vc(c, f, cfg, "POST", f"/v10/projects/{_project(cfg)}/env", body=[row], params={"upsert": "true"})
+    # a variable Vercel did not take is under `failed` in an answer that is a success all the same
+    refused = [x.get("error") or {} for x in d.get("failed") or [] if isinstance(x, dict)]
+    if refused:
+        raise PlugToolError(f"Vercel did not set {row['key']}: "
+                            + "; ".join(str(e.get("message") or e.get("code") or "no reason given") for e in refused))
     created = d.get("created") or []
     return {"key": row["key"], "target": row["target"], "ids": [x.get("id") for x in created if isinstance(x, dict)]}
 
