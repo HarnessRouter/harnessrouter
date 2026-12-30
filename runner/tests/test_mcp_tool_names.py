@@ -42,6 +42,7 @@ class _Remote(BaseHTTPRequestHandler):
     """Streamable HTTP at /mcp (its answers as an event stream, with a session id) and the legacy transport at /sse."""
     protocol_version = "HTTP/1.1"
     seen: list = []
+    versions: list = []
     streams: dict = {}
 
     def log_message(self, *a):
@@ -75,6 +76,7 @@ class _Remote(BaseHTTPRequestHandler):
 
     def do_DELETE(self):
         _Remote.seen.append(("DELETE", self.headers.get("mcp-session-id")))
+        _Remote.versions.append(("DELETE", self.headers.get("mcp-protocol-version")))
         self.send_response(200)
         self.send_header("content-length", "0")
         self.end_headers()
@@ -91,6 +93,7 @@ class _Remote(BaseHTTPRequestHandler):
             self.send_header("content-length", "0")
             self.end_headers()
             return
+        _Remote.versions.append((msg.get("method"), self.headers.get("mcp-protocol-version")))
         ans = _answer(msg)
         if ans is None:
             self.send_response(202)
@@ -108,6 +111,7 @@ class _Remote(BaseHTTPRequestHandler):
 
 def _serve():
     _Remote.seen = []
+    _Remote.versions = []
     srv = ThreadingHTTPServer(("127.0.0.1", 0), _Remote)
     srv.daemon_threads = True
     threading.Thread(target=srv.serve_forever, daemon=True).start()
@@ -147,6 +151,9 @@ def test_a_remote_server_is_read_over_streamable_http_every_page():
     assert got == {"tools": {"r": ["first", "second"]}, "failed": {}}
     assert ("/mcp", "Bearer t", "tools/list") in _Remote.seen
     assert ("DELETE", "sess-1") in _Remote.seen     # the session it opened is closed
+    assert ("notifications/initialized", mtn.PROTOCOL) in _Remote.versions
+    assert ("tools/list", mtn.PROTOCOL) in _Remote.versions
+    assert ("DELETE", mtn.PROTOCOL) in _Remote.versions
 
 
 def test_a_legacy_sse_server_is_read_over_its_own_transport():

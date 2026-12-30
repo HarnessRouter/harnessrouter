@@ -295,7 +295,7 @@ def _slim(record: dict) -> dict:
 # What some agent CLIs send in place of a number, a list or an object: the same value as a string ("50", "['entity']",
 # "{\"kind\": \"person\"}"). Measured on dsh, 2026-11-06: `depth` was dropped for not being an int and `types` reached
 # the vendor as one string.
-_INT_ARGS = ("limit", "depth", "hops")
+_INT_ARGS = ("limit", "offset", "depth", "hops")
 _LIST_ARGS = ("types", "references")
 _OBJECT_ARGS = ("attributes", "filters", "params", "input")
 _RECORD_TOOLS = ("memory_get", "memory_revise", "memory_forget", "memory_operate")

@@ -85,11 +85,12 @@ def stop_data(task_id: str) -> str:
 
 
 # ── Markdown → WhatsApp ──────────────────────────────────────────────────────
-_FENCE = re.compile(r"^\s*```")
+_FENCE = re.compile(r"^\s*```(?!.*```)")                     # two ``` on one line are inline code, not a block
 _HEADING = re.compile(r"^\s{0,3}#{1,6}\s+(.*?)\s*#*\s*$")
 _TABLE_RULE = re.compile(r"^\s*\|[\s:|-]*-[\s:|-]*$")      # |---|:-:| — a table's rule line
+_CELL_END = re.compile(r"(?<!\\)\|")
 _BULLET = re.compile(r"^(\s*)[*+]\s+")
-_CODE = re.compile(r"`[^`\n]+`")
+_CODE = re.compile(r"```[^`\n]+```|`[^`\n]+`")
 # a URL may hold balanced parentheses (Wikipedia's Mercury_(planet)), one level deep, as on Telegram
 _URL = r"((?:[^\s()]|\([^\s()]*\))+)"
 _IMAGE = re.compile(r"!\[([^\]\n]*)\]\(" + _URL + r"(?:\s+\"[^\"]*\")?\)")
@@ -128,7 +129,8 @@ def _inline(line: str) -> str:
 
 
 def _row(line: str) -> str:
-    cells = [c.strip() for c in line.strip().strip("|").split("|")]
+    # a pipe inside a cell is written \| (GFM), in code too: it separates nothing, and is shown without the backslash
+    cells = [c.replace("\\|", "|").strip() for c in _CELL_END.split(line.strip())]
     return " · ".join(_inline(c) for c in cells if c)
 
 

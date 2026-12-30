@@ -390,7 +390,8 @@ def chunk(text: str, limit: int = MAX_TEXT) -> list[str]:
     return delivery.chunk(text, limit, text_length)
 
 
-_FENCE = re.compile(r"```[^\n]*\n(.*?)```", re.S)
+# Two ``` on one line are inline code (group 1), as delivery.chunk reads them; one alone opens a block (group 2).
+_FENCE = re.compile(r"```([^`\n]+)```|```[^`\n]*\n(.*?)```", re.S)
 _INLINE_CODE = re.compile(r"`([^`\n]+)`")
 # a URL may hold balanced parentheses (Wikipedia's Mercury_(planet)), one level deep, as CommonMark reads them
 _LINK = re.compile(r"\[([^\]\n]+)\]\((https?://(?:[^\s()]|\([^\s()]*\))+)\)")
@@ -412,7 +413,12 @@ def to_html(markdown: str) -> str:
         held.append(s)
         return f"\x00{len(held) - 1}\x00"
 
-    text = _FENCE.sub(lambda m: hold(f"<pre>{html.escape(m.group(1).rstrip(), quote=False)}</pre>"), markdown or "")
+    def fence(m: re.Match) -> str:
+        if m.group(1) is not None:
+            return hold(f"<code>{html.escape(m.group(1).strip(), quote=False)}</code>")
+        return hold(f"<pre>{html.escape(m.group(2).rstrip(), quote=False)}</pre>")
+
+    text = _FENCE.sub(fence, markdown or "")
     text = _INLINE_CODE.sub(lambda m: hold(f"<code>{html.escape(m.group(1), quote=False)}</code>"), text)
 
     def link(m: re.Match) -> str:

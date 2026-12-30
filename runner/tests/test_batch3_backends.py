@@ -744,6 +744,17 @@ def test_opensquilla_replays_only_this_turn_of_a_resumed_sessions_transcript():
     assert "Made a.pdf" not in json.dumps(_opensquilla_transcript(state)) and state["final"] == "It is red now."
 
 
+def test_opensquilla_transcript_keeps_an_answer_with_a_unicode_line_separator():
+    d = _ws()
+    base = pathlib.Path(d, ".harness", "opensquilla"); base.mkdir(parents=True)
+    (base / "transcript.jsonl").write_text(json.dumps(
+        {"type": "message", "message": {"role": "assistant", "content": [{"type": "text", "text": "one\u2028two"}]}},
+        ensure_ascii=False), encoding="utf-8")
+    state = {"model": "gpt-5.4", "final": "", "cwd": d}
+    _opensquilla_transcript(state)
+    assert state["final"] == "one\u2028two"
+
+
 def test_opensquilla_transcript_answer_has_the_directive_removed():
     d = _ws()
     base = pathlib.Path(d, ".harness", "opensquilla"); base.mkdir(parents=True)
