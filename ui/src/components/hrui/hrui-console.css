@@ -1414,3 +1414,20 @@
 /* a step's title stays beside its number and wraps on a phone: "Create an API key and paste it into your coding
    agent" ran off the sheet's edge at 390 (review of #421, 12-06); wide, every title fits on its line as before */
 @media (max-width:600px){#hrui .hx-s .hx-t b{white-space:normal;flex:1 1 0;min-width:0}}
+
+/* The upgrade notice: a bar above every page, its one command, and the version in the account menu */
+#hrui .up-bar{flex:none;display:flex;align-items:center;gap:12px;padding:7px 12px 7px 28px;background:var(--accent-soft);border-bottom:1px solid var(--line);font-size:14px}
+/* no kerning: it draws the dot of 0.47.12 under the 7, and the version reads 0.4712 */
+#hrui .up-bar,#hrui .up-row,#hrui .up-sheet h3{font-kerning:none}
+#hrui .up-bar p{flex:1;min-width:0;margin:0}
+#hrui .up-bar b{font-weight:600}
+#hrui .up-bar span{color:var(--muted);margin-left:6px}
+#hrui .up-bar .icon-btn svg{width:16px;height:16px}
+#hrui .up-sheet{width:min(560px,100%)}
+#hrui .up-sheet .code{-webkit-mask-image:none;mask-image:none;padding-bottom:14px}
+#hrui .up-sheet .del-act{align-items:center}
+#hrui .up-row{justify-content:space-between;color:var(--muted);font-size:13px}
+#hrui div.up-row:hover{background:none}
+#hrui .up-new{color:var(--accent);font-weight:500}
+#hrui .up-sel{font-size:13px;color:var(--muted)}
+@media (max-width:700px){#hrui .up-bar{padding-left:16px}#hrui .up-bar span{display:block;margin:0;font-size:13px}}

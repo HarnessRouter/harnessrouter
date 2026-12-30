@@ -585,6 +585,11 @@ recreate it with the same volume, ports, and configuration. Keep `HR_SECRET_KEY`
 Do not delete the data volume. For Compose, use `docker compose pull` followed by
 `docker compose up -d`; avoid `docker compose down -v`, which removes volumes.
 
+The console's account menu says which version you run. When a newer one is out, the console says so
+and shows the command. To know, it reads this repository's
+[latest release](https://github.com/HarnessRouter/harnessrouter/releases/latest) from GitHub, at most
+every six hours while it is in use, and sends nothing about your instance.
+
 If you run the memory engines, update them too: [Memory engines](memories-engines.md#what-upsh-sets-up).
 
 Stop the container before copying the volume so the SQLite databases and files form a consistent

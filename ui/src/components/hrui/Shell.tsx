@@ -17,6 +17,7 @@ import { NewWorkspaceSheet, PeopleSheet, useWorkspaceSheets, WS_MENU_EVENT } fro
 import { movedTo } from './moved';
 import { letterUnread, markLetterRead } from './letter';
 import { Skel, SkHead, SkRows } from './Skel';
+import { UpgradeBar, UpgradeSheet, useVersions, VersionRow } from './UpgradeNotice';
 
 export const LINKS = {
   docs: 'https://harnessrouter.ai/docs',
@@ -124,6 +125,8 @@ export function HruiShell({ children }: { children: React.ReactNode; ownStyles?:
   const [unread, setUnread] = useState(false);
   useEffect(() => { if (here === 'letter') markLetterRead(); setUnread(letterUnread()); }, [here]);
   const stars = useGithubStars();
+  const versions = useVersions();
+  const [upgrade, setUpgrade] = useState(false);
   const op = useOperator();
   useEffect(() => { setWsOpen(false); setMeOpen(false); }, [pathname, setWsOpen, setMeOpen]);
   // an older address (a bookmark, a link in a guide or an email) opens its place in the redesign
@@ -198,6 +201,7 @@ export function HruiShell({ children }: { children: React.ReactNode; ownStyles?:
           </button>
         </nav>
         <section className="page" id="page">
+          <UpgradeBar versions={versions} onUpgrade={() => setUpgrade(true)} />
           {listFailed ? (
             <div className="scroll">
               <div className="list-wrap lw-n">
@@ -277,9 +281,12 @@ export function HruiShell({ children }: { children: React.ReactNode; ownStyles?:
                   .then((out) => { if (out) window.location.assign('/login'); else toast("Logging out didn't work. Try again in a moment."); });
               }}>{Ic.logout}Log out</button>
           </>)}
+          {versions ? <hr /> : null}
+          <VersionRow versions={versions} onUpgrade={() => { setMeOpen(false); setUpgrade(true); }} />
         </div>
       )}
 
+      {upgrade && versions?.latest ? <UpgradeSheet version={versions.latest} onClose={() => setUpgrade(false)} /> : null}
       {wsSheet === 'people' && known ? <PeopleSheet onClose={() => setWsSheet(null)} /> : null}
       {wsSheet === 'newws' && known ? <NewWorkspaceSheet onClose={() => setWsSheet(null)} /> : null}
 
