@@ -795,12 +795,14 @@ async def _(c, f, cfg, a):
                                     "run_number")) for x in d.get("workflow_runs") or []])
 
 
-@_tool("github", "get_workflow_run", "read", "One workflow run with its jobs.", _obj({"run_id": _i("Run id")}, ("run_id",)))
+@_tool("github", "get_workflow_run", "read", "One workflow run with its jobs.",
+       _obj({"run_id": _i("Run id"), **_gh_page_args(100)}, ("run_id",)))
 async def _(c, f, cfg, a):
     rid = _whole(a, "run_id", minimum=1)
     d = await _gh(c, f, "GET", f"/repos/{_repo(cfg, a)}/actions/runs/{rid}")
-    jobs = await _gh(c, f, "GET", f"/repos/{_repo(cfg, a)}/actions/runs/{rid}/jobs")
-    return {**_pick(d, ("id", "name", "head_branch", "head_sha", "status", "conclusion", "html_url", "created_at", "updated_at")),
+    jobs, more = await _gh_page(c, f, f"/repos/{_repo(cfg, a)}/actions/runs/{rid}/jobs", a, default=100)
+    return {**({"notice": more} if more else {}),
+            **_pick(d, ("id", "name", "head_branch", "head_sha", "status", "conclusion", "html_url", "created_at", "updated_at")),
             "jobs": [_pick(j, ("id", "name", "status", "conclusion", "started_at", "completed_at")) for j in jobs.get("jobs") or []]}
 
 
