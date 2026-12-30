@@ -822,6 +822,10 @@ _bus_drops = _OpsDrops("bus", 30, ("subscriber_q", "pump_q", "sse_q"))
 # continues from there. (Cross-replica scale-out degrades to live-tail-only until the next event.)
 _turn_buffers: dict[str, dict] = {}   # sid -> {"org","harness","member","rid","events":[...]}
 _BUF_MAX = 6000
+# sid -> the response whose events were last delivered here. Its buffer goes when it ends, this stays: a viewer that is
+# also following the trace must not be handed the same turn from there.
+_bus_delivered: "collections.OrderedDict[str, str]" = collections.OrderedDict()
+_BUS_DELIVERED_MAX = 5000
 
 
 def _bus_topic(org: str, harness_id: str) -> str:
@@ -850,6 +854,11 @@ def _bus_deliver(org: str, harness_id: str, member: str, sid: str, rid: str, ev)
     # the buffer, a connecting client would render the turn twice. So the buffer only ever holds the
     # one IN-FLIGHT turn.
     t = ev.get("type") if isinstance(ev, dict) else None
+    if rid and (t == "harness.turn.started" or str(t or "").startswith("response.")):     # not a notice about its browser
+        _bus_delivered[sid] = rid
+        _bus_delivered.move_to_end(sid)
+        if len(_bus_delivered) > _BUS_DELIVERED_MAX:
+            _bus_delivered.popitem(last=False)
     if t == "harness.turn.started":
         _turn_buffers[sid] = {"org": org, "harness": harness_id, "member": member, "rid": rid, "events": [ev]}
     elif t in ("response.completed", "response.failed", "response.incomplete"):
@@ -16533,6 +16542,10 @@ async def harness_events(harness_id: str, request: Request):
                 if not sid:
                     continue
                 if sid in _turn_buffers:          # this replica runs it → in-process pub/sub covers it
+                    continue
+                if c.get("last_response_id") and _bus_delivered.get(sid) == c["last_response_id"]:
+                    # ...or ran it: it ended after these cards were read, or this replica took it over
+                    translators.pop(sid, None); cursors.pop(sid, None); started.discard(sid)
                     continue
                 terminal = status in _SESSION_TERMINAL
                 # Only tail RUNNING sessions, or ones we were ALREADY tailing that just finalized
