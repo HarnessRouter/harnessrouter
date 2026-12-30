@@ -55,6 +55,9 @@ const CREATE = /\b(createCustom|launchKit)\(/;
 const LANDS: Record<string, string> = {
   'components/hrui/setup/settingsSheets.tsx': 'components/hrui/setup/SetupSettings.tsx',   // Duplicate
   'components/hrui/shop/LaunchSheet.tsx': 'components/hrui/shop/KitTry.tsx',               // a kit launched to users
+  // refreshKit: an added kit with no app, launched again in the background as its page opens its harness. Nothing is
+  // made, and the open itself is the page's openNewSetup
+  'components/hrui/shop/kits.ts': 'components/hrui/shop/KitTry.tsx',
   // the save itself (a demo preset from its recording; a page load in the middle resumes it)
   'components/hrui/start/build.ts': 'components/hrui/start/BuildPage.tsx',
 };
