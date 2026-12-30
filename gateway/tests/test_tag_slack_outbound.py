@@ -156,6 +156,16 @@ def test_markdown_slack_wont_take_goes_again_as_plain_text(w):
     assert again["thread_ts"] == ROOT and len(stored(w)) == 1
 
 
+def test_an_answer_slack_takes_in_no_form_is_said_in_the_progress_message(w):
+    w.fail["chat.postMessage"] = [sl.SendError(sl.BAD_REQUEST, "chat.postMessage", "invalid_arguments"),
+                                  sl.SendError(sl.BAD_REQUEST, "chat.postMessage", "invalid_arguments")]
+    run(w.port.result(task(progress="1.1"), "a | b", 3))
+    assert len(calls(w, "chat.postMessage")) == 2 and not stored(w)     # Markdown, then plain text: neither went
+    assert not calls(w, "chat.delete")
+    (close,) = calls(w, "chat.update")
+    assert close["ts"] == "1.1" and close["markdown_text"] == turns.FAILED
+
+
 def test_stopped_says_how_long_it_worked_and_how_to_go_on(w):
     run(w.port.stopped(task(progress="1.1"), 22))
     (close,) = calls(w, "chat.update")

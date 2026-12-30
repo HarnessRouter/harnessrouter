@@ -116,6 +116,28 @@ def test_sites_are_addressed_as_microsoft_answers_them_and_a_refusal_is_microsof
         _call("list_files", {"site": "not a site"}, ADA, DELEGATED)
 
 
+def test_a_found_files_folder_is_a_path_the_files_tools_take(monkeypatch):
+    # Microsoft percent-encodes parentReference.path; given back as it came, My%20Files was asked for as My%2520Files
+    def handle(r):
+        if r.url.host == "login.microsoftonline.com":
+            return httpx.Response(200, json={"access_token": "tok", "expires_in": 3600})
+        p = r.url.raw_path.decode().split("?")[0]
+        if "/root/search(" in p:
+            return httpx.Response(200, json={"value": [{"name": "plan.md", "id": "i1", "file": {"mimeType": "text/markdown"},
+                                                        "parentReference": {"path": "/drives/b!x/root:/My%20Files/100%25%20done"}}]})
+        if p == "/v1.0/me/drive/root:/My%20Files/100%25%20done/plan.md":
+            return httpx.Response(200, json={"name": "plan.md", "file": {"mimeType": "text/markdown"}})
+        if p == "/v1.0/me/drive/root:/My%20Files/100%25%20done/plan.md:/content":
+            return httpx.Response(200, content=b"the plan")
+        return httpx.Response(404, json={"error": {"message": f"not found: {p}"}})
+    monkeypatch.setattr(plugs_plane, "transport", httpx.MockTransport(handle))
+    plugs_plane._m365_tokens.clear()
+    (item,) = json.loads(_call("search_files", {"query": "plan"}, ADA, DELEGATED))["items"]
+    assert item["folder"] == "/My Files/100% done"
+    out = json.loads(_call("read_file", {"path": f"{item['folder']}/{item['name']}"}, ADA, DELEGATED))
+    assert out["content"] == "the plan"
+
+
 def test_the_application_identity_must_name_the_person(graph):
     with pytest.raises(plugs_plane.PlugToolError, match="has no self"):
         _call("list_mail", {}, {"client_secret": SECRET}, APP)
@@ -143,6 +165,21 @@ def test_read_file_never_cuts_below_one_character(graph):
             assert "truncated" not in out
         else:
             assert out["truncated"] == truncated
+
+
+@pytest.mark.parametrize("data", [
+    "név\tár\r\n".encode("utf-8"), "név\tár\r\n".encode("utf-8-sig"),
+    b"\xff\xfe" + "név\tár\r\n".encode("utf-16-le"), b"\xfe\xff" + "név\tár\r\n".encode("utf-16-be")])
+def test_a_text_file_saved_on_windows_reads_as_its_text(monkeypatch, data):
+    def handle(r):
+        if r.url.host == "login.microsoftonline.com":
+            return httpx.Response(200, json={"access_token": "tok", "expires_in": 3600})
+        if r.url.path.endswith(":/content"):
+            return httpx.Response(200, content=data)
+        return httpx.Response(200, json={"name": "prices.txt", "file": {"mimeType": "text/plain"}})
+    monkeypatch.setattr(plugs_plane, "transport", httpx.MockTransport(handle))
+    plugs_plane._m365_tokens.clear()
+    assert json.loads(_call("read_file", {"path": "prices.txt"}, ADA, DELEGATED))["content"] == "név\tár\r\n"
 
 
 def test_an_events_times_name_their_zone(monkeypatch):

@@ -84,6 +84,9 @@ class Vendor:
                 return httpx.Response(200, json={"object": {"sha": "head1"}})
             if path == "/repos/acme/site/git/commits/head1":
                 return httpx.Response(200, json={"tree": {"sha": "tree0"}})
+            if path == "/repos/acme/site/git/trees/tree0":
+                return httpx.Response(200, json={"tree": [{"path": "a.txt", "mode": "100644", "type": "blob"},
+                                                          {"path": "bin/run.sh", "mode": "100755", "type": "blob"}]})
             if path == "/repos/acme/site/git/trees" and r.method == "POST":
                 return httpx.Response(201, json={"sha": "tree1"})
             if path == "/repos/acme/site/git/commits" and r.method == "POST":
@@ -433,6 +436,16 @@ def test_the_tool_table_is_well_formed():
     assert [t["name"] for t in listed] == ["github_get_repo"] and listed[0]["description"].startswith("[GitHub, read]")
 
 
+def test_a_pushed_script_can_still_be_run(world):
+    _, ven, _ = world
+    files = [{"path": p, "content": "x"} for p in ("bin/run.sh", "a.txt", "new.sh")]
+    asyncio.run(plugs_plane.call("github", "push_files", {"branch": "main", "message": "m", "files": files},
+                                 {"token": TOKEN}, _record("github")["config"]))
+    sent = next(c for c in ven.calls if c.method == "POST" and c.url.path.endswith("/git/trees"))
+    assert {x["path"]: x["mode"] for x in json.loads(sent.content)["tree"]} == {
+        "bin/run.sh": "100755", "a.txt": "100644", "new.sh": "100644"}
+
+
 def test_push_files_deploy_and_insert_drive_the_vendors_as_documented(world):
     _, ven, _ = world
     out = json.loads(asyncio.run(plugs_plane.call("github", "push_files",
@@ -441,9 +454,10 @@ def test_push_files_deploy_and_insert_drive_the_vendors_as_documented(world):
     assert out == {"branch": "main", "commit": "commit1", "files": 1}
     assert [(c.method, c.url.path) for c in ven.calls] == [
         ("GET", "/repos/acme/site/git/ref/heads/main"), ("GET", "/repos/acme/site/git/commits/head1"),
+        ("GET", "/repos/acme/site/git/trees/tree0"),
         ("POST", "/repos/acme/site/git/trees"), ("POST", "/repos/acme/site/git/commits"),
         ("PATCH", "/repos/acme/site/git/refs/heads/main")]
-    assert json.loads(ven.calls[2].content)["tree"] == [{"path": "a.txt", "mode": "100644", "type": "blob", "content": "A"}]
+    assert json.loads(ven.calls[3].content)["tree"] == [{"path": "a.txt", "mode": "100644", "type": "blob", "content": "A"}]
     out = json.loads(asyncio.run(plugs_plane.call("github", "create_pull_request", {"title": "T", "head": "feat"},
                                                   {"token": TOKEN}, _record("github")["config"])))
     assert out["number"] == 7 and out["base"] == "main"
@@ -483,6 +497,21 @@ def test_push_files_deploy_and_insert_drive_the_vendors_as_documented(world):
     with pytest.raises(plugs_plane.PlugToolError):
         asyncio.run(plugs_plane.call("insforge", "request", {"method": "GET", "path": "/etc/passwd"}, {"api_key": INF_KEY},
                                      _record("insforge")["config"]))
+
+
+def test_a_variable_vercel_did_not_take_is_an_error(monkeypatch):
+    # Vercel answers 201 and names it under `failed`: the agent was told it was set
+    answer = {"created": [], "failed": [{"error": {"code": "ENV_CONFLICT", "message": "Another variable has this name."}}]}
+    monkeypatch.setattr(plugs_plane, "transport", httpx.MockTransport(lambda r: httpx.Response(201, json=answer)))
+
+    def set_env():
+        return asyncio.run(plugs_plane.call("vercel", "set_env", {"key": "API_URL", "value": "v"},
+                                            {"token": VC_TOKEN}, _record("vercel")["config"]))
+    with pytest.raises(plugs_plane.PlugToolError) as e:
+        set_env()
+    assert str(e.value) == "Vercel did not set API_URL: Another variable has this name."
+    answer = {"created": [{"id": "env_1", "key": "API_URL"}], "failed": []}
+    assert json.loads(set_env())["ids"] == ["env_1"]
 
 
 def test_a_plug_over_several_repositories_takes_the_one_meant(world):

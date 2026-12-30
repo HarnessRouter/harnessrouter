@@ -418,6 +418,12 @@ def _m365_drive(config: dict, args: dict) -> tuple[str, str]:
     return f"{prefix}/drive", f"OneDrive of {who}"
 
 
+def _file_text(data: bytes) -> str:
+    """A text file's text. Windows programs write UTF-16 (Excel's "Unicode Text", PowerShell's >), and name it, or
+    UTF-8, in the first bytes: those are no part of the text."""
+    return data.decode("utf-16" if data.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8-sig", "replace")
+
+
 def _m365_path(args: dict) -> str:
     return _file_path(str(args.get("path") or "").strip())
 
@@ -433,7 +439,8 @@ def _item_out(d: dict) -> dict:
     if isinstance(d.get("file"), dict):
         out["mimeType"] = d["file"].get("mimeType")
     if isinstance(d.get("parentReference"), dict) and d["parentReference"].get("path"):
-        out["folder"] = str(d["parentReference"]["path"]).split("root:", 1)[-1] or "/"
+        # percent-encoded by Microsoft; the files tools take a path as it is written
+        out["folder"] = unquote(str(d["parentReference"]["path"]).split("root:", 1)[-1]) or "/"
     return out
 
 
@@ -540,7 +547,7 @@ async def _(c, f, cfg, a):
         out["note"] = "Not a text file: its bytes are not read here. The person can open it at webUrl."
         return out
     r = await _graph(c, f, cfg, "GET", f"{root}/root:/{_in_path(path)}:/content", raw=True)
-    text = r.content.decode("utf-8", "replace")
+    text = _file_text(r.content)
     out["content"] = text[:cap] if cap else text
     if cap and len(text) > cap:
         out["truncated"] = f"{len(text) - cap} more characters not shown"
@@ -747,10 +754,17 @@ async def _(c, f, cfg, a):
     return _gh_led(more, [_commit_out(x) for x in d])
 
 
-@_tool("github", "get_commit", "read", "One commit with the files it changed.", _obj({"sha": _s("Commit sha or ref")}, ("sha",)))
+@_tool("github", "get_commit", "read", "One commit with the files it changed.",
+       _obj({"sha": _s("Commit sha or ref"), "page": _i("Which page of its files, counting from 1, as a notice names it")}, ("sha",)))
 async def _(c, f, cfg, a):
-    d = await _gh(c, f, "GET", f"/repos/{_repo(cfg, a)}/commits/{_in_path(_need(a, 'sha'))}")
-    return {**_commit_out(d), "stats": d.get("stats"),
+    page = _whole(a, "page", 1, minimum=1)
+    r = await _gh(c, f, "GET", f"/repos/{_repo(cfg, a)}/commits/{_in_path(_need(a, 'sha'))}",
+                  params={"page": page} if page > 1 else None, raw=True)
+    d = r.json()
+    # GitHub gives a commit's files 300 at a time and names the next page in its Link header
+    more = {"notice": f"GitHub has more files of this commit: this is page {page}. Read on with page={page + 1}."} \
+        if 'rel="next"' in str(r.headers.get("link") or "") else {}
+    return {**more, **_commit_out(d), "stats": d.get("stats"),
             "files": [_pick(x, ("filename", "status", "additions", "deletions")) for x in d.get("files") or []]}
 
 
@@ -894,9 +908,13 @@ async def _(c, f, cfg, a):
     ref = await _gh(c, f, "GET", f"/repos/{repo}/git/ref/heads/{ref_path}")
     head = (ref.get("object") or {}).get("sha")
     base = await _gh(c, f, "GET", f"/repos/{repo}/git/commits/{head}")
+    base_tree = (base.get("tree") or {}).get("sha")
+    # a tree entry sets the file's mode too: a script that could be run stays one
+    now = await _gh(c, f, "GET", f"/repos/{repo}/git/trees/{base_tree}", params={"recursive": 1})
+    runs = {e.get("path") for e in now.get("tree") or [] if e.get("mode") == "100755"}
     tree = await _gh(c, f, "POST", f"/repos/{repo}/git/trees", body={
-        "base_tree": (base.get("tree") or {}).get("sha"),
-        "tree": [{"path": path, "mode": "100644", "type": "blob", "content": str(x.get("content") or "")}
+        "base_tree": base_tree,
+        "tree": [{"path": path, "mode": "100755" if path in runs else "100644", "type": "blob", "content": str(x.get("content") or "")}
                  for x, path in zip(files, paths)]})
     commit = await _gh(c, f, "POST", f"/repos/{repo}/git/commits",
                        body={"message": _need(a, "message"), "tree": tree.get("sha"), "parents": [head]})
@@ -1190,6 +1208,11 @@ async def _(c, f, cfg, a):
            "type": "sensitive" if sensitive else "encrypted",
            "target": a.get("target") or ["production", "preview", "development"]}
     d = await _vc(c, f, cfg, "POST", f"/v10/projects/{_project(cfg)}/env", body=[row], params={"upsert": "true"})
+    # a variable Vercel did not take is under `failed` in an answer that is a success all the same
+    refused = [x.get("error") or {} for x in d.get("failed") or [] if isinstance(x, dict)]
+    if refused:
+        raise PlugToolError(f"Vercel did not set {row['key']}: "
+                            + "; ".join(str(e.get("message") or e.get("code") or "no reason given") for e in refused))
     created = d.get("created") or []
     return {"key": row["key"], "target": row["target"], "ids": [x.get("id") for x in created if isinstance(x, dict)]}
 
