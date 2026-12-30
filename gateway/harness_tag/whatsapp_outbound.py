@@ -90,8 +90,10 @@ _HEADING = re.compile(r"^\s{0,3}#{1,6}\s+(.*?)\s*#*\s*$")
 _TABLE_RULE = re.compile(r"^\s*\|[\s:|-]*-[\s:|-]*$")      # |---|:-:| — a table's rule line
 _BULLET = re.compile(r"^(\s*)[*+]\s+")
 _CODE = re.compile(r"`[^`\n]+`")
-_IMAGE = re.compile(r"!\[([^\]\n]*)\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)")
-_LINK = re.compile(r"\[([^\]\n]+)\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)")
+# a URL may hold balanced parentheses (Wikipedia's Mercury_(planet)), one level deep, as on Telegram
+_URL = r"((?:[^\s()]|\([^\s()]*\))+)"
+_IMAGE = re.compile(r"!\[([^\]\n]*)\]\(" + _URL + r"(?:\s+\"[^\"]*\")?\)")
+_LINK = re.compile(r"\[([^\]\n]+)\]\(" + _URL + r"(?:\s+\"[^\"]*\")?\)")
 # The closing pair is the last one of its run, so `***x***` is bold with `*x*` in it.
 # `__` inside a word is part of a name (mcp__github__create_issue), as CommonMark reads it.
 _BOLD = re.compile(r"(\*|(?<!\w)_)\1(?=\S)(.+?)(?<=\S)\1\1(?!\1|(?<=_)\w)")
