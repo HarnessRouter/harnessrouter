@@ -894,9 +894,13 @@ async def _(c, f, cfg, a):
     ref = await _gh(c, f, "GET", f"/repos/{repo}/git/ref/heads/{ref_path}")
     head = (ref.get("object") or {}).get("sha")
     base = await _gh(c, f, "GET", f"/repos/{repo}/git/commits/{head}")
+    base_tree = (base.get("tree") or {}).get("sha")
+    # a tree entry sets the file's mode too: a script that could be run stays one
+    now = await _gh(c, f, "GET", f"/repos/{repo}/git/trees/{base_tree}", params={"recursive": 1})
+    runs = {e.get("path") for e in now.get("tree") or [] if e.get("mode") == "100755"}
     tree = await _gh(c, f, "POST", f"/repos/{repo}/git/trees", body={
-        "base_tree": (base.get("tree") or {}).get("sha"),
-        "tree": [{"path": path, "mode": "100644", "type": "blob", "content": str(x.get("content") or "")}
+        "base_tree": base_tree,
+        "tree": [{"path": path, "mode": "100755" if path in runs else "100644", "type": "blob", "content": str(x.get("content") or "")}
                  for x, path in zip(files, paths)]})
     commit = await _gh(c, f, "POST", f"/repos/{repo}/git/commits",
                        body={"message": _need(a, "message"), "tree": tree.get("sha"), "parents": [head]})
