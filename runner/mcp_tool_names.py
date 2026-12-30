@@ -181,11 +181,14 @@ def _http(url: str, headers: dict, deadline: float) -> list[str]:
             if wait_for is None:
                 return {}
             if "text/event-stream" in (resp.headers.get("content-type") or ""):
-                for got in _sse_messages(resp):
-                    if got.get("id") == wait_for and "method" not in got:
-                        return got
-                raise EOFError("the stream ended without an answer")
-            got = json.loads(resp.read() or b"{}")
+                for ev in _sse_messages(resp):
+                    if ev.get("id") == wait_for and "method" not in ev:
+                        got = ev
+                        break
+                else:
+                    raise EOFError("the stream ended without an answer")
+            else:
+                got = json.loads(resp.read() or b"{}")
         if wait_for == 1 and isinstance(got.get("result"), dict):
             sid["version"] = got["result"].get("protocolVersion") or PROTOCOL
         return got
@@ -194,9 +197,11 @@ def _http(url: str, headers: dict, deadline: float) -> list[str]:
         return _list_all(call)
     finally:
         if sid.get("id"):
+            del_hdrs = {**headers, "Mcp-Session-Id": sid["id"]}
+            if sid.get("version"):
+                del_hdrs["MCP-Protocol-Version"] = sid["version"]
             try:
-                opener.open(urllib.request.Request(url, method="DELETE", headers={**headers,
-                                                                                  "Mcp-Session-Id": sid["id"]}),
+                opener.open(urllib.request.Request(url, method="DELETE", headers=del_hdrs),
                             timeout=2).close()
             except (OSError, urllib.error.URLError):
                 pass
