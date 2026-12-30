@@ -288,6 +288,7 @@ def test_the_sweep_drops_a_hold_past_its_days_and_marks_it_undelivered(w, monkey
     ("`**not bold**` stays", "`**not bold**` stays"), ("* one\n+ two\n- three", "- one\n- two\n- three"),
     ("1. first\n2. second", "1. first\n2. second"), ("> quoted", "> quoted"),
     ("| a | b |\n|---|:-:|\n| 1 | **2** |", "a · b\n1 · *2*"),
+    ("| `a \\| b` | either \\| or |", "`a | b` · either | or"), ("| a \\||", "a |"), ("| a | | c", "a · c"),
     ("```python\nx = 2 * 3 * 4  # **no**\n```", "```python\nx = 2 * 3 * 4  # **no**\n```"),
     ("a * b * c", "a * b * c"), ("snake_case_name", "snake_case_name"), ("2*3", "2*3"),
     ("**[link](https://e.com)**", "*link: https://e.com*"), ("", ""),
