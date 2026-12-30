@@ -49,6 +49,13 @@ def test_numbers_and_lists_sent_as_strings_are_read_as_what_they_say():
     assert seam.asked[-1][2]["types"] == ["entity", "fact"]
 
 
+def test_an_offset_sent_as_a_string_reads_on():
+    # it was dropped, so the agent was given the first page again
+    seam = Reading()
+    call(seam, "memory_recall", memory="m-notes", query="support group", offset="100")
+    assert seam.asked[-1][2]["offset"] == 100
+
+
 def test_attributes_sent_as_a_json_string_are_an_object():
     seam = Fake()
     text, err = call(seam, "memory_remember", title="Caroline", type="entity", attributes='{"kind": "person"}')
