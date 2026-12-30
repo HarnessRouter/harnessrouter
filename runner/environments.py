@@ -61,6 +61,7 @@ import zipfile
 import zlib
 
 from fastapi import APIRouter, HTTPException, Request, Response
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 
 ENV_ROOT = os.environ.get("HR_ENV_ROOT") or os.path.join(
@@ -1959,7 +1960,8 @@ async def r_build(env_id: str, version: int, slug: str, request: Request, activa
         spec = json.loads(raw) if raw else {}
     except ValueError:
         raise HTTPException(400, "the build body is not JSON")
-    return start_build(env_id, int(version), slug, bool(activate), spec if isinstance(spec, dict) else {})
+    # in a thread: it may wait a moment for the last build's thread to end
+    return await run_in_threadpool(start_build, env_id, int(version), slug, bool(activate), spec if isinstance(spec, dict) else {})
 
 
 @router.get("/environments/{env_id}/build")
