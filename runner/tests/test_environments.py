@@ -448,6 +448,34 @@ def test_a_build_snapshots_the_source_installs_and_becomes_the_active_read_only_
     assert not E.env_dir("henv_b").exists() and not os.path.lexists(link)
 
 
+def test_a_build_started_the_moment_the_last_one_says_it_is_over_is_not_refused(store, monkeypatch):
+    """The record's last word comes a moment before the build's thread ends. Held in that moment here, on purpose."""
+    real, over = E._write_record, []
+
+    def slow_to_end(dst, rec):
+        real(dst, rec)
+        if rec["status"] in ("ready", "failed"):
+            over.append(rec["status"])
+            time.sleep(0.5)
+    monkeypatch.setattr(E, "_write_record", slow_to_end)
+    E.write_file("henv_m", "setup.sh", b"#!/bin/sh\nexit 3\n")
+    E.start_build("henv_m", 1, "moment")
+    while not over:
+        time.sleep(0.01)
+    assert E._build_running("henv_m", 1)
+    E.start_build("henv_m", 2, "moment")
+    assert _wait("henv_m", 2)["status"] == "failed"
+
+
+def test_a_build_is_refused_while_another_is_still_working(store):
+    E.write_file("henv_w", "setup.sh", b"#!/bin/sh\nsleep 3\n")
+    E.start_build("henv_w", 1, "working")
+    with pytest.raises(HTTPException) as e:
+        E.start_build("henv_w", 2, "working")
+    assert e.value.status_code == 409 and "another version" in e.value.detail
+    assert _wait("henv_w", 1)["status"] == "ready"
+
+
 def test_a_failed_build_records_why_and_never_becomes_active(store):
     E.write_file("henv_f", "setup.sh", b"#!/bin/sh\necho preparing\nexit 3\n")
     E.start_build("henv_f", 1, "broken")

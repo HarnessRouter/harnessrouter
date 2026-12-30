@@ -1706,6 +1706,13 @@ def start_build(env_id: str, n: int, slug: str, activate: bool = True, spec: dic
             raise HTTPException(409, "the environment has no files yet")
         _source(env_id)
     key = f"{env_id}:{n}"
+    # A build that has said ready or failed is over, though its thread takes a moment more to end. A build started the
+    # moment its record says so waits for that moment, and is not refused.
+    with _builds_lock:
+        others = [(k, t) for k, t in _builds.items() if k.startswith(env_id + ":")]
+    for k, t in others:
+        if (build_record(env_id, int(k.rsplit(":", 1)[1])) or {}).get("status") in ("ready", "failed"):
+            t.join(2)
     with _builds_lock:
         if key in _builds and _builds[key].is_alive():
             raise HTTPException(409, "that version is already building")
@@ -1952,7 +1959,8 @@ async def r_build(env_id: str, version: int, slug: str, request: Request, activa
         spec = json.loads(raw) if raw else {}
     except ValueError:
         raise HTTPException(400, "the build body is not JSON")
-    return start_build(env_id, int(version), slug, bool(activate), spec if isinstance(spec, dict) else {})
+    # in a thread: it may wait a moment for the last build's thread to end
+    return await asyncio.to_thread(start_build, env_id, int(version), slug, bool(activate), spec if isinstance(spec, dict) else {})
 
 
 @router.get("/environments/{env_id}/build")
