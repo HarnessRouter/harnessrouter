@@ -747,10 +747,17 @@ async def _(c, f, cfg, a):
     return _gh_led(more, [_commit_out(x) for x in d])
 
 
-@_tool("github", "get_commit", "read", "One commit with the files it changed.", _obj({"sha": _s("Commit sha or ref")}, ("sha",)))
+@_tool("github", "get_commit", "read", "One commit with the files it changed.",
+       _obj({"sha": _s("Commit sha or ref"), "page": _i("Which page of its files, counting from 1, as a notice names it")}, ("sha",)))
 async def _(c, f, cfg, a):
-    d = await _gh(c, f, "GET", f"/repos/{_repo(cfg, a)}/commits/{_in_path(_need(a, 'sha'))}")
-    return {**_commit_out(d), "stats": d.get("stats"),
+    page = _whole(a, "page", 1, minimum=1)
+    r = await _gh(c, f, "GET", f"/repos/{_repo(cfg, a)}/commits/{_in_path(_need(a, 'sha'))}",
+                  params={"page": page} if page > 1 else None, raw=True)
+    d = r.json()
+    # GitHub gives a commit's files 300 at a time and names the next page in its Link header
+    more = {"notice": f"GitHub has more files of this commit: this is page {page}. Read on with page={page + 1}."} \
+        if 'rel="next"' in str(r.headers.get("link") or "") else {}
+    return {**more, **_commit_out(d), "stats": d.get("stats"),
             "files": [_pick(x, ("filename", "status", "additions", "deletions")) for x in d.get("files") or []]}
 
 
