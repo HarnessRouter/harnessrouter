@@ -86,7 +86,7 @@ def image(roots=("/app", "/opt/harnessrouter")) -> list[str]:
     n = 0
     for root in roots:
         for dp, _dirs, files in os.walk(root):
-            if "package.json" not in files or "/node_modules/" not in dp + "/":
+            if "package.json" not in files or "/node_modules/" not in dp.replace(os.sep, "/") + "/":
                 continue
             try:
                 with open(os.path.join(dp, "package.json"), encoding="utf-8") as f:
