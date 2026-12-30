@@ -1295,6 +1295,19 @@ def test_an_npm_range_is_a_name_with_no_pin(monkeypatch):
     assert "not published" in E.check_package("npm", "lodash@9.9.9")["error"]
 
 
+def test_an_npm_version_with_parts_left_out_is_a_range(monkeypatch):
+    """npm installs the newest 4.x for `lodash@4`, but the check looked for a version called "4" and said it was not
+    published."""
+    for spec in ("lodash@4", "lodash@4.17", "lodash@0"):
+        assert E.spec_parts(spec, "npm") == ("lodash", ""), spec
+    assert E.spec_parts("@types/node@22", "npm") == ("@types/node", "")
+    for spec, pin in (("lodash@4.17.21", "4.17.21"), ("lodash@next", "next"), ("lodash@4.0.0-beta", "4.0.0-beta")):
+        assert E.spec_parts(spec, "npm") == ("lodash", pin), spec
+    monkeypatch.setattr(E, "_http_json", lambda url: (200, {"dist-tags": {"latest": "4.17.21"}, "versions": {"4.17.21": {}}}))
+    out = E.check_package("npm", "lodash@4")
+    assert out["exists"] is True and out["error"] == "" and out["version"] == ""
+
+
 def test_a_pip_wildcard_pin_is_a_name_with_no_pin(monkeypatch):
     """PEP 440's prefix match (`numpy==1.4.*`) is every release beginning `1.4.`, not one version,
     the way npm's `lodash@4.x` is not. It went through as an exact pin, so it was checked against
