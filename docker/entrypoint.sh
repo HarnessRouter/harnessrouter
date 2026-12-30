@@ -373,6 +373,7 @@ backend_bin() {
     # vimax has no binary of its own either: the turn process is runner/vimax_driver.py, which
     # imports ViMax from a venv of its own (install_vimax).
     vimax) echo "$TOOLS/vimax-venv/bin/python" ;;
+    tradingagents) echo "$TOOLS/tradingagents/driver.cjs" ;;
     # dassi is an extension on the volume and a Chromium in the container: the link is there when both are.
     dassi) echo "$TOOLS/dassi/chromium" ;;
     mimo)   echo "$TOOLS/bin/mimo" ;;
@@ -594,7 +595,7 @@ install_now() {
 # can gain no privilege (--no-new-privs: no setuid program in the image changes its uid back).
 INSTALL_UID_BASE=19000
 # A new base goes at the END, so no base's uid moves; a base that is gone leaves `-` in its place.
-INSTALL_UID_ORDER=" claude codex hermes pi dsh opencode kilo qwen gemini cline omp goose kimi minimax grok aider openhands agentzero systemone cheetahclaws mimo jcode opensquilla nanobot zeroclaw qoder vibe docker-agent fast-agent dcode - realtime zcode jiuwenswarm fx vimax dassi "
+INSTALL_UID_ORDER=" claude codex hermes pi dsh opencode kilo qwen gemini cline omp goose kimi minimax grok aider openhands agentzero systemone cheetahclaws mimo jcode opensquilla nanobot zeroclaw qoder vibe docker-agent fast-agent dcode - realtime zcode jiuwenswarm fx vimax dassi tradingagents "
 IU_UID=""; IU_HOME=""
 declare -A IU_HELD=()
 # Every directory the current install has filled, held or given back (a base can fill more than one:
@@ -1323,6 +1324,35 @@ if asks:
     && ln -s /usr/bin/chromium "$TOOLS/dassi/chromium" || { rm -rf "$da_tmp" "$TOOLS/dassi"; return 1; }
   rm -rf "$da_tmp"
 }
+
+# TradingAgents is opt-in. Only the bundle and upstream licence survive the install.
+TRADINGAGENTS_PIN=1.0.4
+TRADINGAGENTS_SHA=fe327188fd77d31899adf48afb961528dad2160db5e1c3ce9543209c9a4fbfd6
+TRADINGAGENTS_DRIVER=/app/runner/tradingagents_driver.mjs
+tradingagents_ident() {
+  local locks="$HR_LOCKS_DIR/npm/tradingagents"
+  echo "$(ident "$TRADINGAGENTS_PIN" "$TRADINGAGENTS_SHA") manifest:$(file_sha "$locks/package.json") lock:$(file_sha "$locks/package-lock.json") driver:$(file_sha "$TRADINGAGENTS_DRIVER")"
+}
+install_tradingagents() (
+  locks="$HR_LOCKS_DIR/npm/tradingagents" dest="$TOOLS/tradingagents"
+  ta_tmp="$(mktemp -d)" || return 1
+  trap 'rm -rf -- "$ta_tmp"' EXIT
+  curl -fsSL "https://github.com/TauricResearch/TradingAgents/archive/refs/tags/v${TRADINGAGENTS_PIN}.tar.gz" \
+    -o "$ta_tmp/source.tar.gz" || return 1
+  check_sha "TradingAgents $TRADINGAGENTS_PIN" "$ta_tmp/source.tar.gz" "$TRADINGAGENTS_SHA" || return 1
+  unpack_dir "$ta_tmp" >/dev/null && iu_untar "$ta_tmp/source.tar.gz" "$ta_tmp/x" --strip-components=1 || return 1
+  unpacked "$ta_tmp/x" LICENSE && unpacked "$ta_tmp/x" src/agents/loop.ts || return 1
+
+  # Build in the install uid's temporary home so esbuild never lands on the shared PATH.
+  iu cp "$locks/package.json" "$locks/package-lock.json" "$IU_HOME/" || return 1
+  ( cd "$IU_HOME" && iu npm ci --ignore-scripts --no-audit --no-fund ) || return 1
+  iu env NODE_PATH="$IU_HOME/node_modules" "$IU_HOME/node_modules/.bin/esbuild" "$TRADINGAGENTS_DRIVER" \
+    --bundle --platform=node --target=node22 --format=cjs --alias:tradingagents="$ta_tmp/x" \
+    --banner:js='#!/usr/bin/env node' > "$ta_tmp/driver.cjs" || return 1
+  [ -s "$ta_tmp/driver.cjs" ] && iu node --check < "$ta_tmp/driver.cjs" || return 1
+  root_dir "$dest" && install -T -m 644 "$ta_tmp/x/LICENSE" "$dest/LICENSE" \
+    && install -T -m 755 "$ta_tmp/driver.cjs" "$dest/driver.cjs"
+)
 
 # ViMax (github.com/HKUDS/ViMax, MIT): an agent that plans and renders a film from an idea, a script
 # or a novel. The vimax base runs one turn of its loop per process, runner/vimax_driver.py, which
@@ -2696,6 +2726,10 @@ install_backends() {
     echo "[harnessrouter] installing the Realtime Harness $REALTIME_PIN (Apache-2.0)…"
     install_base realtime "Realtime Harness" install_realtime || true
   fi
+  if wanted tradingagents && ! current tradingagents "$(tradingagents_ident)"; then
+    echo "[harnessrouter] installing TradingAgents $TRADINGAGENTS_PIN (Apache-2.0)…"
+    install_base tradingagents "TradingAgents" install_tradingagents || true
+  fi
   if wanted vimax && ! current vimax "$(pinned_ident vimax "${VIMAX_REQS[@]}")"; then
     echo "[harnessrouter] installing ViMax $VIMAX_PIN (MIT)…"
     install_base vimax "ViMax" install_vimax || true
@@ -2839,6 +2873,7 @@ install_backends() {
   [ -x "$TOOLS/cheetahclaws-venv/bin/python" ] && export HR_CHEETAHCLAWS_PYTHON="$TOOLS/cheetahclaws-venv/bin/python"
   [ -x "$TOOLS/qoder-venv/bin/python" ] && export HR_QODER_PYTHON="$TOOLS/qoder-venv/bin/python"
   [ -x "$TOOLS/realtime-venv/bin/python" ] && export HR_REALTIME_PYTHON="$TOOLS/realtime-venv/bin/python"
+  [ -x "$(backend_bin tradingagents)" ] && export HR_TRADINGAGENTS_BUNDLE="$(backend_bin tradingagents)"
   [ -x "$TOOLS/vimax-venv/bin/python" ] && export HR_VIMAX_PYTHON="$TOOLS/vimax-venv/bin/python"
   [ -x "$TOOLS/nanobot-venv/bin/python" ] && export HR_NANOBOT_PYTHON="$TOOLS/nanobot-venv/bin/python"
   [ -x "$TOOLS/vibe-venv/bin/vibe" ] && export HR_VIBE_BIN="$TOOLS/vibe-venv/bin/vibe"
