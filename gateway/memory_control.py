@@ -14,7 +14,10 @@ tools are registered on the shared `/v1/mcp` endpoint once that interface is in 
 from __future__ import annotations
 
 import json
+import logging
 from typing import Protocol
+
+_log = logging.getLogger(__name__)
 
 
 class Refused(Exception):
@@ -175,6 +178,7 @@ async def run(seam: Seam, name: str, arguments) -> tuple[str, bool]:
         return e.message or "The memory service refused the call.", True
     except BadArgument as e:
         return f"The arguments do not make a call: {e}", True
-    except Exception:
-        # a seam's own failure: one neutral line, and none of its words reach the caller
+    except Exception as e:
+        # a seam's own failure: one neutral line, and none of its words reach the caller or the log
+        _log.error("MCP memory tool failed tool=%s type=%s", name, type(e).__name__)
         return "The memory service could not answer the call.", True

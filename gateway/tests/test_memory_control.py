@@ -158,4 +158,13 @@ def test_the_module_imports_nothing_of_the_gateway():
             imported |= {a.name.split(".")[0] for a in node.names}
         elif isinstance(node, ast.ImportFrom) and node.module:
             imported.add(node.module.split(".")[0])
-    assert imported <= {"__future__", "json", "typing"}, imported
+    assert imported <= {"__future__", "json", "logging", "typing"}, imported
+
+
+def test_a_seam_failure_is_logged_by_type_and_never_by_its_words(caplog):
+    class Broken:
+        async def providers(self):
+            raise RuntimeError("engine said: canary-words")
+    text, is_error = asyncio.run(mc.run(Broken(), "memory_providers", {}))
+    assert is_error and "canary-words" not in text
+    assert "memory_providers" in caplog.text and "RuntimeError" in caplog.text and "canary-words" not in caplog.text

@@ -562,7 +562,7 @@ def _origin_from_url(value: str) -> str | None:
         port = parsed.port
     except ValueError:
         return None
-    if (parsed.scheme not in ("http", "https") or not parsed.netloc or parsed.username or parsed.password
+    if (parsed.scheme not in ("http", "https") or not parsed.hostname or parsed.username or parsed.password
             or parsed.path or parsed.query or parsed.fragment):
         return None
     return f"{parsed.scheme.lower()}://{parsed.hostname.lower()}" + (f":{port}" if port else "")

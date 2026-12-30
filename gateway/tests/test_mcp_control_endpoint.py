@@ -81,7 +81,8 @@ def test_public_route_allows_cli_without_origin_and_checks_browser_origin(public
     assert public.post("/v1/mcp", json=body, headers=headers).status_code == 200
     monkeypatch.setenv("HARNESS_PUBLIC_BASE_URL", "https://gateway.example/api/harness")
     assert public.post("/v1/mcp", json=body, headers={**headers, "Origin": "https://gateway.example"}).status_code == 200
-    for origin in ("https://evil.example", "null", "https://gateway.example:444", "https://gateway.example/path", "https://gateway.example\n"):
+    for origin in ("https://evil.example", "null", "https://gateway.example:444", "https://gateway.example/path", "https://gateway.example\n",
+                   "http://:80", "https://:443"):
         response = public.post("/v1/mcp", json=body, headers={**headers, "Origin": origin})
         assert response.status_code == 403
         assert "good-key" not in response.text

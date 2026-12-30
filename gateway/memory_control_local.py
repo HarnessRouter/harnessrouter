@@ -11,6 +11,7 @@ from __future__ import annotations
 import memory_control as mc
 import memory_plane as mp
 import memory_routes as routes
+from fastapi import HTTPException
 
 
 class Local:
@@ -50,6 +51,11 @@ class Local:
             return await fn(*a, **kw)
         except mp.MemoryError as e:
             raise mc.Refused(e.code, e.message) from None
+        except HTTPException as e:      # a refusal of app's own route, such as a harness that isn't there
+            d = e.detail
+            if isinstance(d, dict) and d.get("__uhp__"):
+                raise mc.Refused(str(d.get("code") or ""), str(d.get("message") or "")) from None
+            raise
 
     async def memories(self, query: dict) -> dict:
         return await self._answering(routes.memories_out, self.org, self.caller, self._pr, **query)

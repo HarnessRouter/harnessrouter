@@ -297,3 +297,19 @@ def test_an_unknown_tool_is_refused():
 def test_the_module_imports_nothing_of_the_gateway():
     src = pathlib.Path(msc.__file__).read_text()
     assert "import app" not in src and "from app" not in src
+
+
+@pytest.mark.parametrize("token", ["e", "ref", "harness", "0"])
+def test_a_token_that_is_part_of_the_answer_does_not_break_the_reference(api, store, token):
+    r, result = call(api, "key-a", "mcp_secret_set", {"ref": "short", "token": token})
+    assert r.status_code == 200 and not result["isError"]
+    assert json.loads(result["content"][0]["text"]) == {"ref": "vault:harness-mcp-short", "other_workspaces_dropped": 0}
+
+
+def test_a_store_failure_is_logged_by_type_and_never_by_its_words(caplog):
+    class Broken:
+        async def store(self, ref, token, url, env):
+            raise RuntimeError(f"vault said {token}")
+    result = run(msc.run(Broken(), "mcp_secret_set", {"ref": "s", "token": CANARY}))
+    assert result["isError"] and result["content"][0]["text"] == msc.NEUTRAL
+    assert "mcp_secret_set" in caplog.text and "RuntimeError" in caplog.text and CANARY not in caplog.text

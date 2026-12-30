@@ -145,3 +145,10 @@ def test_a_key_held_to_a_workspace_cannot_name_another(client, world, monkeypatc
 def test_a_local_is_built_only_from_a_request():
     with pytest.raises(TypeError):
         memory_control_local.Local(ORG, {}, "research")
+
+
+def test_an_unknown_harness_is_refused_in_the_routes_own_words(client, world):
+    r = client.get("/v1/harnesses/chrn_nope/memories", headers=RES)
+    text, err = _tool(_seam(RES), "harness_memories_list", {"harness": "chrn_nope"})
+    assert r.status_code == 404 and r.json()["error"]["code"] == "harness_not_found"
+    assert err and text == r.json()["error"]["message"], text

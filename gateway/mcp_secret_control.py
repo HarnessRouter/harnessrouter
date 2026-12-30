@@ -12,9 +12,12 @@ route's own words with the token taken out, and any other failure is one neutral
 from __future__ import annotations
 
 import json
+import logging
 from typing import Protocol
 
 from mcp_control import CallToolResult, text_result
+
+_log = logging.getLogger(__name__)
 
 
 class Refused(Exception):
@@ -116,8 +119,10 @@ async def run(seam: Seam, name: str, arguments) -> CallToolResult:
         return text_result(f"The arguments do not make a call: {e}", True)
     except Refused as e:
         return text_result(_without(e.message or "The secret store refused the call.", token), True)
-    except Exception:
-        # the store's own failure: none of its words reach the caller, since they may quote the token
+    except Exception as e:
+        # the store's own failure: none of its words reach the caller or the log, since they may quote the token
+        _log.error("MCP secret tool failed tool=%s type=%s", name, type(e).__name__)
         return text_result(NEUTRAL, True)
     shown = {k: got[k] for k in _SHOWN[name] if isinstance(got, dict) and k in got}
-    return text_result(_without(json.dumps(shown), token))
+    # None of these is made from the token, so nothing is taken out: a short token would cut the reference itself.
+    return text_result(json.dumps(shown))
