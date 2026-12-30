@@ -558,7 +558,7 @@ async def _(c, f, cfg, a):
 
 
 @_tool("microsoft365", "list_events", "read",
-       "A calendar (yours, or a person's) between two moments: subject, start, end, location, organizer, attendees.",
+       "A calendar (yours, or a person's) between two moments: subject, start and end (in the timeZone given with them), location, organizer, attendees.",
        _obj({"user": _s("The person's sign-in address; omit for your own calendar"), "start": _s("ISO 8601 start, e.g. 2026-09-29T00:00:00Z"),
              "end": _s("ISO 8601 end"), "top": _i("How many (default 50)")}, ("start", "end")))
 async def _(c, f, cfg, a):
@@ -571,6 +571,8 @@ async def _(c, f, cfg, a):
     for e in d.get("value") or []:
         out.append({**_pick(e, ("id", "subject", "isAllDay", "webLink")),
                     "start": (e.get("start") or {}).get("dateTime"), "end": (e.get("end") or {}).get("dateTime"),
+                    # dateTime carries no offset: Microsoft names the zone beside it (UTC unless another is asked for)
+                    "timeZone": (e.get("start") or {}).get("timeZone"),
                     "location": (e.get("location") or {}).get("displayName"), "organizer": _addr(e.get("organizer")),
                     "attendees": [_addr(x) for x in e.get("attendees") or []]})
     got = _graph_list(d, "events", out)

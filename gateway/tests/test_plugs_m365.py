@@ -145,6 +145,22 @@ def test_read_file_never_cuts_below_one_character(graph):
             assert out["truncated"] == truncated
 
 
+def test_an_events_times_name_their_zone(monkeypatch):
+    # Microsoft answers UTC in a dateTime with no offset: without the zone, 09:00 reads as the person's own 09:00
+    def handle(r):
+        if r.url.host == "login.microsoftonline.com":
+            return httpx.Response(200, json={"access_token": "tok", "expires_in": 3600})
+        return httpx.Response(200, json={"value": [{"id": "e1", "subject": "Standup",
+                                                    "start": {"dateTime": "2026-09-29T09:00:00.0000000", "timeZone": "UTC"},
+                                                    "end": {"dateTime": "2026-09-29T09:30:00.0000000", "timeZone": "UTC"}}]})
+    monkeypatch.setattr(plugs_plane, "transport", httpx.MockTransport(handle))
+    plugs_plane._m365_tokens.clear()
+    out = json.loads(_call("list_events", {"start": "2026-09-29T00:00:00Z", "end": "2026-09-30T00:00:00Z"}, ADA, DELEGATED))
+    event = out["events"][0]
+    assert (event["start"], event["end"]) == ("2026-09-29T09:00:00.0000000", "2026-09-29T09:30:00.0000000")
+    assert event["timeZone"] == "UTC"
+
+
 def test_tool_names_and_the_type_are_served():
     names = [t["name"] for t in plugs_plane.tools_of("microsoft365")]
     assert names == ["resources", "find_people", "list_sites", "list_files", "search_files", "read_file", "list_mail", "read_mail", "list_events"]
