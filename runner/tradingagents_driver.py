@@ -1,0 +1,167 @@
+"""TradingAgents turn adapter. The caller owns the relay route, workspace and session history."""
+from __future__ import annotations
+
+import asyncio
+import inspect
+import json
+import os
+import pathlib
+import shutil
+import time
+from dataclasses import dataclass
+
+import ask_user_mcp
+import vimax_skills
+import vimax_tools
+
+
+@dataclass
+class _Result:
+    name: str
+    ok: bool
+    text: str
+    details: dict | None = None
+
+
+class _Spec:
+    def __init__(self, name, description, run, *, json_schema=None, schema=None):
+        self.name, self.description, self.run = name, description, run
+        if schema is not None:
+            json_schema = {"type": "object", "properties": {k: {"type": "string"} for k in schema},
+                           "additionalProperties": False, "required": [k for k, required in schema.items() if required]}
+        self.parameters = json_schema
+
+    def describe(self):
+        return {"name": self.name, "description": self.description, "parameters": self.parameters}
+
+
+class _Tools:
+    """The registry interface used by vimax_tools and vimax_skills, scoped to one turn."""
+
+    def __init__(self, job, cwd, left):
+        self._specs = {}
+        self.asked = []
+        self.disabled = set(job.get("tools_disabled") or [])
+        if job.get("input_requests") and not job.get("autonomous"):
+            ask, self.asked = vimax_tools.ask_spec(_Spec, _Result)
+            self.register(ask)
+        self.register(vimax_tools.write_spec(_Spec, lambda kind, required: required, _Result, cwd))
+        _, self.unavailable = vimax_tools.connect_mcp(self, job.get("mcp_servers"), _Spec, _Result, cwd=cwd)
+        self.skills = vimax_skills.connect(self, job, cwd, _Spec, _Result, left=left)
+
+    def register(self, spec):
+        if spec.name in self.disabled:
+            return
+        if spec.name in self._specs:
+            raise ValueError(f"Duplicate tool {spec.name}")
+        self._specs[spec.name] = spec
+
+    def get_spec(self, name):
+        return self._specs.get(name)
+
+    async def call(self, name, args):
+        if self.asked:
+            return {"error": "Waiting for an answer."}
+        spec = self.get_spec(name)
+        if not spec or not isinstance(args, dict):
+            return {"error": "Unknown tool or invalid arguments."}
+        try:
+            result = spec.run(args)
+            if inspect.isawaitable(result):
+                result = await result
+        except OSError:
+            return {"error": f"{name} could not complete."}
+        if not result.ok:
+            return {"error": result.text}
+        if self.asked:
+            return {"text": result.text, "ends": self.asked[0]["prompt"]}
+        return {"text": result.text}
+
+
+async def _send(proc, message):
+    proc.stdin.write((json.dumps(message, allow_nan=False) + "\n").encode())
+    await proc.stdin.drain()
+
+
+async def _exchange(proc, tools, request, emit):
+    await _send(proc, request)
+    while True:
+        line = await proc.stdout.readline()
+        if not line:
+            raise RuntimeError("TradingAgents exited without a result")
+        msg = json.loads(line)
+        if msg["type"] == "result":
+            return msg
+        if msg["type"] != "call":
+            raise RuntimeError("TradingAgents turn failed")
+        name, args = msg["name"], msg["args"]
+        shown = vimax_tools.ASK_SHOWN if name == vimax_tools.ASK else name
+        emit({"type": "assistant", "message": {"content": [
+            {"type": "tool_use", "id": msg["id"], "name": shown, "input": args}]}})
+        reply = await tools.call(name, args)
+        emit({"type": "user", "message": {"content": [
+            {"type": "tool_result", "tool_use_id": msg["id"], "is_error": "error" in reply,
+             "content": reply.get("text", reply.get("error", ""))}]}})
+        await _send(proc, reply)
+
+
+async def _stop(proc):
+    proc.stdin.close()
+    if proc.returncode is None:
+        try:
+            await asyncio.wait_for(proc.communicate(), timeout=1)
+        except asyncio.TimeoutError:
+            if proc.returncode is None:
+                proc.kill()
+            await proc.communicate()
+
+
+async def run_turn(job, *, bundle, relay_base, relay_token, history=(), emit):
+    """Run in a dedicated session process. Keep the relay placeholder and history out of public events."""
+    cwd = pathlib.Path(job["cwd"]).resolve(strict=True)
+    node = shutil.which("node")
+    if not node or not relay_base or not relay_token:
+        raise ValueError("TradingAgents needs Node and a model relay")
+    cap = job.get("timeout_seconds")
+    deadline = time.monotonic() + cap if cap else None
+
+    def left():
+        return max(0, deadline - time.monotonic()) if deadline is not None else None
+
+    try:
+        tools = _Tools(job, cwd, left)
+        if tools.unavailable:
+            emit({"type": "system", "subtype": "mcp_unavailable", "servers": tools.unavailable})
+        if tools.skills["skills_unavailable"]:
+            emit({"type": "system", "subtype": "skills_unavailable", "skills": tools.skills["skills_unavailable"]})
+        for item in tools.skills["tools_unavailable"]:
+            emit({"type": "system", "subtype": "notice", "tools_unavailable": [item], "text": item["reason"]})
+        request = {"model": job["model"], "base": relay_base, "token": relay_token,
+                   "instructions": tools.skills["instructions"], "prompt": job["prompt"], "history": history,
+                   "tools": [tool.describe() for tool in tools._specs.values()]}
+        proc = await asyncio.create_subprocess_exec(
+            node, str(pathlib.Path(bundle).resolve(strict=True)), cwd=cwd,
+            env={k: os.environ[k] for k in ("PATH", "SYSTEMROOT", "LANG") if k in os.environ},
+            stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, limit=16 * 1024 * 1024)
+        try:
+            msg = await asyncio.wait_for(_exchange(proc, tools, request, emit), timeout=left())
+        finally:
+            await _stop(proc)
+    finally:
+        vimax_tools.close_stdio()
+
+    usage = msg["usage"]
+    out = {"type": "result", "is_error": False, "result": msg["answer"],
+           "usage": {"input_tokens": usage["inputTokens"], "output_tokens": usage["outputTokens"]}}
+    if tools.asked:
+        question = ask_user_mcp.check_reported(tools.asked[0])
+        if question is None:
+            raise RuntimeError("Invalid pending question")
+        out.update(subtype="incomplete", reason="input_required", input_request=question, result="")
+    elif msg["status"] == "completed":
+        out["subtype"] = "success"
+    elif msg["status"] in ("capped", "cancelled"):
+        out.update(subtype="incomplete", reason=msg["status"])
+    else:
+        out.update(subtype="error", is_error=True, reason="provider_error", result="TradingAgents turn failed.")
+    return out, msg["messages"]

@@ -1,0 +1,9 @@
+{
+  "name": "harnessrouter-tradingagents",
+  "private": true,
+  "dependencies": {
+    "esbuild": "0.28.2",
+    "openai": "6.49.0",
+    "zod": "4.6.7"
+  }
+}
