@@ -36,6 +36,7 @@ _RPC_TIMEOUT = float(os.environ.get("HR_ACP_RPC_TIMEOUT", os.environ.get("HR_DCO
 _END_GRACE = float(os.environ.get("HR_ACP_END_GRACE", os.environ.get("HR_DCODE_END_GRACE", "10")))
 _PROMPT_TIMEOUT = float(os.environ.get("HR_ACP_PROMPT_TIMEOUT", os.environ.get("HR_DCODE_PROMPT_TIMEOUT", "7200")))
 _EMIT_LOCK = threading.Lock()
+_STREAM_CLOSED = {"error": {"code": -32000, "message": "the agent closed its stream"}}
 
 
 def emit(obj: dict) -> None:
@@ -110,6 +111,7 @@ class Acp:
         self._id = 0
         self._lock = threading.Lock()
         self._pending: dict[int, list] = {}
+        self._ended = False                    # the agent's stdout closed: nothing will answer any more
         # The agent's terminals, by id. Each request is answered on its own thread, so the table,
         # its counter and `_closing` change only under _terms_lock. An id is never handed out twice:
         # one built from the table's size repeated a live terminal's after a release, and the
@@ -135,6 +137,8 @@ class Acp:
 
     def call(self, method: str, params: dict, timeout: float = _RPC_TIMEOUT) -> dict:
         with self._lock:
+            if self._ended:
+                return _STREAM_CLOSED          # answered now, as a call waiting when it closed is
             self._id += 1
             rid = self._id
             slot = [threading.Event(), None]
@@ -170,8 +174,9 @@ class Acp:
                 self.on_update((msg.get("params") or {}).get("update") or {})
         # the agent's stdout closed: wake anything still waiting rather than letting it time out
         with self._lock:
+            self._ended = True
             for slot in self._pending.values():
-                slot[1] = {"error": {"code": -32000, "message": "the agent closed its stream"}}
+                slot[1] = _STREAM_CLOSED
                 slot[0].set()
 
     def close(self) -> None:

@@ -199,6 +199,23 @@ def test_a_terminal_created_while_the_client_closes_is_killed_and_refused(tmp_pa
         acp.close()
 
 
+def test_a_call_after_the_agent_exited_is_answered_at_once(tmp_path):
+    # only the calls waiting when the stream closed were woken: one made after it waited out its whole timeout,
+    # two hours for a prompt
+    acp = A.Acp([sys.executable, "-c", ""], str(tmp_path), dict(os.environ))
+    try:
+        acp.proc.wait(timeout=30)
+        for _ in range(500):
+            if acp._ended:
+                break
+            time.sleep(0.01)
+        started = time.monotonic()
+        got = acp.call("session/prompt", {}, timeout=5)
+        assert A.error_text(got["error"]) == "the agent closed its stream" and time.monotonic() - started < 2
+    finally:
+        acp.close()
+
+
 # ── fast-agent's driver, against the fake agent ────────────────────────────────────────────────
 def _drive(tmp_path, mode, terminal=True):
     log = tmp_path / "asked.ndjson"
