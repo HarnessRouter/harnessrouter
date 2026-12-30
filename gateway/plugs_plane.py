@@ -27,6 +27,7 @@ import hashlib
 import json
 import re
 import time
+from urllib.parse import quote
 
 import httpx
 
@@ -182,6 +183,12 @@ async def call(plug: str, name: str, args: dict, fields: dict, config: dict) -> 
 
 def _pick(d, keys: tuple) -> dict:
     return {k: d.get(k) for k in keys if isinstance(d, dict) and d.get(k) is not None}
+
+
+def _in_path(value) -> str:
+    """A file path, a branch or a search as part of a request's path, its slashes kept. Unquoted, a # or a ? in it ends
+    the path there, and the vendor is asked about another file or branch (docs/C#.md became docs/C)."""
+    return quote(str(value), safe="/")
 
 
 def _need(args: dict, key: str):
@@ -361,7 +368,7 @@ def _m365_person(config: dict, args: dict) -> tuple[str, str]:
     if user and user.lower() != "me":
         if "/" in user or "?" in user or "$" in user:
             raise PlugToolError("user must be a person's sign-in address.")
-        return f"/users/{user}", user
+        return f"/users/{_in_path(user)}", user
     if m365_mode({}, config) == "delegated":
         return "/me", "you"
     raise PlugToolError("Name the person (user: their sign-in address); the application identity has no self.")
@@ -457,7 +464,7 @@ async def _(c, f, cfg, a):
 async def _(c, f, cfg, a):
     root, where = _m365_drive(cfg, a)
     path = _m365_path(a)
-    url = f"{root}/root/children" if not path else f"{root}/root:/{path}:/children"
+    url = f"{root}/root/children" if not path else f"{root}/root:/{_in_path(path)}:/children"
     d = await _graph(c, f, cfg, "GET", url, params={"$select": "name,id,size,lastModifiedDateTime,webUrl,folder,file,parentReference",
                                                     "$top": _whole(a, "top", 50, minimum=1)})
     items = _graph_list(d, "items", [_item_out(x) for x in d.get("value") or []])
@@ -470,7 +477,7 @@ async def _(c, f, cfg, a):
              "query": _s("Words to search for"), "top": _i("How many (default 25)")}, ("query",)))
 async def _(c, f, cfg, a):
     root, where = _m365_drive(cfg, a)
-    q = str(_need(a, "query")).replace("'", "''")
+    q = quote(str(_need(a, "query")).replace("'", "''"), safe="")
     d = await _graph(c, f, cfg, "GET", f"{root}/root/search(q='{q}')",
                      params={"$select": "name,id,size,lastModifiedDateTime,webUrl,folder,file,parentReference", "$top": _whole(a, "top", 25, minimum=1)})
     items = _graph_list(d, "items", [_item_out(x) for x in d.get("value") or []])
@@ -491,7 +498,7 @@ async def _(c, f, cfg, a):
     # All of the text unless the agent asks for less; at least one character when it does.
     asked = _whole(a, "max_chars", 0)
     cap = max(1, asked) if asked else 0
-    meta = await _graph(c, f, cfg, "GET", f"{root}/root:/{path}", params={"$select": "name,id,size,lastModifiedDateTime,webUrl,file,folder"})
+    meta = await _graph(c, f, cfg, "GET", f"{root}/root:/{_in_path(path)}", params={"$select": "name,id,size,lastModifiedDateTime,webUrl,file,folder"})
     if "folder" in meta:
         raise PlugToolError(f"{path} is a folder; list_files reads its entries.")
     mime = str((meta.get("file") or {}).get("mimeType") or "")
@@ -501,7 +508,7 @@ async def _(c, f, cfg, a):
     if not texty:
         out["note"] = "Not a text file: its bytes are not read here. The person can open it at webUrl."
         return out
-    r = await _graph(c, f, cfg, "GET", f"{root}/root:/{path}:/content", raw=True)
+    r = await _graph(c, f, cfg, "GET", f"{root}/root:/{_in_path(path)}:/content", raw=True)
     text = r.content.decode("utf-8", "replace")
     out["content"] = text[:cap] if cap else text
     if cap and len(text) > cap:
@@ -678,7 +685,7 @@ async def _(c, f, cfg, a):
              "ref": _s("Branch, tag or commit sha; the default branch when omitted")}, ("path",)))
 async def _(c, f, cfg, a):
     path = str(a.get("path") or "").strip("/")
-    d = await _gh(c, f, "GET", f"/repos/{_repo(cfg, a)}/contents/{path}", params={"ref": a["ref"]} if a.get("ref") else None)
+    d = await _gh(c, f, "GET", f"/repos/{_repo(cfg, a)}/contents/{_in_path(path)}", params={"ref": a["ref"]} if a.get("ref") else None)
     if isinstance(d, list):
         return {"path": path, "entries": [_pick(e, ("name", "path", "type", "size", "sha")) for e in d]}
     if d.get("encoding") == "base64" and d.get("content") is not None:
@@ -709,7 +716,7 @@ async def _(c, f, cfg, a):
 
 @_tool("github", "get_commit", "read", "One commit with the files it changed.", _obj({"sha": _s("Commit sha or ref")}, ("sha",)))
 async def _(c, f, cfg, a):
-    d = await _gh(c, f, "GET", f"/repos/{_repo(cfg, a)}/commits/{_need(a, 'sha')}")
+    d = await _gh(c, f, "GET", f"/repos/{_repo(cfg, a)}/commits/{_in_path(_need(a, 'sha'))}")
     return {**_commit_out(d), "stats": d.get("stats"),
             "files": [_pick(x, ("filename", "status", "additions", "deletions")) for x in d.get("files") or []]}
 
@@ -811,7 +818,7 @@ async def _(c, f, cfg, a):
 
 
 async def _gh_sha_of(c, f, repo: str, path: str, branch: str) -> str | None:
-    r = await c.get(f"{GITHUB_API}/repos/{repo}/contents/{path}", params={"ref": branch},
+    r = await c.get(f"{GITHUB_API}/repos/{repo}/contents/{_in_path(path)}", params={"ref": branch},
                     headers={"Authorization": f"Bearer {f.get('token', '')}", "Accept": "application/vnd.github+json"})
     if r.status_code == 404:
         return None
@@ -833,7 +840,7 @@ async def _(c, f, cfg, a):
     sha = a.get("sha") or await _gh_sha_of(c, f, repo, path, branch)
     if sha:
         body["sha"] = sha
-    d = await _gh(c, f, "PUT", f"/repos/{repo}/contents/{path}", body=body)
+    d = await _gh(c, f, "PUT", f"/repos/{repo}/contents/{_in_path(path)}", body=body)
     return {"path": path, "branch": branch, "sha": (d.get("content") or {}).get("sha"),
             "commit": (d.get("commit") or {}).get("sha"), "html_url": (d.get("content") or {}).get("html_url")}
 
@@ -847,7 +854,7 @@ async def _(c, f, cfg, a):
     files = a.get("files") or []
     if not files:
         raise PlugToolError("files is empty")
-    ref = await _gh(c, f, "GET", f"/repos/{repo}/git/ref/heads/{branch}")
+    ref = await _gh(c, f, "GET", f"/repos/{repo}/git/ref/heads/{_in_path(branch)}")
     head = (ref.get("object") or {}).get("sha")
     base = await _gh(c, f, "GET", f"/repos/{repo}/git/commits/{head}")
     tree = await _gh(c, f, "POST", f"/repos/{repo}/git/trees", body={
@@ -856,7 +863,7 @@ async def _(c, f, cfg, a):
                  for x in files]})
     commit = await _gh(c, f, "POST", f"/repos/{repo}/git/commits",
                        body={"message": _need(a, "message"), "tree": tree.get("sha"), "parents": [head]})
-    await _gh(c, f, "PATCH", f"/repos/{repo}/git/refs/heads/{branch}", body={"sha": commit.get("sha")})
+    await _gh(c, f, "PATCH", f"/repos/{repo}/git/refs/heads/{_in_path(branch)}", body={"sha": commit.get("sha")})
     return {"branch": branch, "commit": commit.get("sha"), "files": len(files)}
 
 
@@ -864,7 +871,7 @@ async def _(c, f, cfg, a):
        _obj({"branch": _s("New branch name"), "from_branch": _s("Branch to start from")}, ("branch",)))
 async def _(c, f, cfg, a):
     repo, name = _repo(cfg, a), str(_need(a, "branch"))
-    src = await _gh(c, f, "GET", f"/repos/{repo}/git/ref/heads/{_branch(cfg, a, 'from_branch')}")
+    src = await _gh(c, f, "GET", f"/repos/{repo}/git/ref/heads/{_in_path(_branch(cfg, a, 'from_branch'))}")
     d = await _gh(c, f, "POST", f"/repos/{repo}/git/refs", body={"ref": f"refs/heads/{name}", "sha": (src.get("object") or {}).get("sha")})
     return {"branch": name, "sha": (d.get("object") or {}).get("sha")}
 
@@ -877,7 +884,7 @@ async def _(c, f, cfg, a):
     sha = a.get("sha") or await _gh_sha_of(c, f, repo, path, branch)
     if not sha:
         raise PlugToolError(f"no file at {path} on {branch}")
-    d = await _gh(c, f, "DELETE", f"/repos/{repo}/contents/{path}", body={"message": _need(a, "message"), "branch": branch, "sha": sha})
+    d = await _gh(c, f, "DELETE", f"/repos/{repo}/contents/{_in_path(path)}", body={"message": _need(a, "message"), "branch": branch, "sha": sha})
     return {"path": path, "branch": branch, "commit": (d.get("commit") or {}).get("sha")}
 
 
