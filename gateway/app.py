@@ -67,6 +67,7 @@ import call_skills           # a Realtime setup's skills in a voice call: the li
 import call_shell            # run_command in a voice call: one shell command in the sandbox of the call's task
 from mcp_control import MCPRegistry
 from mcp_dispatch import dispatch as dispatch_public_mcp
+import mcp_harnesses         # the public MCP endpoint's read-only harness tools
 from public_artifacts import public_artifact_headers
 import browser_plane         # the browser surface: a cloud browser over CDP behind the browser plug
 import sql_plane             # the read-only SQL data plane (gate, row cap, introspection)
@@ -31701,6 +31702,12 @@ async def list_harnesses_public(request: Request) -> dict:
     org = p.get("org", "")
     if not org:
         raise uhp_error(401, "invalid_credential", "Missing or invalid API key.")
+    return await _harnesses_seen_by(p)
+
+
+async def _harnesses_seen_by(p: dict) -> dict:
+    """The harnesses a resolved caller lists, for the public route and its MCP tool."""
+    org = p["org"]
     # Org-scoped, member-agnostic (see list_harnesses): an API key sees every harness in its
     # org — narrowed to its workspace when the key is workspace-scoped — exactly like the
     # console, so both surfaces always agree.
@@ -32284,6 +32291,11 @@ async def get_harness_public(hid: str, request: Request,
     org = _caller["org"]
     v = await _mcp_migrate(org, hid, await _harness_in_reach(_caller, hid))
     _harness_etag(response, v)   # its version, for an update's If-Match (Harnesses §5.2)
+    return await _harness_answer(org, v)
+
+
+async def _harness_answer(org: str, v: dict) -> dict:
+    """One harness as the public read answers it, from a record already found in the caller's reach."""
     return {**_harness_out(v, await memory_plane.grant_counts(org)), **await _harness_memory_live(org, v)}
 
 
@@ -32442,13 +32454,30 @@ async def get_harness_models_public(hid: str, request: Request) -> dict:
     """Model-capability view for a harness (public, Bearer): allowed models, default, authorized
     fallback. A request for a model outside this set is replaced by the fallback at run time."""
     _caller = await _pub_principal(request)
-    org = _caller["org"]
-    v = await _harness_in_reach(_caller, hid)
+    return await _harness_models_answer(_caller["org"], hid, await _harness_in_reach(_caller, hid))
+
+
+async def _harness_models_answer(org: str, hid: str, v: dict) -> dict:
+    """The models of one harness as the public read answers them, from a record already found in the caller's reach."""
     backend = (_backend_of_harness(v) or _backend_of_builtin(hid)
                or str(v.get("base") or "").lower()      # one no longer in the catalog runs no model
                or _route_backend(str(v.get("default_model") or ""), None))
     return {"harness_id": hid,
             **await _harness_models_view(v, backend, await _servable_models(org, backend))}
+
+
+# The same reads for the public MCP endpoint's tools, which resolved its caller already (public_mcp): each takes that
+# caller, asks _harness_in_reach as the routes above do, and never looks at the credential again.
+async def _mcp_harness_get(p: dict, hid: str) -> dict:
+    org = p["org"]
+    return await _harness_answer(org, await _mcp_migrate(org, hid, await _harness_in_reach(p, hid)))
+
+
+async def _mcp_harness_models(p: dict, hid: str) -> dict:
+    return await _harness_models_answer(p["org"], hid, await _harness_in_reach(p, hid))
+
+
+mcp_harnesses.register(_PUBLIC_MCP, listed=_harnesses_seen_by, one=_mcp_harness_get, models=_mcp_harness_models)
 
 
 @app.get("/v1/harnesses/{hid}/skills/{skill_id}/files")
