@@ -395,7 +395,8 @@ _INLINE_CODE = re.compile(r"`([^`\n]+)`")
 # a URL may hold balanced parentheses (Wikipedia's Mercury_(planet)), one level deep, as CommonMark reads them
 _LINK = re.compile(r"\[([^\]\n]+)\]\((https?://(?:[^\s()]|\([^\s()]*\))+)\)")
 # The closing pair is the last one of its run: `***x***` is italic inside bold, and tags that cross are refused.
-_BOLD = re.compile(r"\*\*(.+?)\*\*(?!\*)|__(.+?)__(?!_)", re.S)
+# `__` inside a word is part of a name (mcp__github__create_issue), as CommonMark reads it.
+_BOLD = re.compile(r"\*\*(.+?)\*\*(?!\*)|(?<!\w)__(.+?)__(?!\w)", re.S)
 _ITALIC = re.compile(r"(?<![\w*])\*(?!\s)([^*\n]+?)(?<!\s)\*(?![\w*])|(?<![\w_])_(?!\s)([^_\n]+?)(?<!\s)_(?![\w_])")
 _STRIKE = re.compile(r"~~(.+?)~~", re.S)
 _HEADING = re.compile(r"^#{1,6}\s+(.+)$", re.M)

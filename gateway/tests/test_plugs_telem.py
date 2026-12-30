@@ -125,6 +125,15 @@ def test_fetch_sends_the_urls_and_a_plain_json_answer_is_read_too(telem):
                                       "arguments": {"urls": ["https://example.com/a", "https://example.com/b"]}}
 
 
+@pytest.mark.parametrize("mark", ["\u2028", "\u2029", "\x85"])
+@pytest.mark.parametrize("newline", ["\n", "\r\n"])
+def test_a_page_with_a_unicode_line_separator_is_read(telem, mark, newline):
+    # JSON may hold these as they are, and they end no line of an event stream
+    msg = json.dumps(_result(1, f"first{mark}second"), ensure_ascii=False)
+    telem.reply = (200, "text/event-stream; charset=utf-8", newline.join(["event: message", f"data: {msg}", "", ""]))
+    assert _call("fetch", {"urls": ["https://example.com/a"]}) == f"first{mark}second"
+
+
 def test_arguments_that_make_no_call_never_reach_telem(telem):
     for args, says in (({}, "queries"), ({"queries": []}, "queries"), ({"queries": [3]}, "queries"),
                        ({"queries": ["x"], "goal": 7}, "goal")):

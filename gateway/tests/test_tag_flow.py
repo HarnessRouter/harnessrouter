@@ -734,6 +734,15 @@ def test_italic_inside_bold_closes_before_it(md, out):
     assert tg.to_html(md) == out
 
 
+@pytest.mark.parametrize("md, out", [
+    ("Used mcp__github__create_issue", "Used mcp__github__create_issue"), ("MY__ENV__VAR", "MY__ENV__VAR"),
+    ("__bold__ and mcp__a__b", "<b>bold</b> and mcp__a__b"), ("(__bold__), a__b", "(<b>bold</b>), a__b"),
+    ("**bold**text", "<b>bold</b>text")])
+def test_a_double_underscore_inside_a_name_is_not_bold(md, out):
+    # mcp__github__create_issue came out as mcp<b>github</b>create_issue: the name lost its underscores
+    assert tg.to_html(md) == out
+
+
 def test_a_link_whose_text_is_code_keeps_its_words():
     # a link can't hold code on Telegram, so code in a link's text is its words; elsewhere it stays code
     url = "https://github.com/o/r/blob/main/app.py"

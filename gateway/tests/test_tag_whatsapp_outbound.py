@@ -280,6 +280,11 @@ def test_the_sweep_drops_a_hold_past_its_days_and_marks_it_undelivered(w, monkey
     ("~~gone~~", "~gone~"), ("[docs](https://example.com)", "docs: https://example.com"),
     ("<https://example.com>", "<https://example.com>"), ("[https://example.com](https://example.com)", "https://example.com"),
     ("![chart](https://example.com/c.png)", "chart: https://example.com/c.png"),
+    ("[Foo](https://e.com/Foo_(bar)_baz) ok", "Foo: https://e.com/Foo_(bar)_baz ok"),
+    ("[Foo](https://e.com/Foo_(bar)#History)", "Foo: https://e.com/Foo_(bar)#History"),
+    ("[https://e.com/Foo_(bar)](https://e.com/Foo_(bar))", "https://e.com/Foo_(bar)"),
+    ("([Foo](https://e.com/Foo_(bar)))", "(Foo: https://e.com/Foo_(bar))"),
+    ("![a](https://e.com/a_(1).png \"t\")", "a: https://e.com/a_(1).png"),
     ("`**not bold**` stays", "`**not bold**` stays"), ("* one\n+ two\n- three", "- one\n- two\n- three"),
     ("1. first\n2. second", "1. first\n2. second"), ("> quoted", "> quoted"),
     ("| a | b |\n|---|:-:|\n| 1 | **2** |", "a · b\n1 · *2*"),
@@ -287,7 +292,10 @@ def test_the_sweep_drops_a_hold_past_its_days_and_marks_it_undelivered(w, monkey
     ("a * b * c", "a * b * c"), ("snake_case_name", "snake_case_name"), ("2*3", "2*3"),
     ("**[link](https://e.com)**", "*link: https://e.com*"), ("", ""),
     ("***both***", "*_both_*"), ("___both___", "*_both_*"), ("**bold *both***", "*bold _both_*"),
-    ("**bold *both* bold** and *italic*", "*bold _both_ bold* and _italic_"), ("## ***Both***", "*_Both_*")])
+    ("**bold *both* bold** and *italic*", "*bold _both_ bold* and _italic_"), ("## ***Both***", "*_Both_*"),
+    ("Used mcp__github__create_issue", "Used mcp__github__create_issue"), ("MY__ENV__VAR", "MY__ENV__VAR"),
+    ("## mcp__github__create_issue", "*mcp__github__create_issue*"), ("(__bold__), a__b", "(*bold*), a__b"),
+    ("**bold**text", "*bold*text")])
 def test_markdown_becomes_whatsapp_formatting(md, out):
     assert wo.to_whatsapp(md) == out
 

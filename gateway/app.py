@@ -823,6 +823,10 @@ _bus_drops = _OpsDrops("bus", 30, ("subscriber_q", "pump_q", "sse_q"))
 # continues from there. (Cross-replica scale-out degrades to live-tail-only until the next event.)
 _turn_buffers: dict[str, dict] = {}   # sid -> {"org","harness","member","rid","events":[...]}
 _BUF_MAX = 6000
+# sid -> the response whose events were last delivered here. Its buffer goes when it ends, this stays: a viewer that is
+# also following the trace must not be handed the same turn from there.
+_bus_delivered: "collections.OrderedDict[str, str]" = collections.OrderedDict()
+_BUS_DELIVERED_MAX = 5000
 
 
 def _bus_topic(org: str, harness_id: str) -> str:
@@ -851,6 +855,11 @@ def _bus_deliver(org: str, harness_id: str, member: str, sid: str, rid: str, ev)
     # the buffer, a connecting client would render the turn twice. So the buffer only ever holds the
     # one IN-FLIGHT turn.
     t = ev.get("type") if isinstance(ev, dict) else None
+    if rid and (t == "harness.turn.started" or str(t or "").startswith("response.")):     # not a notice about its browser
+        _bus_delivered[sid] = rid
+        _bus_delivered.move_to_end(sid)
+        if len(_bus_delivered) > _BUS_DELIVERED_MAX:
+            _bus_delivered.popitem(last=False)
     if t == "harness.turn.started":
         _turn_buffers[sid] = {"org": org, "harness": harness_id, "member": member, "rid": rid, "events": [ev]}
     elif t in ("response.completed", "response.failed", "response.incomplete"):
@@ -2777,6 +2786,7 @@ async def _write_running_card(tr: dict, *, sid: str, org: str, member: str, harn
         "title": title,
         **({"title_custom": "1"} if chosen else {}),
         "user_prompt": user_text, "status": "running",          # whole, as the person wrote it
+        "last_response_id": tr.get("last_response_id") or "",
         "trace_blob": tr.get("prefix"), "chunks": [],
         "finished_at": time.time(), "schema_version": 1,
         "credits": prior_credits, "usage": prior_usage,
@@ -16523,7 +16533,9 @@ async def harness_events(harness_id: str, request: Request):
             catchup = first_pass
             first_pass = False
             try:
-                cards = (await list_traces(org=org, limit=40, member=member, harness=harness_id)).get("sessions", [])
+                # The subscription already authenticated the caller. Keep the same scope as list_traces.
+                page = await _session_cards(org, 40, "", member, harness_id, workspace=_key_scope(principal))
+                cards = page.get("sessions", [])
             except Exception:  # noqa: BLE001
                 continue
             for c in cards:
@@ -16531,6 +16543,10 @@ async def harness_events(harness_id: str, request: Request):
                 if not sid:
                     continue
                 if sid in _turn_buffers:          # this replica runs it → in-process pub/sub covers it
+                    continue
+                if c.get("last_response_id") and _bus_delivered.get(sid) == c["last_response_id"]:
+                    # ...or ran it: it ended after these cards were read, or this replica took it over
+                    translators.pop(sid, None); cursors.pop(sid, None); started.discard(sid)
                     continue
                 terminal = status in _SESSION_TERMINAL
                 # Only tail RUNNING sessions, or ones we were ALREADY tailing that just finalized
@@ -16550,10 +16566,17 @@ async def harness_events(harness_id: str, request: Request):
                     # time-ordered and immutable once written, so fetching only keys > the last-seen
                     # key yields exactly the new events. The old line-index cursor forced a FULL
                     # re-download+rejoin of the session every 2.5s poll (O(session) per tick).
-                    if sid not in started:
-                        _put(sid, c.get("last_response_id") or "", {"type": "harness.turn.started", "user_text": c.get("user_prompt") or ""}, replay=catchup)
-                        translators[sid] = _RespTranslator(c.get("last_response_id") or sid, c.get("model") or "", None, True, time.time(), sid=sid)
-                        cursors[sid] = ""; started.add(sid)
+                    rid = c.get("last_response_id") or ""
+                    if sid not in started or (rid and translators[sid].resp_id != rid):
+                        # Trace chunks span the whole session. Start at this response even if the
+                        # previous turn finished and the next began between two polls.
+                        since = _turn_since_ms(await _resp_get(rid), for_result=False) if rid else 0
+                        if not since:
+                            continue  # retry next poll rather than replay every turn in the session
+                        cursors[sid] = f"{base}/events/{since:013d}-"
+                        _put(sid, rid, {"type": "harness.turn.started", "user_text": c.get("user_prompt") or ""}, replay=catchup)
+                        translators[sid] = _RespTranslator(rid, c.get("model") or "", None, True, time.time(), sid=sid)
+                        started.add(sid)
                     try:
                         listed = await _blob_list_all(f"{base}/events/", kb=TRACE_KB)
                         new_ids = sorted(it["file_id"] for it in listed
@@ -16588,7 +16611,7 @@ async def harness_events(harness_id: str, request: Request):
                         cursors[sid] = new_ids[-1]
                 if terminal:                       # emit the terminal event, then stop tailing this sid
                     tr = translators.get(sid)
-                    st = "failed" if status in ("failed", "error") else ("incomplete" if status in ("incomplete", "max_turns") else "completed")
+                    st = _RESP_STATUS_MAP[status]
                     if tr:
                         try:
                             for oev in tr.complete(st):
