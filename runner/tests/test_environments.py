@@ -80,6 +80,16 @@ def test_a_path_out_of_the_source_is_refused(store):
         E._check_id("../henv")
 
 
+def test_the_file_count_does_not_stop_where_the_tree_does(store, monkeypatch):
+    """The count and the size were read off the listing, so a larger project was reported as TREE_MAX entries."""
+    monkeypatch.setattr(E, "TREE_MAX", 3)
+    for i in range(4):
+        E.write_file("henv_many", f"d{i}/a.txt", b"12345")
+    assert len(E.tree("henv_many")) == 3
+    assert E.source_stat("henv_many") == {"count": 4, "bytes": 20}
+    assert E.source_stat("henv_none") == {"count": 0, "bytes": 0}
+
+
 def test_import_strips_one_wrapping_directory_and_drops_escapes_and_links(store, tmp_path):
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as zf:
@@ -106,6 +116,19 @@ def test_import_strips_one_wrapping_directory_and_drops_escapes_and_links(store,
     out = E.import_archive("henv_z", str(t), replace=True)
     assert out["written"] == 2 and out["skipped"] == 1
     assert {e["path"] for e in E.tree("henv_z") if not e["dir"]} == {"a.txt", "d/b.txt"}
+
+
+def test_a_zip_made_in_finder_is_the_project_alone(store, tmp_path):
+    """Finder puts a __MACOSX folder beside the one it packs. The project stayed one folder down, where a build looks
+    for no requirements.txt, and macOS's files came in with it."""
+    p = tmp_path / "proj.zip"
+    with zipfile.ZipFile(p, "w") as zf:
+        for name, text in (("proj/", ""), ("proj/requirements.txt", "six\n"), ("__MACOSX/proj/._requirements.txt", "mac"),
+                           ("proj/src/run.py", "print(1)\n"), ("__MACOSX/._proj", "mac")):
+            zf.writestr(name, text)
+    out = E.import_archive("henv_mac", str(p))
+    assert out["written"] == 2 and out["skipped"] == 0 and out["count"] == 2
+    assert {e["path"] for e in E.tree("henv_mac")} == {"requirements.txt", "src", "src/run.py"}
 
 
 @pytest.mark.parametrize("archive_format", ["zip", "tar"])
@@ -1279,6 +1302,18 @@ def test_a_write_waiting_on_a_snapshot_or_a_slow_import_leaves_the_runner_answer
         assert done["g"].status_code == 200
 
 
+def test_a_pip_pin_finds_its_version_whatever_zeros_it_ends_in(monkeypatch):
+    """pip installs 2.32.0 for `requests==2.32`, but the check said 2.32 was not published."""
+    releases = {v: [] for v in ("2.32.0", "2.32.3", "1.0", "10", "3.0rc1")}
+    monkeypatch.setattr(E, "_http_json", lambda url: (200, {"info": {"name": "requests", "version": "10"}, "releases": releases}))
+    for pin, want in (("2.32", "2.32.0"), ("2.32.0", "2.32.0"), ("2.32.3", "2.32.3"), ("1", "1.0"), ("1.0.0", "1.0"),
+                      ("10.0", "10"), ("3.0rc1", "3.0rc1")):
+        out = E.check_package("pip", f"requests=={pin}")
+        assert out["version"] == want and out["error"] == "", pin
+    for pin in ("2.3", "2.32.1", "3.0", "100"):
+        assert "is not published" in E.check_package("pip", f"requests=={pin}")["error"], pin
+
+
 def test_an_npm_range_is_a_name_with_no_pin(monkeypatch):
     """npm's ranges went through as exact pins, so `lodash@^4.17.0` was checked against the
     registry's exact versions and refused as "not published" though npm installs it."""
@@ -1293,6 +1328,19 @@ def test_an_npm_range_is_a_name_with_no_pin(monkeypatch):
     ranged = E.check_package("npm", "lodash@^4.17.0")
     assert ranged["exists"] is True and ranged["error"] == "" and ranged["version"] == ""
     assert "not published" in E.check_package("npm", "lodash@9.9.9")["error"]
+
+
+def test_an_npm_version_with_parts_left_out_is_a_range(monkeypatch):
+    """npm installs the newest 4.x for `lodash@4`, but the check looked for a version called "4" and said it was not
+    published."""
+    for spec in ("lodash@4", "lodash@4.17", "lodash@0"):
+        assert E.spec_parts(spec, "npm") == ("lodash", ""), spec
+    assert E.spec_parts("@types/node@22", "npm") == ("@types/node", "")
+    for spec, pin in (("lodash@4.17.21", "4.17.21"), ("lodash@next", "next"), ("lodash@4.0.0-beta", "4.0.0-beta")):
+        assert E.spec_parts(spec, "npm") == ("lodash", pin), spec
+    monkeypatch.setattr(E, "_http_json", lambda url: (200, {"dist-tags": {"latest": "4.17.21"}, "versions": {"4.17.21": {}}}))
+    out = E.check_package("npm", "lodash@4")
+    assert out["exists"] is True and out["error"] == "" and out["version"] == ""
 
 
 def test_a_pip_wildcard_pin_is_a_name_with_no_pin(monkeypatch):
