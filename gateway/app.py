@@ -65,8 +65,12 @@ import plugs_plane           # the plugs surface: the vendor tools behind the ho
 import realtime_plane        # voice calls on a harness: the provider's session mint, the tool bridge and the meter
 import call_skills           # a Realtime setup's skills in a voice call: the list, load_skill and what is left out
 import call_shell            # run_command in a voice call: one shell command in the sandbox of the call's task
-from mcp_control import MCPRegistry
+import mcp_skills
+import memory_control
+import memory_control_local
+from mcp_control import MCPRegistry, text_result
 from mcp_dispatch import dispatch as dispatch_public_mcp
+import mcp_secret_control    # the control plane's MCP secret tools (#917), on the routes below
 import mcp_harnesses         # the public MCP endpoint's read-only harness tools
 from public_artifacts import public_artifact_headers
 import browser_plane         # the browser surface: a cloud browser over CDP behind the browser plug
@@ -544,6 +548,7 @@ app = FastAPI(title="harness-gateway", docs_url=None, redoc_url=None, openapi_ur
 # Public MCP control-plane registry. Business modules register static definitions at startup;
 # request identity and workspace authorization stay on the current Request.
 _PUBLIC_MCP = MCPRegistry()
+mcp_skills.register(_PUBLIC_MCP, mcp_skills.SkillIndex.from_directory(mcp_skills.BUILTIN_ROOT))
 
 
 def _origin_from_url(value: str) -> str | None:
@@ -19332,6 +19337,37 @@ async def delete_mcp_secret_public(ref: str, request: Request) -> dict:
     return await _mcp_secret_delete(org, ref, ws=ws, scoped=scoped)
 
 
+class _McpSecretSeam:
+    """mcp_secret_control's seam on this gateway: each tool calls its route with the request it serves, so the
+    key is resolved, the workspace chosen and a reach refused exactly as on PUT and DELETE /v1/mcp-secrets/{ref}."""
+
+    def __init__(self, request: Request):
+        self.request = request
+
+    async def _answering(self, call) -> dict:
+        try:
+            return await call
+        except HTTPException as e:
+            d = e.detail
+            if isinstance(d, dict) and d.get("__uhp__"):
+                raise mcp_secret_control.Refused(str(d.get("code") or ""), str(d.get("message") or "")) from None
+            raise mcp_secret_control.Refused("error", d if isinstance(d, str) else "") from None
+
+    async def store(self, ref: str, token: str, url: str | None, env: bool) -> dict:
+        body = McpSecretBody(token=token, url=url, env=env)
+        return await self._answering(put_mcp_secret_public(ref, body, self.request))
+
+    async def delete(self, ref: str) -> dict:
+        return await self._answering(delete_mcp_secret_public(ref, self.request))
+
+
+async def _mcp_secret_tool(request: Request, name: str, arguments: dict):
+    return await mcp_secret_control.run(_McpSecretSeam(request), name, arguments)
+
+
+_PUBLIC_MCP.register_tools(mcp_secret_control.tools(), _mcp_secret_tool)
+
+
 @app.post("/v1/mcp-test")
 async def test_mcp_public(body: McpTestBody, request: Request) -> dict:
     org, p = await _pub_org_principal(request)
@@ -28542,6 +28578,14 @@ async def harness_memories(hid: str, request: Request) -> dict:
     caller = await _pub_principal(request)
     org = str(caller.get("org") or "")
     return await _harness_memories_out(hid, org, await _harness_for_route(hid, caller))
+
+
+async def _mcp_memory_tool(request: Request, name: str, arguments: dict):
+    seam = await memory_control_local.Local.from_request(request, lambda hid: harness_memories(hid, request))
+    return text_result(*await memory_control.run(seam, name, arguments))
+
+
+_PUBLIC_MCP.register_tools(memory_control.tools(), _mcp_memory_tool)
 
 
 @app.put("/v1/harnesses/{hid}/memories")
