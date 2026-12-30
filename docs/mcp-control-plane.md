@@ -97,9 +97,12 @@ can use these parameters to create a harness without attaching memory.
 servers, skills or plugins can clear them. The base cannot change. As with REST, updating
 preserves the source and memory attachment, and omitting `ask_user` preserves its value.
 
-Clients that can set HTTP headers per call can send an `Idempotency-Key` on create or an
-`If-Match` value from a REST read on update. Retrying the same create with the same key returns
-the original harness. A stale version fails with `precondition_failed` before replacement.
+Clients that can set HTTP headers per call can send `Idempotency-Key` with `harness_create`.
+Within 24 hours, retrying the same request with the same key in the same workspace returns
+the original harness. If the harness has been deleted, the retry creates a new one.
+
+For `harness_update`, send the `ETag` from a REST read in the optional `If-Match` header.
+A stale version fails with `precondition_failed` before replacement.
 
 Deleting a harness again within its 30-day retention period keeps the original deletion time.
 Sessions and responses remain. Update and delete carry both `destructiveHint` and
