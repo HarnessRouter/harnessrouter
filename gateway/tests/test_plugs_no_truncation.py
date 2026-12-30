@@ -123,8 +123,8 @@ def test_microsoft_saying_it_has_more_is_said_and_a_message_and_a_file_are_whole
 
 
 def test_vercel_reads_every_log_line_and_says_when_it_has_more_deployments(monkeypatch):
-    seen = _vendor(monkeypatch, lambda r: httpx.Response(200, json=[{"type": "stdout", "payload": {"text": f"l{i}"}}
-                                                                      for i in range(3_000)]))
+    seen = _vendor(monkeypatch, lambda r: httpx.Response(200, json={"id": "dpl_1", "projectId": "prj_1"} if "/v13/" in r.url.path else [
+        {"type": "stdout", "payload": {"text": f"l{i}"}} for i in range(3_000)]))
     out = _call("vercel", "get_deployment_logs", {"id": "dpl_1"}, VC)
     assert seen[-1].url.params["limit"] == "-1" and len(out.splitlines()) == 3_000     # Vercel's own "all of them"
     _vendor(monkeypatch, lambda r: httpx.Response(200, json={
