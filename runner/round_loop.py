@@ -298,7 +298,7 @@ async def _cancel_task(task: asyncio.Task[Any] | None) -> None:
     if task is None or task.done():
         return
     task.cancel()
-    with contextlib.suppress(asyncio.CancelledError):
+    with contextlib.suppress(asyncio.CancelledError, Exception):
         await task
 
 
@@ -458,11 +458,9 @@ class _LoopRunner:
             await self._invoke("recover_empty", force=force)
             await self._emit("recover_empty", settling, force=force)
             if force:
-                if (
-                    self.config.max_steps is not None
-                    and self._rounds_this_run() >= self.config.max_steps
-                ):
-                    return await self._stop("incomplete", "max_steps", settling)
+                budget_hit = self._check_budget_limits()
+                if budget_hit is not None:
+                    return await self._stop("incomplete", budget_hit, settling)
                 return await self._force_finish("budget", settling=settling)
             await self._save_checkpoint()
             return None
@@ -539,6 +537,9 @@ class _LoopRunner:
                         or self.cp.rounds == 0
                     ):
                         raise
+                    budget_hit = self._check_budget_limits()
+                    if budget_hit is not None:
+                        return await self._stop("incomplete", budget_hit, settling)
                     return await self._force_finish("error", str(classified), settling=settling)
 
                 self.cp.rounds += 1

@@ -569,6 +569,57 @@ async def test_recycle_resume_preserves_internal_guards_like_finish_redirect_use
     assert host2.operations() == ["call_round", "check_finish", "reject_finish"]
 
 
+async def test_cancel_wins_when_cancelled_host_raises_non_cancelled_error() -> None:
+    """If a host call raises RuntimeError while being cancelled, stop reason and checkpoint win."""
+    cancel = asyncio.Event()
+    checkpoints: list[rl.LoopCheckpoint] = []
+
+    class _RaiseOnCancelHost:
+        async def invoke(self, operation: str, args: dict[str, Any], state: dict[str, int]) -> Any:
+            if operation == "call_round":
+                return dict(TOOLS)
+            if operation == "dispatch_tools":
+                try:
+                    cancel.set()
+                    await asyncio.sleep(5)
+                except asyncio.CancelledError as exc:
+                    raise RuntimeError("subprocess already gone") from exc
+            raise AssertionError(f"unexpected operation: {operation}")
+
+    res = await rl.run_round_loop(
+        _RaiseOnCancelHost(),
+        rl.LoopConfig(exploration_budget=3, settlement_budget=1),
+        cancel_event=cancel,
+        on_checkpoint=checkpoints.append,
+    )
+    assert res.status == "cancelled"
+    assert res.reason == "cancelled"
+    assert checkpoints and checkpoints[-1].rounds == 1
+
+
+async def test_empty_recovery_exhaustion_stops_at_cost_limit_without_forced_finish() -> None:
+    """An empty round that reaches max_cost_usd must not trigger an extra forced_finish call."""
+    spent = 0.0
+
+    class _CostHost(ScriptHost):
+        async def invoke(self, operation: str, args: dict[str, Any], state: dict[str, int]) -> Any:
+            nonlocal spent
+            if operation == "call_round":
+                spent += 1.0
+            return await super().invoke(operation, args, state)
+
+    host = _CostHost([EMPTY])
+    res = await rl.run_round_loop(
+        host,
+        rl.LoopConfig(exploration_budget=3, settlement_budget=1, empty_recovery_budget=1, max_cost_usd=1.0),
+        cost_spent=lambda: spent,
+    )
+    assert res.status == "incomplete"
+    assert res.reason == "cost_limit"
+    assert spent == 1.0
+    assert "forced_finish" not in host.operations()
+
+
 @pytest.mark.parametrize(
     "bad_cp",
     [
