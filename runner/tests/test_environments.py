@@ -108,6 +108,19 @@ def test_import_strips_one_wrapping_directory_and_drops_escapes_and_links(store,
     assert {e["path"] for e in E.tree("henv_z") if not e["dir"]} == {"a.txt", "d/b.txt"}
 
 
+def test_a_zip_made_in_finder_is_the_project_alone(store, tmp_path):
+    """Finder puts a __MACOSX folder beside the one it packs. The project stayed one folder down, where a build looks
+    for no requirements.txt, and macOS's files came in with it."""
+    p = tmp_path / "proj.zip"
+    with zipfile.ZipFile(p, "w") as zf:
+        for name, text in (("proj/", ""), ("proj/requirements.txt", "six\n"), ("__MACOSX/proj/._requirements.txt", "mac"),
+                           ("proj/src/run.py", "print(1)\n"), ("__MACOSX/._proj", "mac")):
+            zf.writestr(name, text)
+    out = E.import_archive("henv_mac", str(p))
+    assert out["written"] == 2 and out["skipped"] == 0 and out["count"] == 2
+    assert {e["path"] for e in E.tree("henv_mac")} == {"requirements.txt", "src", "src/run.py"}
+
+
 @pytest.mark.parametrize("archive_format", ["zip", "tar"])
 @pytest.mark.parametrize("wrapper, directory_entry", [("", False), ("project/", False), ("project/", True)])
 def test_import_keeps_a_single_file_with_or_without_a_wrapping_directory(
