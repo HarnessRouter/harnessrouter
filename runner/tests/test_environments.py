@@ -1279,6 +1279,18 @@ def test_a_write_waiting_on_a_snapshot_or_a_slow_import_leaves_the_runner_answer
         assert done["g"].status_code == 200
 
 
+def test_a_pip_pin_finds_its_version_whatever_zeros_it_ends_in(monkeypatch):
+    """pip installs 2.32.0 for `requests==2.32`, but the check said 2.32 was not published."""
+    releases = {v: [] for v in ("2.32.0", "2.32.3", "1.0", "10", "3.0rc1")}
+    monkeypatch.setattr(E, "_http_json", lambda url: (200, {"info": {"name": "requests", "version": "10"}, "releases": releases}))
+    for pin, want in (("2.32", "2.32.0"), ("2.32.0", "2.32.0"), ("2.32.3", "2.32.3"), ("1", "1.0"), ("1.0.0", "1.0"),
+                      ("10.0", "10"), ("3.0rc1", "3.0rc1")):
+        out = E.check_package("pip", f"requests=={pin}")
+        assert out["version"] == want and out["error"] == "", pin
+    for pin in ("2.3", "2.32.1", "3.0", "100"):
+        assert "is not published" in E.check_package("pip", f"requests=={pin}")["error"], pin
+
+
 def test_an_npm_range_is_a_name_with_no_pin(monkeypatch):
     """npm's ranges went through as exact pins, so `lodash@^4.17.0` was checked against the
     registry's exact versions and refused as "not published" though npm installs it."""

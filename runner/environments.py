@@ -1163,6 +1163,17 @@ def apt_range(spec: str) -> bool:
     return any(op in spec for op in _RANGE_OPS)
 
 
+def _pip_release(pin: str, versions: set[str]) -> str:
+    """The published version a pip pin means, or "". Zeros at the end don't count (PEP 440): `requests==2.32` installs
+    2.32.0, and PyPI may list either form."""
+    if pin in versions:
+        return pin
+
+    def short(v: str) -> str:
+        return re.sub(r"(?:\.0+)+$", "", v) if re.fullmatch(r"\d+(?:\.\d+)*", v) else v
+    return next((v for v in sorted(versions) if short(v) == short(pin)), "")
+
+
 def _http_json(url: str) -> tuple[int, dict]:
     req = urllib.request.Request(url, headers={"User-Agent": "harnessrouter-environments/1", "Accept": "application/json"})
     try:
@@ -1234,6 +1245,8 @@ def check_package(manager: str, spec: str) -> dict:
             # An unknown tag keeps the error below; only an exact version is looked up.
             if pin in dist_tags:
                 out["version"] = str(dist_tags[pin])
+            elif manager == "pip" and (published := _pip_release(pin, versions)):
+                out["version"] = published
             elif pin in versions:
                 out["version"] = pin
             else:
