@@ -3,6 +3,7 @@ import asyncio
 import json
 import os
 import pathlib
+import subprocess
 import sys
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -71,7 +72,8 @@ class Endpoint(BaseHTTPRequestHandler):
                 self.send_error(400)
                 return
             body = {"jsonrpc": "2.0", "id": data["id"], "result": result}
-        elif self.path == "/v1/chat/completions" and self.headers.get("Authorization") == "Bearer placeholder":
+        elif self.path == "/v1/chat/completions" and self.headers.get("Authorization") == (
+                "Bearer " + getattr(self.server, "expected_token", "placeholder")):
             self.server.requests.append(data)
             if not self.server.steps:
                 self.send_error(400)
@@ -124,6 +126,124 @@ def turn(endpoint, tmp_path, prompt, history=(), **kwargs):
         relay_token="placeholder", history=history, emit=events.append))
     assert "placeholder" not in json.dumps([events, messages, result])
     return result, messages
+
+
+def test_interrupted_save_keeps_previous_messages(tmp_path, monkeypatch):
+    import tradingagents_backend as backend
+
+    original = [{"role": "user", "text": "Research DEMO"}]
+    backend.save_history(tmp_path, "abc", original)
+    path = backend.history_path(tmp_path, "abc")
+
+    def interrupted(src, dst):
+        raise OSError("write interrupted")
+
+    monkeypatch.setattr(pathlib.Path, "replace", interrupted)
+    with pytest.raises(OSError, match="interrupted"):
+        backend.save_history(tmp_path, "abc", [{"role": "user", "text": "new"}])
+    assert backend.load_history(tmp_path, "abc") == original
+    assert list(path.parent.iterdir()) == [path]
+
+
+def test_rejects_invalid_jobs_before_creating_a_route(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from fastapi import HTTPException
+
+    import tradingagents_backend as backend
+
+    monkeypatch.setattr(backend, "BUNDLE", str(tmp_path / "missing.cjs"))
+    auth = SimpleNamespace(api_key="connection-key", base_url="https://example.invalid/v1")
+    for provider, model, sid, status in [("unsupported", "a", "", 400), ("openai-api", "", "", 400),
+                                         ("openai-api", "a", "../x", 400), ("openai-api", "a", "", 503)]:
+        with pytest.raises(HTTPException) as error:
+            backend.build(provider, auth, model, "task", tmp_path, {}, relay=None, driver_cmd=None,
+                          resume_session_id=sid)
+        assert error.value.status_code == status
+
+
+def _launch(endpoint, cwd, prompt, model, sid=None, *, relay=None, driver_cmd=None):
+    from types import SimpleNamespace
+
+    import tradingagents_backend as backend
+
+    def command(python, script, job, env):
+        env["HR_DRIVER_JOB"] = json.dumps(job)
+        return [python, script]
+
+    env = {}
+    auth = SimpleNamespace(api_key="connection-key", base_url=endpoint.url + "/v1")
+    cmd = backend.build(
+        "openai-api", auth, model, prompt, str(cwd), env, driver_cmd=driver_cmd or command,
+        relay=relay or (lambda base, key: (base, "placeholder")), resume_session_id=sid,
+        input_requests=True, agent_doc="Use the supplied data.", timeout_seconds=15,
+        mcp_servers=[{"name": "market", "url": endpoint.url + "/mcp", "disabledTools": ["disabled"],
+                      "headers": {"Authorization": "private-header"}}])
+    assert cmd == [sys.executable, backend.DRIVER]
+    assert "connection-key" not in json.dumps(env) and "private-header" not in json.dumps(env)
+    proc = subprocess.run(cmd, cwd=cwd, env={**os.environ, **env}, capture_output=True, timeout=25)
+    events = [json.loads(line) for line in proc.stdout.splitlines()]
+    assert events and events[-1]["type"] == "result", proc.stderr
+    assert proc.returncode == int(events[-1]["is_error"])
+    assert b"placeholder" not in proc.stdout
+    return events, env
+
+
+def test_driver_resumes_a_question_across_processes(endpoint, tmp_path):
+    import tradingagents_backend as backend
+
+    endpoint.steps = [[("ask_user", {"kind": "free_text", "prompt": "Compare with whom?"})]]
+    first, _ = _launch(endpoint, tmp_path, "Research DEMO", "first")
+    sid = first[0]["session_id"]
+    assert first[-1]["reason"] == "input_required" and first[-1]["session_id"] == sid
+    assert backend.session_present(tmp_path, [], sid)
+    assert not backend.session_present(tmp_path / "elsewhere", [], sid)
+    endpoint.steps = [[("mcp__market__lookup", {})], "Comparison saved."]
+    second, _ = _launch(endpoint, tmp_path, "OTHER", "second", sid)
+    assert second[-1]["subtype"] == "success" and second[-1]["session_id"] == sid
+    assert endpoint.calls == ["lookup"]
+    request = endpoint.requests[1]
+    assert request["model"] == "second"
+    assert "Use the supplied data." in request["messages"][0]["content"]
+    assert "Research DEMO" in json.dumps(request["messages"])
+    assert request["messages"][-1]["content"] == "OTHER"
+    assert all(t["function"]["name"] != "mcp__market__disabled" for t in request["tools"])
+    path = backend.history_path(tmp_path, sid)
+    before = path.read_bytes()
+    assert b"placeholder" not in before and b"Comparison saved." in before
+    failed, _ = _launch(endpoint, tmp_path, "Retry", "second", sid)
+    assert failed[-1]["is_error"]
+    assert path.read_bytes() == before
+
+
+def test_invalid_history_never_starts_a_turn(endpoint, tmp_path):
+    import tradingagents_backend as backend
+
+    assert not backend.session_present(tmp_path, [], "../escape")
+    path = backend.history_path(tmp_path, "broken")
+    path.parent.mkdir(parents=True)
+    path.write_text("{")
+    assert not backend.session_present(tmp_path, [], "broken")
+    events, _ = _launch(endpoint, tmp_path, "Private prompt", "first", "broken")
+    assert events[-1]["is_error"] and "Private prompt" not in json.dumps(events)
+    assert path.read_text() == "{" and not endpoint.requests
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="the runner uses Linux session UIDs")
+def test_registered_driver_uses_the_turn_relay(endpoint, tmp_path):
+    import server as rs
+
+    spec = rs.BACKENDS["tradingagents"]
+    assert spec["normalize"] is rs._claude_passthrough
+    assert "tradingagents" in rs._ASK_BUILTIN and "tradingagents" in rs._GENERIC_STEP_BUDGET
+    assert rs._compose_agent_doc(str(tmp_path), "tradingagents", "Instructions", []) == ""
+    endpoint.steps = ["Done."]
+    endpoint.expected_token = "connection-key"
+    events, env = _launch(endpoint, tmp_path, "Research DEMO", "first", driver_cmd=rs._driver_cmd,
+                          relay=lambda base, key: rs._hermes_relay_route(base, key, chat_cache=True))
+    assert events[-1]["result"] == "Done."
+    assert rs._relay_usage(env)["input_tokens"] == 7
+    assert rs._resume_lost("tradingagents", [], events[-1]["session_id"], str(tmp_path)) is None
 
 
 def test_question_then_follow_up_in_new_process(endpoint, tmp_path):

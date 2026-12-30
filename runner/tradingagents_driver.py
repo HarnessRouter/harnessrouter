@@ -7,10 +7,13 @@ import json
 import os
 import pathlib
 import shutil
+import signal
 import time
+import uuid
 from dataclasses import dataclass
 
 import ask_user_mcp
+import tradingagents_backend as backend
 import vimax_skills
 import vimax_tools
 
@@ -165,3 +168,49 @@ async def run_turn(job, *, bundle, relay_base, relay_token, history=(), emit):
     else:
         out.update(subtype="error", is_error=True, reason="provider_error", result="TradingAgents turn failed.")
     return out, msg["messages"]
+
+
+def _emit(event):
+    print(json.dumps(event, allow_nan=False), flush=True)
+
+
+async def _turn(job, token):
+    sid = job.get("resume_session_id")
+    history = backend.load_history(job["cwd"], sid) if sid else []
+    sid = sid or uuid.uuid4().hex
+    _emit({"type": "system", "subtype": "init", "session_id": sid, "model": job["model"]})
+    loop = asyncio.get_running_loop()
+    if os.name == "posix":
+        loop.add_signal_handler(signal.SIGTERM, asyncio.current_task().cancel)
+    try:
+        result, messages = await run_turn(job, bundle=job["bundle"], relay_base=job["relay_base"],
+                                          relay_token=token, history=history, emit=_emit)
+    except (asyncio.CancelledError, asyncio.TimeoutError) as exc:
+        reason = "cancelled" if isinstance(exc, asyncio.CancelledError) else "timeout"
+        return {"type": "result", "session_id": sid, "subtype": "incomplete",
+                "reason": reason, "result": "", "is_error": False, "usage": {}}
+    finally:
+        if os.name == "posix":
+            loop.remove_signal_handler(signal.SIGTERM)
+    if result["subtype"] == "success" or result.get("reason") == "input_required":
+        backend.save_history(job["cwd"], sid, messages)
+    if result["subtype"] == "success" and result["result"]:
+        _emit({"type": "assistant", "message": {"content": [{"type": "text", "text": result["result"]}]}})
+    return {**result, "session_id": sid}
+
+
+def main():
+    try:
+        job = json.loads(os.environ.pop("HR_DRIVER_JOB"))
+        token = os.environ.pop("HR_TRADINGAGENTS_TOKEN")
+        result = asyncio.run(_turn(job, token))
+    except Exception as exc:
+        # An SDK exception may include request headers or the prompt.
+        result = {"type": "result", "subtype": "error", "is_error": True, "usage": {},
+                  "reason": "harness_error", "result": f"TradingAgents turn failed ({type(exc).__name__})."}
+    _emit(result)
+    return int(result["is_error"])
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
