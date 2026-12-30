@@ -109,7 +109,7 @@ class Vendor:
                 assert body["gitSource"] == {"type": "github", "repoId": 42, "ref": "main"}
                 return httpx.Response(200, json={"id": "dpl_1", "url": "site-abc.vercel.app", "readyState": "QUEUED"})
             if path == "/v13/deployments/dpl_1":
-                return httpx.Response(200, json={"id": "dpl_1", "url": "site-abc.vercel.app", "readyState": "READY",
+                return httpx.Response(200, json={"id": "dpl_1", "projectId": "prj_1", "url": "site-abc.vercel.app", "readyState": "READY",
                                                  "target": getattr(self, "target", "production")})
             return httpx.Response(404, json={"error": {"message": f"no mock for {path}"}})
         if host == "acme.insforge.app":
