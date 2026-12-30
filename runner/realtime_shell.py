@@ -242,7 +242,8 @@ def _signal_group(pgid: int, sig: int) -> None:
 
 
 def _kill_group(pgid: int) -> None:
-    """SIGKILL the whole process group and keep at it until no live member remains."""
+    """SIGKILL the whole process group, again while /proc shows a member still running, for at most DRAIN_S. Once where
+    there is no /proc (macOS, for development)."""
     deadline = time.monotonic() + DRAIN_S
     while True:
         _signal_group(pgid, signal.SIGKILL)
@@ -257,12 +258,12 @@ def _kill_group(pgid: int) -> None:
             if not member.isdigit():
                 continue
             try:
-                with open(f"/proc/{member}/stat") as f:
-                    fields = f.read().rsplit(")", 1)[1].split()
-                if fields[0] != "Z" and int(fields[2]) == pgid:
+                with open(f"/proc/{member}/stat", "rb") as f:     # bytes: a process's name need not be UTF-8
+                    fields = f.read().rsplit(b")", 1)[1].split()
+                if fields[0] != b"Z" and int(fields[2]) == pgid:
                     running = True
                     break
-            except (FileNotFoundError, ProcessLookupError, PermissionError, IndexError, ValueError, OSError):
+            except (OSError, IndexError, ValueError):             # gone since the listing, or not readable
                 pass
         if not running or time.monotonic() >= deadline:
             return
@@ -324,8 +325,8 @@ def run(command: str, *, cwd: str, env: dict, timeout_s: float, stop: threading.
             if ended_at is not None and (not open_fds or time.monotonic() - ended_at >= DRAIN_S):
                 break
     finally:
-        # Always repeat cleanup: an exception or a leader-exit race must not leave a child behind.
-        _kill_group(proc.pid)
+        if ended_at is None:                   # an exception on the way: nothing is left running
+            _kill_group(proc.pid)
         code = proc.wait()
         for f in (proc.stdout, proc.stderr):
             try:
