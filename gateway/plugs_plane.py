@@ -433,7 +433,8 @@ def _item_out(d: dict) -> dict:
     if isinstance(d.get("file"), dict):
         out["mimeType"] = d["file"].get("mimeType")
     if isinstance(d.get("parentReference"), dict) and d["parentReference"].get("path"):
-        out["folder"] = str(d["parentReference"]["path"]).split("root:", 1)[-1] or "/"
+        # percent-encoded by Microsoft; the files tools take a path as it is written
+        out["folder"] = unquote(str(d["parentReference"]["path"]).split("root:", 1)[-1]) or "/"
     return out
 
 
