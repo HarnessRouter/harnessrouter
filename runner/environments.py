@@ -572,6 +572,12 @@ def _strip_common_root(names: list[str]) -> str:
     return ""
 
 
+def _mac_extra(name: str) -> bool:
+    """macOS's own data in a zip made in Finder: a __MACOSX folder beside the project, with a ._ file for each of its
+    files. Not the project's, and beside its one folder it kept that folder from being stripped."""
+    return name.replace("\\", "/").split("/", 1)[0] == "__MACOSX"
+
+
 def _member_ok(name: str) -> str | None:
     """The relative path a member may land at, or None for one that must not land at all."""
     n = name.replace("\\", "/")
@@ -625,9 +631,9 @@ def _extract_archive(data_path: str, dst: pathlib.Path) -> tuple[int, int]:
         with zipfile.ZipFile(data_path) as zf:
             if len(zf.infolist()) > ARCHIVE_MAX_MEMBERS:
                 raise _too_many_members()
-            names = [i.filename for i in zf.infolist()]
-            root = _strip_common_root(names)
-            for info in zf.infolist():
+            infos = [i for i in zf.infolist() if not _mac_extra(i.filename)]
+            root = _strip_common_root([i.filename for i in infos])
+            for info in infos:
                 rel = _member_ok(info.filename)
                 if rel is None or (root and not (rel + "/").startswith(root)):
                     skipped += 1
