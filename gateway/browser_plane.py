@@ -667,6 +667,9 @@ def find(name: str) -> dict | None:
 _SNAPSHOT_JS = """
 (max) => {
   const out = []; let n = 0;
+  // A ref belongs to the last snapshot only. One left on an element that is hidden by now would stand on two
+  // elements, and a click on it takes the first of them in the page.
+  for (const el of document.querySelectorAll('[data-hr-ref]')) el.removeAttribute('data-hr-ref');
   const seen = new Set();
   // Visible to a person: laid out, not hidden, and at least 8 px each way. Sites keep tiny proxy
   // controls (DuckDuckGo's 4 x 4 search input beside the field people see); an agent that types
