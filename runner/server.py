@@ -5939,6 +5939,8 @@ def _sanitize_codex_rollout(rollouts: list[str], *, content_only: bool = True) -
 
         out = [line for line, _ in parsed]
         if out != lines:
+            if out[-1]:
+                out.append("")   # an interrupted write left no line feed: codex appends, and its record starts a line
             pathlib.Path(path).write_text("\n".join(out))
 
     return counts

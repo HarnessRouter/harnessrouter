@@ -117,6 +117,15 @@ def test_a_unicode_line_separator_in_the_conversation_does_not_cut_its_record(tm
     assert counts["deref"] == 1
 
 
+def test_a_record_cut_off_at_the_end_is_kept_on_its_own_line(tmp_path):
+    """codex appends to the file, so what an interrupted write left must not swallow its next record."""
+    said = {"type": "response_item", "payload": {"type": "message", "id": "msg_1", "role": "assistant", "content": []}}
+    f = tmp_path / "rollout.jsonl"
+    f.write_text(json.dumps(said) + "\n" + '{"type": "event_msg", "payl', encoding="utf-8")
+    rn._sanitize_codex_rollout([str(f)], content_only=True)
+    assert f.read_text(encoding="utf-8").split("\n")[1:] == ['{"type": "event_msg", "payl', ""]
+
+
 def test_sanitise_is_idempotent(tmp_path):
     f = _load("codex_rollout_healthy.jsonl", tmp_path)
     rn._sanitize_codex_rollout([str(f)], content_only=True)
