@@ -167,6 +167,21 @@ def test_read_file_never_cuts_below_one_character(graph):
             assert out["truncated"] == truncated
 
 
+@pytest.mark.parametrize("data", [
+    "név\tár\r\n".encode("utf-8"), "név\tár\r\n".encode("utf-8-sig"),
+    b"\xff\xfe" + "név\tár\r\n".encode("utf-16-le"), b"\xfe\xff" + "név\tár\r\n".encode("utf-16-be")])
+def test_a_text_file_saved_on_windows_reads_as_its_text(monkeypatch, data):
+    def handle(r):
+        if r.url.host == "login.microsoftonline.com":
+            return httpx.Response(200, json={"access_token": "tok", "expires_in": 3600})
+        if r.url.path.endswith(":/content"):
+            return httpx.Response(200, content=data)
+        return httpx.Response(200, json={"name": "prices.txt", "file": {"mimeType": "text/plain"}})
+    monkeypatch.setattr(plugs_plane, "transport", httpx.MockTransport(handle))
+    plugs_plane._m365_tokens.clear()
+    assert json.loads(_call("read_file", {"path": "prices.txt"}, ADA, DELEGATED))["content"] == "név\tár\r\n"
+
+
 def test_an_events_times_name_their_zone(monkeypatch):
     # Microsoft answers UTC in a dateTime with no offset: without the zone, 09:00 reads as the person's own 09:00
     def handle(r):
