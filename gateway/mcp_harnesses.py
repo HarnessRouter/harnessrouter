@@ -1,9 +1,7 @@
-"""The read-only harness tools of the public MCP endpoint (#916): list, get, and the models one can run.
+"""Harness tools of the public MCP endpoint (#916).
 
-The reads are the gateway's own, handed in by app.py, which are what the REST routes answer from. What they answer is
-not passed on whole: a REST harness carries what its owner wrote on it, environment values and server addresses
-included, and a tool's result goes into a model's context, where #906 lets no secret go. So each answer is built from
-the fields named here, and a field added to REST stays out until it is named here too.
+The tools share REST's functions. A harness can carry secrets, and tool results enter a model's context.
+Each result includes only named fields so a field added to REST stays out until explicitly selected here.
 """
 from __future__ import annotations
 
@@ -14,6 +12,7 @@ from collections.abc import Awaitable, Callable
 from backing import SecretsNotConfigured
 from fastapi import HTTPException, Request
 from mcp_control import CallToolResult, MCPRegistry, text_result
+from pydantic import BaseModel, ValidationError
 
 # As REST names them. `systemPrompt`, `env`, `source`, `member`, `notLoaded` and the memory's reason are free text or
 # values, so they are left out or told only by name or presence (_harness).
@@ -31,7 +30,7 @@ _NO_INPUT = {"type": "object", "additionalProperties": False}
 _BY_ID = {"type": "object", "additionalProperties": False, "required": ["harness_id"], "properties": {
     "harness_id": {"type": "string", "maxLength": 37, "pattern": "^chrn_[0-9a-f]{32}$",
                    "description": "The harness's id, as harness_list gives it (chrn_...)."}}}
-_DEFINITIONS = [
+_READS = [
     {"name": "harness_list", "inputSchema": _NO_INPUT, "annotations": {"readOnlyHint": True},
      "description": "List the harnesses this API key can see, newest first, with each one's id, base, default model "
                     "and what it is set up with. Credentials, environment values and the system prompt are not included."},
@@ -41,6 +40,29 @@ _DEFINITIONS = [
     {"name": "harness_list_models", "inputSchema": _BY_ID, "annotations": {"readOnlyHint": True},
      "description": "List the models of one harness: which of them can run now, its default and its fallback."},
 ]
+
+
+def _writes(model: type[BaseModel]) -> list[dict]:
+    """Use the public request model's canonical field names. The id is a path parameter on PUT."""
+    create = {**model.model_json_schema(by_alias=False), "additionalProperties": False}
+    update = {**create, "required": ["harness_id", *create["required"]],
+              "properties": {**_BY_ID["properties"], **create["properties"]}}
+    return [
+        {"name": "harness_create", "inputSchema": create,
+         "annotations": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": False},
+         "description": "Create a harness in the caller's workspace. Supply name and base. Returns the new id "
+                        "and configuration with secrets, environment values and the system prompt omitted."},
+        {"name": "harness_update", "inputSchema": update,
+         "annotations": {"readOnlyHint": False, "destructiveHint": True, "idempotentHint": True},
+         "description": "Replace a harness configuration by id. Supply name, the same base and the complete desired "
+                        "settings. Omitted prompts, environment variables, servers, skills and plugins can be cleared. "
+                        "Use your original configuration, since harness_get omits sensitive fields. "
+                        "An update leaves memory and source unchanged."},
+        {"name": "harness_delete", "inputSchema": _BY_ID,
+         "annotations": {"readOnlyHint": False, "destructiveHint": True, "idempotentHint": True},
+         "description": "Delete a harness by id. The harness is kept for 30 days for restoration. "
+                        "Existing sessions and responses remain."},
+    ]
 
 
 def _pick(source: dict, fields: tuple[str, ...]) -> dict:
@@ -105,9 +127,29 @@ def _refusal(exc: HTTPException) -> CallToolResult | None:
     return _result({"error": _pick(said, ("type", "code", "message", "param"))}, True)
 
 
+def _write_refusal(exc: HTTPException, model: type[BaseModel]) -> CallToolResult | None:
+    """Write errors may quote submitted values or upstream details. Only return known field names."""
+    said = exc.detail
+    if not isinstance(said, dict) or not said.get("__uhp__"):
+        if 400 <= exc.status_code < 500:
+            return text_result("The gateway refused the harness configuration.", True)
+        return None
+    # These errors have fixed messages. Other UHP messages can contain the rejected value.
+    if said["code"] in ("harness_not_found", "harness_mismatch", "precondition_failed", "idempotency_key_reused"):
+        return _refusal(exc)
+    param = said.get("param")
+    return _result({"error": {**_pick(said, ("type", "code")), "message": "The gateway refused the harness write.",
+                              "param": param if param in model.model_fields else None}}, True)
+
+
 def register(registry: MCPRegistry, *, listed: Callable[[dict], Awaitable[dict]],
-             one: Callable[[dict, str], Awaitable[dict]], models: Callable[[dict, str], Awaitable[dict]]) -> None:
-    """Add the tools. Each read takes the caller first, which is the request's own and is never kept."""
+             one: Callable[[dict, str], Awaitable[dict]], models: Callable[[dict, str], Awaitable[dict]],
+             body_model: type[BaseModel], create: Callable[[BaseModel, Request], Awaitable[dict]],
+             update: Callable[[str, BaseModel, Request], Awaitable[dict]],
+             delete: Callable[[str, Request], Awaitable[dict]]) -> None:
+    """The public write handlers use the same request-scoped caller as the reads."""
+    writes = _writes(body_model)
+    write_names = {tool["name"] for tool in writes}
 
     async def handle(request: Request, name: str, arguments: dict) -> CallToolResult:
         caller = request.state.hr_principal
@@ -116,9 +158,22 @@ def register(registry: MCPRegistry, *, listed: Callable[[dict], Awaitable[dict]]
                 return _result({"harnesses": [_harness(h) for h in (await listed(caller))["harnesses"]]})
             if name == "harness_get":
                 return _result(_harness(await one(caller, arguments["harness_id"])))
-            return _result(_models(await models(caller, arguments["harness_id"])))
+            if name == "harness_list_models":
+                return _result(_models(await models(caller, arguments["harness_id"])))
+            if name == "harness_delete":
+                removed = await delete(arguments["harness_id"], request)
+                return _result(_pick(removed, ("id", "deleted", "memory_kept")))
+            try:
+                body = body_model.model_validate({k: v for k, v in arguments.items() if k != "harness_id"})
+            except ValidationError:
+                return text_result("Invalid harness configuration. Check the input schema.", True)
+            if name == "harness_create":
+                return _result(_harness(await create(body, request)))
+            if name == "harness_update":
+                return _result(_harness(await update(arguments["harness_id"], body, request)))
+            raise ValueError("Unknown harness tool")
         except HTTPException as exc:
-            refusal = _refusal(exc)
+            refusal = _write_refusal(exc, body_model) if name in write_names else _refusal(exc)
             if refusal is None:
                 raise
             return refusal
@@ -127,4 +182,4 @@ def register(registry: MCPRegistry, *, listed: Callable[[dict], Awaitable[dict]]
                                       "message": "A stored credential this needs could not be opened. The server's "
                                                  "operator has to check HR_SECRET_KEY."}}, True)
 
-    registry.register_tools(_DEFINITIONS, handle)
+    registry.register_tools([*_READS, *writes], handle)

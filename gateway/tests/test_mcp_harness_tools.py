@@ -1,4 +1,4 @@
-"""The read-only harness tools of the public MCP endpoint (#916): harness_list, harness_get, harness_list_models.
+"""Harness reads and writes through the public MCP endpoint (#916).
 
 Every call goes through POST /v1/mcp and the registry the gateway serves, never a stand-in, so a tool that is not
 registered fails here. Keys are fake, records live in the test's local store and no model or provider is called."""
@@ -447,3 +447,163 @@ def test_an_earlier_record_is_moved_to_the_secret_store_on_an_mcp_read_too(clien
     ok(client, "harness_get", {"harness_id": world.a})
     stored = json.loads(asyncio.run(gw._vertex_get(world.a))["mcp_servers"])
     assert stored[0]["auth"].startswith("vault:") and stored[0]["headers"]["X-Api"].startswith("vault:")
+
+
+# ── writes through the same public routes ─────────────────────────────────────────────────────
+
+_CREATE = {"name": "Writer", "base": "codex", "memory": "none"}
+_WRITES = ("harness_create", "harness_update", "harness_delete")
+
+
+@pytest.mark.parametrize("version", [MODERN, LEGACY])
+def test_write_schemas_and_annotations(client, version):
+    tools = {t["name"]: t for t in client.post("/v1/mcp", **rpc("tools/list", version=version)).json()["result"]["tools"]}
+    fields = gw.HarnessBody.model_json_schema(by_alias=False)["properties"]
+    for name in _WRITES:
+        schema, hints = tools[name]["inputSchema"], tools[name]["annotations"]
+        assert hints["readOnlyHint"] is False
+        assert hints["destructiveHint"] is (name != "harness_create")
+        assert hints["idempotentHint"] is (name != "harness_create")
+        assert schema["additionalProperties"] is False
+        expected = {} if name == "harness_delete" else dict(fields)
+        required = set() if name == "harness_delete" else {"name", "base"}
+        if name != "harness_create":
+            expected.update(tools["harness_get"]["inputSchema"]["properties"])
+            required.add("harness_id")
+        assert schema["properties"] == expected
+        assert set(schema["required"]) == required
+
+
+@pytest.mark.parametrize("version", [MODERN, LEGACY])
+def test_write_lifecycle_and_rest_visibility(client, world, version):
+    made = ok(client, "harness_create", {**_CREATE, "ask_user": False, "system_prompt": "Keep it short."}, version=version)
+    hid = made["id"]
+    assert made["workspace"] == "space.a" and made["hasSystemPrompt"] and not made["askUser"]
+    assert hid in [h["id"] for h in ok(client, "harness_list", version=version)["harnesses"]]
+    assert rest(client, f"/v1/harnesses/{hid}", key="b").status_code == 404
+    assert rest(client, f"/v1/harnesses/{hid}").json()["systemPrompt"] == "Keep it short."
+
+    # PUT replaces the prompt but keeps ask_user when omitted, even when it was explicitly false.
+    updated = ok(client, "harness_update", {"harness_id": hid, "name": "Edited", "base": "codex",
+                                             "max_step": 8}, version=version)
+    assert updated["id"] == hid and updated["name"] == "Edited" and updated["maxStep"] == 8
+    assert not updated["hasSystemPrompt"] and not updated["askUser"]
+    assert rest(client, f"/v1/harnesses/{hid}").json()["name"] == "Edited"
+    assert ok(client, "harness_get", {"harness_id": hid}, version=version) == updated
+
+    for _ in range(2):
+        assert ok(client, "harness_delete", {"harness_id": hid}, version=version) == {"id": hid, "deleted": True}
+    assert rest(client, f"/v1/harnesses/{hid}").status_code == 404
+    assert refused(client, "harness_update", {**_CREATE, "harness_id": hid})["code"] == "harness_not_found"
+
+
+@pytest.mark.parametrize("tool", ["harness_update", "harness_delete"])
+def test_write_outside_the_callers_reach_changes_nothing(client, world, tool):
+    for hid in (world.b, world.foreign, _hid()):
+        args = {"harness_id": hid}
+        if tool == "harness_update":
+            args.update(_CREATE)
+        assert refused(client, tool, args) == refused(client, "harness_get", {"harness_id": hid})
+    assert rest(client, f"/v1/harnesses/{world.b}", "b").json()["name"] == "B"
+    assert rest(client, f"/v1/harnesses/{world.foreign}", "foreign").json()["name"] == "Theirs"
+
+
+@pytest.mark.parametrize("tool", _WRITES)
+def test_writes_resolve_one_caller_and_reject_calibration(client, world, monkeypatch, tool):
+    args = {} if tool == "harness_delete" else dict(_CREATE)
+    if tool != "harness_create":
+        args["harness_id"] = world.a
+    calibration = gw._mint_calibration_token("hsess_x", world.org, world.a, 600)
+    for key, status in (("nobody", 401), (calibration, 403)):
+        assert client.post("/v1/mcp", **rpc("tools/call", {"name": tool, "arguments": args}, key=key)).status_code == status
+    seen, real = [], gw._principal
+
+    async def counted(request):
+        seen.append(request.url.path)
+        return await real(request)
+    monkeypatch.setattr(gw, "_principal", counted)
+    ok(client, tool, args)
+    assert seen == ["/v1/mcp"]
+
+
+@pytest.mark.parametrize("tool, args", [
+    ("harness_create", {"name": "missing base"}),
+    ("harness_create", {**_CREATE, "workspace": "space.b"}),
+    ("harness_create", {**_CREATE, "env": LEAK}),
+    ("harness_update", _CREATE),
+    ("harness_update", {**_CREATE, "harness_id": _hid() + "\n"}),
+    ("harness_delete", {"harness_id": _hid(), "org": LEAK}),
+])
+def test_invalid_writes_are_rejected_before_storage(client, monkeypatch, tool, args):
+    async def no_write(*a, **kw):
+        pytest.fail("invalid arguments reached storage")
+    monkeypatch.setattr(gw, "_vg_upsert", no_write)
+    r = call(client, tool, args)
+    assert r.json()["result"]["isError"] and LEAK not in r.text
+
+
+@pytest.mark.parametrize("tool", ["harness_create", "harness_update"])
+def test_write_results_and_refusals_do_not_echo_secrets(client, world, caplog, capsys, tool):
+    body = {**_CREATE, "system_prompt": LEAK, "env": {"API_TOKEN": LEAK},
+            "mcp_servers": [{"name": "crm", "url": "https://crm.example/mcp", "auth": LEAK}],
+            "skills": [{"name": "notes", "content": LEAK}]}
+    if tool == "harness_update":
+        body["harness_id"] = world.a
+    result = ok(client, tool, body)
+    assert result["envNames"] == ["API_TOKEN"] and result["hasSystemPrompt"]
+    assert result["mcpServers"] == [{"name": "crm", "enabled": True, "transport": "http"}]
+    assert result["skills"] == [{"name": "notes", "enabled": True}]
+    assert LEAK not in json.dumps(result)
+    assert rest(client, f"/v1/harnesses/{result['id']}").json()["env"]["API_TOKEN"] == LEAK
+    error = refused(client, tool, {**body, "env": {f"invalid key {LEAK}": "x"}})
+    assert error["code"] == "invalid_env_name" and LEAK not in json.dumps(error)
+    out, err = capsys.readouterr()
+    assert LEAK not in out + err + caplog.text
+
+
+def test_create_retries_share_rest_idempotency_and_workspace(client):
+    key = uuid.uuid4().hex
+    headers = {"Authorization": "Bearer a", "Idempotency-Key": key}
+    made = client.post("/v1/harnesses", headers=headers, json=_CREATE).json()
+
+    def create(body, key):
+        req = rpc("tools/call", {"name": "harness_create", "arguments": body})
+        req["headers"].update({"Idempotency-Key": key, "X-Harness-Workspace": "space.b"})
+        return client.post("/v1/mcp", **req).json()["result"]["structuredContent"]
+
+    assert create(_CREATE, key)["id"] == made["id"]
+    assert create({**_CREATE, "name": "Different"}, key)["error"]["code"] == "idempotency_key_reused"
+    second = create(_CREATE, uuid.uuid4().hex)
+    assert second["workspace"] == "space.a" and second["id"] != made["id"]
+    assert names(client, "a").count("Writer") == 2 and "Writer" not in names(client, "b")
+
+
+def test_update_respects_if_match_and_immutable_base(client, world):
+    path = f"/v1/harnesses/{world.a}"
+    tag = rest(client, path).headers["etag"]
+    body = {**_CREATE, "harness_id": world.a}
+
+    def update(name):
+        req = rpc("tools/call", {"name": "harness_update", "arguments": {**body, "name": name}})
+        req["headers"]["If-Match"] = tag
+        return client.post("/v1/mcp", **req).json()["result"]["structuredContent"]
+
+    assert update("First")["name"] == "First"
+    assert update("Stale")["error"]["code"] == "precondition_failed"
+    assert refused(client, "harness_update", {**body, "base": "hermes"})["code"] == "harness_mismatch"
+    assert rest(client, path).json()["name"] == "First"
+
+
+def test_a_plain_skill_refusal_returns_no_input(client):
+    # The REST error embeds the supplied skill name when there is no skill payload.
+    r = call(client, "harness_create", {**_CREATE, "skills": [{"name": LEAK}]})
+    assert r.json()["result"]["isError"] and LEAK not in r.text
+    assert "Writer" not in names(client, "a")
+
+
+def test_delete_only_returns_the_retention_notice(client, world, monkeypatch):
+    async def keep(*args):
+        return {"memory_kept": "kept for 30 days", "future_field": LEAK}
+    monkeypatch.setattr(gw, "_harness_memory_kept", keep)
+    result = ok(client, "harness_delete", {"harness_id": world.a})
+    assert result == {"id": world.a, "deleted": True, "memory_kept": "kept for 30 days"}
