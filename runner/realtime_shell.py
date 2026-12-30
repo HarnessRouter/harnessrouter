@@ -241,6 +241,34 @@ def _signal_group(pgid: int, sig: int) -> None:
         pass
 
 
+def _kill_group(pgid: int) -> None:
+    """SIGKILL the whole process group and keep at it until no live member remains."""
+    deadline = time.monotonic() + DRAIN_S
+    while True:
+        _signal_group(pgid, signal.SIGKILL)
+        if not os.path.isdir("/proc"):
+            return
+        running = False
+        try:
+            members = os.listdir("/proc")
+        except OSError:
+            members = ()
+        for member in members:
+            if not member.isdigit():
+                continue
+            try:
+                with open(f"/proc/{member}/stat") as f:
+                    fields = f.read().rsplit(")", 1)[1].split()
+                if fields[0] != "Z" and int(fields[2]) == pgid:
+                    running = True
+                    break
+            except (FileNotFoundError, ProcessLookupError, PermissionError, IndexError, ValueError, OSError):
+                pass
+        if not running or time.monotonic() >= deadline:
+            return
+        time.sleep(0.02)
+
+
 def run(command: str, *, cwd: str, env: dict, timeout_s: float, stop: threading.Event | None = None,
         wrap=None) -> dict:
     """Run one command and say how it went: {exit_code, duration_ms, stdout, stderr, timed_out, stopped, cut}, where
@@ -291,13 +319,13 @@ def run(command: str, *, cwd: str, env: dict, timeout_s: float, stop: threading.
                 time.sleep(0.02)
             if ended_at is None and _leader_gone(proc):
                 # what the command left running in its group ends with it: killed while its leader still holds the id
-                _signal_group(proc.pid, signal.SIGKILL)
+                _kill_group(proc.pid)
                 ended_at = time.monotonic()
             if ended_at is not None and (not open_fds or time.monotonic() - ended_at >= DRAIN_S):
                 break
     finally:
-        if ended_at is None:                   # an exception on the way: nothing is left running
-            _signal_group(proc.pid, signal.SIGKILL)
+        # Always repeat cleanup: an exception or a leader-exit race must not leave a child behind.
+        _kill_group(proc.pid)
         code = proc.wait()
         for f in (proc.stdout, proc.stderr):
             try:
