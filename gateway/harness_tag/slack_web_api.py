@@ -188,7 +188,7 @@ def parse_event(payload: dict, bot_user_id: str) -> Event | None:
         thread_ts=str(msg.get("thread_ts") or ""), user=str(msg.get("user") or ""),
         user_team=str(msg.get("user_team") or msg.get("team") or ""), subtype=subtype,
         bot_id=str(msg.get("bot_id") or ""), text=text, is_app_mention=is_mention,
-        mentioned=is_mention or (bool(bot_user_id) and f"<@{bot_user_id}" in text), **base)
+        mentioned=is_mention or (bool(bot_user_id) and bool(re.search(rf"<@{re.escape(bot_user_id)}[|>]", text))), **base)
 
 
 _MARKUP = re.compile(r"<([^<>]+)>")
