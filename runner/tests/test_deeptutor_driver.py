@@ -34,8 +34,14 @@ needs_deeptutor = pytest.mark.skipif(not HAS_DEEPTUTOR, reason="deeptutor packag
 
 
 # ── Fake OpenAI streaming/non-streaming client for real DeepTutor AgentLoop tests ─────────────
-def _make_chunk(*, content: str | None = None, tool_calls: list | None = None, finish_reason: str | None = None):
-    delta = SimpleNamespace(content=content, tool_calls=tool_calls, reasoning_content=None)
+def _make_chunk(
+    *,
+    content: str | None = None,
+    tool_calls: list | None = None,
+    finish_reason: str | None = None,
+    reasoning_content: str | None = None,
+):
+    delta = SimpleNamespace(content=content, tool_calls=tool_calls, reasoning_content=reasoning_content)
     choice = SimpleNamespace(index=0, delta=delta, finish_reason=finish_reason)
     return SimpleNamespace(choices=[choice], usage=None)
 
@@ -79,15 +85,23 @@ class _FakeOpenAIClient:
             raise spec["raise"]
         stream = bool(kwargs.get("stream"))
         text = spec.get("text", "")
+        reasoning = spec.get("reasoning_content")
         tcs = spec.get("tool_calls") or []
         finish = spec.get("finish_reason") or ("tool_calls" if tcs else "stop")
         if stream:
             chunks = []
+            if reasoning:
+                chunks.append(_make_chunk(reasoning_content=reasoning))
             if text:
                 chunks.append(_make_chunk(content=text))
             if tcs:
                 tc_deltas = [
-                    _make_tc_delta(i, tc["id"], tc["name"], json.dumps(tc["arguments"]))
+                    _make_tc_delta(
+                        i,
+                        tc["id"],
+                        tc["name"],
+                        tc["raw_arguments"] if "raw_arguments" in tc else json.dumps(tc["arguments"]),
+                    )
                     for i, tc in enumerate(tcs)
                 ]
                 chunks.append(_make_chunk(tool_calls=tc_deltas))
@@ -97,11 +111,14 @@ class _FakeOpenAIClient:
             SimpleNamespace(
                 id=tc["id"],
                 type="function",
-                function=SimpleNamespace(name=tc["name"], arguments=json.dumps(tc["arguments"])),
+                function=SimpleNamespace(
+                    name=tc["name"],
+                    arguments=tc["raw_arguments"] if "raw_arguments" in tc else json.dumps(tc["arguments"]),
+                ),
             )
             for tc in tcs
         ]
-        msg = SimpleNamespace(content=text or None, tool_calls=msg_tcs or None, reasoning_content=None)
+        msg = SimpleNamespace(content=text or None, tool_calls=msg_tcs or None, reasoning_content=reasoning)
         choice = SimpleNamespace(index=0, message=msg, finish_reason=finish)
         return SimpleNamespace(choices=[choice], usage=None)
 
@@ -1054,3 +1071,61 @@ def test_completion_kwargs_defers_reasoning_and_extra_body_to_relay(tmp_path):
         sent = client.calls[0]
         assert "extra_body" not in sent, (model_id, sent)
         assert "reasoning_effort" not in sent, (model_id, sent)
+
+
+@needs_deeptutor
+def test_output_limit_refuses_truncated_write_file_and_recovers_reasoning_exhaustion(tmp_path):
+    # 1. Truncated write_file call (finish_reason="length"): refused without writing partial data,
+    #    model is told no tool ran, and user gets a system/notice warning.
+    client_cut = _FakeOpenAIClient([
+        {
+            "finish_reason": "length",
+            "tool_calls": [{
+                "id": "wf_cut",
+                "name": "write_file",
+                "raw_arguments": '{"path": "big.txt", "content": "half-written',
+            }],
+        },
+        {"text": "I will split the file into smaller writes."},
+    ])
+    events_cut = []
+    res_cut = dd.run_turn(
+        {"cwd": str(tmp_path), "model": "test-model", "prompt": "Write a very long file"},
+        emit=events_cut.append,
+        client=client_cut,
+    )
+    assert res_cut["subtype"] == "success"
+    assert not (tmp_path / "big.txt").exists()
+    round2_tools = [m for m in client_cut.calls[1]["messages"] if m.get("role") == "tool"]
+    assert any("truncated" in str(m.get("content") or "").lower() for m in round2_tools)
+    assert any(
+        ev.get("type") == "system" and ev.get("subtype") == "notice" and "token limit" in str(ev.get("text") or "").lower()
+        for ev in events_cut
+    )
+    assert any(
+        tr.get("is_error") is True and "truncated" in str(tr.get("content") or "").lower()
+        for ev in events_cut
+        if ev.get("type") == "user"
+        for tr in (ev.get("message", {}).get("content") or [])
+    )
+
+    # 2. Thinking exhausts the 8,192-token round budget (finish_reason="length", reasoning only):
+    #    model is nudged to act on the next round and user gets a system/notice warning.
+    client_think = _FakeOpenAIClient([
+        {"finish_reason": "length", "reasoning_content": "long internal chain of thought..."},
+        {"text": "Concise final answer."},
+    ])
+    events_think = []
+    res_think = dd.run_turn(
+        {"cwd": str(tmp_path), "model": "test-model", "prompt": "Solve carefully"},
+        emit=events_think.append,
+        client=client_think,
+    )
+    assert res_think["subtype"] == "success" and "Concise final answer." in res_think["result"]
+    assert len(client_think.calls) == 2
+    assert any(
+        "reasoning" in str(m.get("content") or "").lower() and "token limit" in str(m.get("content") or "").lower()
+        for m in client_think.calls[1]["messages"]
+        if m.get("role") == "user"
+    )
+    assert any(ev.get("type") == "system" and ev.get("subtype") == "notice" for ev in events_think)
