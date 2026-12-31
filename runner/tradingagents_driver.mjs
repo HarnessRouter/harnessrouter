@@ -80,6 +80,12 @@ function messagesFor({ system, messages }) {
   return out;
 }
 
+// Some failures include the underlying exception or a provider's response.
+function toolFailure(error) {
+  const safe = ["invalid_arguments", "cancelled", "data_rate_limited", "data_quota", "data_full"];
+  return safe.includes(error?.kind) && error.message ? error.message : "Tool call failed.";
+}
+
 function modelClient({ model, base, token }) {
   const client = new OpenAI({ baseURL: base, apiKey: token, maxRetries: 0 });
   return {
@@ -97,7 +103,10 @@ function modelClient({ model, base, token }) {
       } catch (error) {
         const kind = error.code === "context_length_exceeded" ? "context"
           : error.code === "content_filter" ? "content_filter" : "provider";
-        yield { type: "error", error: { kind, message: "Model request failed.", retryable: false } };
+        const retryable = !signal?.aborted && kind === "provider" &&
+          (error.status === 429 || (error.status >= 500 && error.status < 600) ||
+           error instanceof OpenAI.APIConnectionError);
+        yield { type: "error", error: { kind, message: "Model request failed.", retryable } };
         return;
       }
       const { message, finish_reason: finish } = completion.choices[0];
@@ -170,7 +179,7 @@ async function turn(read, signal) {
       active.delete(key);
       const failed = event.type === "tool.failed";
       send({ type: "tool_result", tool_use_id: call, is_error: failed,
-        content: failed ? "Tool call failed." : event.summary });
+        content: failed ? toolFailure(event.error) : event.summary });
     }
     if (event.type !== "model.step.completed") return;
     for (const part of [event.usage, event.setAside]) {

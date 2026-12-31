@@ -180,6 +180,42 @@ def test_provider_failure_is_safe(endpoint, tmp_path, monkeypatch, code, expecte
     assert "sensitive details" not in json.dumps(events)
 
 
+@pytest.mark.parametrize("status", [429, 503, None, 401])
+def test_model_request_recovery(endpoint, tmp_path, monkeypatch, status):
+    post = Endpoint.do_POST
+    attempts = []
+
+    def fail_once(handler):
+        if handler.path == "/v1/chat/completions":
+            attempts.append(handler.path)
+            if len(attempts) == 1:
+                handler.rfile.read(int(handler.headers["Content-Length"]))
+                if status is None:
+                    handler.close_connection = True
+                else:
+                    handler.send_error(status, "private provider detail")
+                return
+        post(handler)
+
+    monkeypatch.setattr(Endpoint, "do_POST", fail_once)
+    endpoint.steps = ["Recovered."]
+    events, _ = _launch(endpoint, tmp_path, "Research", "first")
+    assert "private provider detail" not in json.dumps(events)
+    if status == 401:
+        assert len(attempts) == 1 and events[-1]["is_error"]
+    else:
+        assert len(attempts) == 2 and events[-1]["result"] == "Recovered."
+
+
+def test_failed_native_tool_reports_validation_summary(endpoint, tmp_path):
+    endpoint.steps = [[("calc", {})], "Done."]
+    events, _ = _launch(endpoint, tmp_path, "Calculate", "first")
+    use, result = [e["message"]["content"][0] for e in events if "message" in e][:2]
+    assert use["name"] == "calc"
+    assert result["tool_use_id"] == use["id"] and result["is_error"]
+    assert "expression" in result["content"]
+
+
 def test_native_evidence_survives_resume(endpoint, tmp_path):
     endpoint.steps = [[("calc", {"expression": "17 * 3"})], "Computed."]
     first, _ = _launch(endpoint, tmp_path, "Calculate", "first")
