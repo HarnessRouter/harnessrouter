@@ -5,6 +5,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { LOCAL_MEMBER, LOCAL_ORG, SELF_HOSTED } from '@/lib/edition';
 import { hub, MAX_UPDATE_BYTES, Refused, type Who } from '@/lib/memlive/hub';
 import { AUTH_DISABLED, SESSION_COOKIE, TRY_AGAIN } from '@/lib/selfhost-auth';
+import { consoleOpenTo } from '@/lib/selfhost-open';
 import { onSignOut, signedIn } from '@/lib/selfhost-session';
 
 export const dynamic = 'force-dynamic';
@@ -19,7 +20,7 @@ const cookieOf = (req: NextRequest) => req.cookies.get(SESSION_COOKIE)?.value;
 async function whoOf(req: NextRequest): Promise<Who | NextResponse> {
   const key = process.env.HARNESS_INTERNAL_KEY || '';
   if (!SELF_HOSTED || !key) return say(401, 'Sign in again.');
-  const session = AUTH_DISABLED ? 'yes' : await signedIn(cookieOf(req));
+  const session = AUTH_DISABLED ? (consoleOpenTo(req) === 'yes' ? 'yes' : 'no') : await signedIn(cookieOf(req));
   if (session !== 'yes') return session === 'unknown' ? say(503, TRY_AGAIN) : say(401, 'Sign in again.');
   const headers: Record<string, string> = { 'x-harness-internal': key, 'x-harness-org': LOCAL_ORG, 'x-harness-member': LOCAL_MEMBER };
   const [ws, isDefault] = (req.cookies.get('hr_workspace')?.value || '').split('|');
