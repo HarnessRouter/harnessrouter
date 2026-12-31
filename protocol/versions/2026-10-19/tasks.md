@@ -36,6 +36,7 @@ Content-Type: application/json
 | `store` | boolean | no | Whether the server retains the response for later reads. Default `true`. |
 | `max_output_tokens` | integer | no | Upper bound on generated tokens. |
 | `max_step` | integer | no | Upper bound on agent steps (tool-call rounds) for this task. |
+| `text.format` | object | no | With `type: "json_schema"`, validate the final assistant message against `schema`. Requires a non-empty `name`; `strict` is optional. |
 | `timeout_seconds` | integer | no | Wall-clock budget for this task. |
 | `tools` | array | no | **Reserved and ignored.** Accepted, never acted on. See §1.4. |
 | `include` | string[] | no | **Reserved and ignored.** Accepted, never acted on. See §1.4. |
@@ -57,6 +58,28 @@ carrying either.
 `max_step` and `timeout_seconds` are budgets, not guarantees of precision: a server MUST stop the
 task at or after the budget, MUST report `incomplete`, and MUST NOT report `completed` for work it
 truncated.
+
+For structured output, send this object inside `text.format`:
+
+```json
+{"type":"json_schema","name":"answer","strict":true,
+ "schema":{"type":"object","properties":{"ok":{"type":"boolean"}},"required":["ok"],"additionalProperties":false}}
+```
+
+The server MUST validate the format and schema before allocating a session or starting work. An
+invalid schema is `400 invalid_input`, with `param: "text.format.schema"`. When the turn completes,
+the server MUST parse the final assistant message as JSON and validate it against the schema,
+including when the agent used tools first. A mismatch MUST cause one repair turn in the same
+session. If that answer also fails, the response MUST be `failed` with
+`error.code: "final_answer_schema_mismatch"` and `error.detail.first_error` naming the first
+validator error. A turn ending `incomplete` with `input_request` is not a final answer and MUST NOT
+be schema-validated or repaired. When `text.format` is absent, existing output behavior is unchanged.
+`strict` MAY control native constrained generation, but MUST NOT disable the server's final validation
+or its one repair attempt.
+
+On a streamed repair, the first answer cannot be withdrawn. It remains an earlier message item and
+the repair is a new message item. The last assistant message in the terminal response is the final
+answer; on a second mismatch the terminal response is failed and carries the validation error.
 
 ### 1.2 Selecting the harness
 
