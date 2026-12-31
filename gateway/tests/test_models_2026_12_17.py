@@ -23,7 +23,7 @@ SIB = "mistral-large-4"
 SLUGS = {"openrouter": "mistralai/{}", "vercel": "mistral/{}"}
 PROVIDERS = ("anthropic", "bedrock", "openai", "azure-foundry", "openrouter", "tokenrouter", "vercel", "llmtr",
              "google", "typesafe", "qoder")
-BASES = 29
+BASES = 30
 NOT_ON = {"codex", "claude", "gemini", "qoder", "realtime", "systemone"}
 # ViMax offers only what its own columns measured (only-reliable, 2026-10-12): it has mistral-large-4, and these two wait
 # for a ViMax run (docs/support-matrix-notes.md, "0.46.0: ViMax qualification")

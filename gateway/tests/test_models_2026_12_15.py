@@ -29,8 +29,8 @@ SLUGS = {"openrouter": "deepseek/deepseek-v4.1-flash-1214", "tokenrouter": "deep
 SHARED = "deepseek/deepseek-v4.1-flash-1214"
 PROVIDERS = ("anthropic", "bedrock", "openai", "azure-foundry", "openrouter", "tokenrouter", "vercel", "llmtr",
              "google", "typesafe", "qoder")
-SIB_BASES = 28   # every cross-vendor base but vibe, where v4.1-flash is off for its own answer
-BASES = 29       # those and vibe
+SIB_BASES = 29   # every cross-vendor base but vibe, where v4.1-flash is off for its own answer
+BASES = 30       # those and vibe
 NOT_ON = {"codex", "claude", "gemini", "qoder", "realtime", "systemone", "vimax"}
 # ViMax offers only what its own columns measured (only-reliable, 2026-10-12): it has v4.1-flash, and this one waits for
 # a ViMax run (docs/support-matrix-notes.md, "0.46.0: ViMax qualification")

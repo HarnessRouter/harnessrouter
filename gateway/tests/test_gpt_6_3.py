@@ -51,6 +51,7 @@ DEFAULTS = {
     "fx": "claude-sonnet-5.5",
     "vimax": "gpt-5.5",
     "dassi": "claude-sonnet-5.5",      # opt-in (2026-12-28), on the chat bases' shared default
+    "deeptutor": "claude-sonnet-5.5",  # opt-in, on the chat bases' shared default
 }
 
 

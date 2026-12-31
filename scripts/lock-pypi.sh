@@ -33,6 +33,9 @@ case "$base" in
   # declares chardet (LGPL-2.1-or-later) and imports it nowhere: the lock leaves it out and the venv,
   # installed with --no-deps, never holds it.
   vimax) set -- "$@" -c runner/vimax-constraints.txt --no-emit-package chardet ;;
+  # DeepTutor optionally imports pyte (LGPLv3) only in services/subagent/claude_models.py
+  # (returning None when absent). Leaving it out keeps the venv free of LGPL code.
+  deeptutor) set -- "$@" --no-emit-package pyte ;;
 esac
 [ -f "docker/locks/$base.overrides" ] && set -- "$@" --override "docker/locks/$base.overrides"
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
