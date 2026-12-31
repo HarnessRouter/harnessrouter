@@ -369,7 +369,7 @@ def test_native_specialist_uses_relay(endpoint, tmp_path):
     endpoint.steps = [[("run_agent", {"agent": "equity", "title": "Check DEMO",
                                       "brief": "Review the supplied DEMO figures."})],
                       "Specialist report.", "Finished."]
-    result, _ = turn(endpoint, tmp_path, "Research DEMO", tauric_key="dummy-tauric-secret")
+    result, _ = turn(endpoint, tmp_path, "Research DEMO", data_base=endpoint.url + "/dummy-tauric-secret")
     assert result["subtype"] == "success"
     assert result["usage"] == {"input_tokens": 21, "output_tokens": 6}
     assert len(endpoint.requests) == 3
