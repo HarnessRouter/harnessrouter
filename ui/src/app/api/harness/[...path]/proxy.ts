@@ -132,7 +132,8 @@ async function proxy(req: NextRequest, ctx: { params: Promise<{ path: string[] }
     const lk = k.toLowerCase();
     if (HOP.has(lk) || lk.startsWith('sec-') || lk.startsWith('x-forwarded') ||
         lk.startsWith('x-vercel') || lk.startsWith('x-real-ip') || lk in headers || headers[lk]) return;
-    if (lk === 'x-harness-internal' || lk === 'x-hr-peer') return;   // never let a browser spoof the trust key
+    if (lk === 'x-harness-internal') return;   // never let a browser spoof the trust key
+    if (lk === 'x-hr-peer') return;            // lib/selfhost-open.ts reads it here; it goes no further
     headers[lk] = v;
   });
 
