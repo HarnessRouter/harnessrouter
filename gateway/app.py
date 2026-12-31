@@ -32673,7 +32673,7 @@ def _mcp_refusal(e: HTTPException) -> Exception:
     return mcp_tasks.Refused("error", d if isinstance(d, str) else "") if e.status_code < 500 else e
 
 
-def _mcp_body(model: type[BaseModel], said: dict[str, str] | None = None, /, **fields):
+def _mcp_tool_body(model: type[BaseModel], said: dict[str, str] | None = None, /, **fields):
     """A route's body from a tool's arguments. What it refuses is named by the tool's own argument, never quoted."""
     try:
         return model(**fields)
@@ -32699,8 +32699,8 @@ class _McpTaskSeam:
         self.request = Request({**request.scope, "headers": headers})
 
     async def respond(self, body: dict) -> dict:
-        sent = _mcp_body(CreateResponseBody, {"input": "prompt", "metadata": "harness_id",
-                                              "previous_response_id": "response_id", "reasoning": "reasoning_effort"}, **body)
+        sent = _mcp_tool_body(CreateResponseBody, {"input": "prompt", "metadata": "harness_id",
+                                                   "previous_response_id": "response_id", "reasoning": "reasoning_effort"}, **body)
         return await _mcp_answering(create_response(sent, self.request))
 
     async def response(self, rid: str) -> dict:
@@ -32727,7 +32727,7 @@ class _McpTaskSeam:
         return await _mcp_answering(session_turns(sid, self.request, limit=limit))
 
     async def session_rename(self, sid: str, title: str) -> dict:
-        return await _mcp_answering(patch_session(sid, _mcp_body(SessionPatch, title=title), self.request))
+        return await _mcp_answering(patch_session(sid, _mcp_tool_body(SessionPatch, title=title), self.request))
 
     async def session_delete(self, sid: str) -> dict:
         return await _mcp_answering(delete_trace(sid, self.request))
@@ -32785,7 +32785,7 @@ class _McpCapabilitySeam:
 
     async def replace(self, hid: str, harness: dict, etag: str) -> dict:
         """Under the version that was read, whatever If-Match the client sent."""
-        body = _mcp_body(HarnessBody, **{k: v for k, v in harness.items() if k not in _HARNESS_UPDATE_KEEPS})
+        body = _mcp_tool_body(HarnessBody, **{k: v for k, v in harness.items() if k not in _HARNESS_UPDATE_KEEPS})
         headers = [(k, v) for k, v in self.request.scope["headers"] if k != b"if-match"] + [(b"if-match", etag.encode())]
         request = Request({**self.request.scope, "headers": headers})
         return await _mcp_answering(update_harness_public(hid, body, request, Response()))
@@ -32794,19 +32794,19 @@ class _McpCapabilitySeam:
         return (await _mcp_answering(list_bases(self.request)))["bases"]
 
     async def server_test(self, url: str, auth: str | None) -> dict:
-        return await _mcp_answering(test_mcp_public(_mcp_body(McpTestBody, url=url, auth=auth), self.request))
+        return await _mcp_answering(test_mcp_public(_mcp_tool_body(McpTestBody, url=url, auth=auth), self.request))
 
     async def connections(self, kind: str) -> dict:
         return await _mcp_answering(list_plugs(self.request, kind=kind))
 
     async def connect(self, type_: str, body: dict) -> dict:
-        return await _mcp_answering(put_plug(type_, _mcp_body(PlugBody, **body), self.request))
+        return await _mcp_answering(put_plug(type_, _mcp_tool_body(PlugBody, **body), self.request))
 
     async def disconnect(self, type_: str) -> dict:
         return await _mcp_answering(delete_plug(type_, self.request))
 
     async def attach(self, hid: str, types: list[str], tools: dict | None) -> dict:
-        return await _mcp_answering(attach_plugs(hid, _mcp_body(PlugsBody, {"plugs": "connections"}, plugs=types, tools=tools), self.request))
+        return await _mcp_answering(attach_plugs(hid, _mcp_tool_body(PlugsBody, {"plugs": "connections"}, plugs=types, tools=tools), self.request))
 
     async def detach(self, hid: str) -> dict:
         return await _mcp_answering(detach_plugs(hid, self.request))
