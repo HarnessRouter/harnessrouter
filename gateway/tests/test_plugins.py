@@ -210,6 +210,32 @@ def test_a_component_collision_with_the_harness_is_refused(api):
     assert e["detail"] == {"component": "mcp_server", "name": "remote", "between": ["harness", "demo-plugin"]}
 
 
+@pytest.mark.parametrize(("harness_skill", "plugin_skill"), [
+    ("foo ", "foo"),
+    ("foo!", "foo"),
+    ("-foo", "foo"),
+    ("_foo_", "foo"),
+    ("", "skill"),
+    ("!", "skill"),
+    ("---", "skill"),
+])
+def test_a_skill_collision_matching_runner_dir_name_is_refused(api, harness_skill, plugin_skill):
+    """_skill_key() must match runner/server.py's _skill_dir_name() so harness and plugin skills
+    that would land in the same directory are refused with 409 plugin_conflict."""
+    skill = [{"path": f"skills/{plugin_skill}/SKILL.md",
+              "content": f"---\nname: {plugin_skill}\ndescription: demo\n---\nBody\n"}]
+    r = api.post("/v1/harnesses", json={
+        "name": "x", "base": "claude-code",
+        "skills": [{"name": harness_skill, "enabled": True,
+                    "files": [{"path": "SKILL.md", "content": "---\ndescription: h\n---\nBody\n"}]}],
+        "plugins": [{"files": _package(manifest=MANIFEST, mcp=None, skill=False, extra=skill)}],
+    })
+    assert r.status_code == 409, f"expected 409 for harness={harness_skill!r} vs plugin={plugin_skill!r}, got {r.status_code}"
+    e = r.json()["error"]
+    assert e["code"] == "plugin_conflict"
+    assert e["detail"] == {"component": "skill", "name": plugin_skill, "between": ["harness", "demo-plugin"]}
+
+
 def test_two_plugins_with_one_name_are_refused(api):
     r = api.post("/v1/harnesses", json={"name": "x", "base": "claude-code",
                                         "plugins": [{"files": _package(manifest=MANIFEST, mcp=None)},
