@@ -423,7 +423,8 @@ and says so before the harness stops waiting. Both streams come back whole, as t
 what one answer carries: 24,000 characters of output together, counted as the conversation has them, and
 never more than the conversation has left, so that one answer never fills a call (at least 2,000, so the
 exit code and the last error are always there). What is left is known for `gpt-realtime-2.1`,
-`gemini-3.8-live` and a GPT-Live agent whose brain is `gpt-6.1-sol`. A command that prints more still runs to its end. Its answer has the beginning and a
+`gemini-3.8-live` and a GPT-Live agent whose brain is `gpt-6.1-sol`. With a very small window of your own,
+several commands in one call can still fill it. A command that prints more still runs to its end. Its answer has the beginning and a
 larger part of the end, where errors and results stand, and between them, where the gap is, how many
 bytes are not there (`bytes_not_carried` has the numbers too) and how to read them: send the output to
 a file in the workspace and read the file in pieces. A long stdout never takes stderr's place, nor the
