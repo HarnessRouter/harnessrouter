@@ -95,7 +95,8 @@ def _obj(required: list[str], **properties) -> dict:
 _HID = _str("A harness id, as harness_list answers it.")
 _RID = _str("A response id, as task_run answers it.")
 _SID = _str("A session id, as task_run or session_list answers it.")
-_PROMPT = _str("What the agent is asked to do.")
+# not blank: a blank one would start a task, and spend, for nothing
+_PROMPT = _str("What the agent is asked to do.", pattern=r"\S")
 _FILE_IDS = {"type": "array", "items": {"type": "string", "minLength": 1}, "maxItems": 20,
              "description": "Files for the agent, by the ids file_upload answered. They are put in its working directory."}
 _EFFORT = {"type": "string", "description": "How much the model thinks, such as low, medium or high."}
@@ -109,7 +110,9 @@ _TOOLS: list[tuple[str, dict, str, dict]] = [
     ("task_run", _RUN,
      "Run a task on a harness, in a new session. Answers at once with the response id and the session id, while the "
      "task runs on: follow it with task_get or task_events." + _SPENDS,
-     _obj(["harness_id", "prompt"], harness_id=_HID, prompt=_PROMPT, file_ids=_FILE_IDS,
+     _obj(["harness_id", "prompt"], prompt=_PROMPT, file_ids=_FILE_IDS,
+          # a harness, as the harness tools take it: REST also takes the name of a base here
+          harness_id={**_HID, "maxLength": 37, "pattern": "^chrn_[0-9a-f]{32}$"},
           model={"type": "string", "description": "Another model for this task only."},
           reasoning_effort=_EFFORT,
           max_step={"type": "integer", "minimum": 1, "description": "The most steps this task may take."},

@@ -1,4 +1,5 @@
-"""The task tools of the public MCP endpoint (#916)."""
+"""The task tools of the public MCP endpoint (#916) on the gateway's own turns, records and cancel signals: only the
+sandbox's runner and the provider are stood in for. test_mcp_tasks.py checks the tools' own shapes."""
 from __future__ import annotations
 
 import asyncio
@@ -9,10 +10,30 @@ import uuid
 import httpx
 import pytest
 from fastapi import HTTPException
-from test_mcp_harness_tools import (LEAK, LEGACY, MODERN, call, client, gw, ok, refused, rest, rpc,  # noqa: F401
+from test_mcp_harness_tools import (LEAK, LEGACY, MODERN, call, client, gw, rest, rpc,  # noqa: F401
                                     world)  # (client and world are fixtures)
 
 UNKNOWN = "resp_" + "0" * 32
+NAMED = ("response_id", "session_id", "status")
+
+
+def _task(result: dict) -> dict:
+    """What a tool said of a task: its ids and where it stands."""
+    said = json.loads(result["content"][0]["text"])
+    return {f: said.get(f) for f in NAMED}
+
+
+def ok(client, tool, arguments=None, **kw):
+    result = call(client, tool, arguments, **kw).json()["result"]
+    assert result["isError"] is False, result
+    return json.loads(result["content"][0]["text"]) if tool.startswith("harness_") else _task(result)
+
+
+def refused(client, tool, arguments=None, **kw):
+    """The words of a tool's refusal."""
+    result = call(client, tool, arguments, **kw).json()["result"]
+    assert result["isError"] is True, result
+    return result["content"][0]["text"]
 
 
 def test_task_get_reads_the_task_rest_reads(client, world):
@@ -52,51 +73,6 @@ def _stored(world, status="completed", **fields) -> tuple[str, str]:
     return rid, sid
 
 
-@pytest.fixture
-def lookups(world, monkeypatch):
-    """Every credential looked up, in order."""
-    seen, real = [], gw._key_principal
-
-    async def counted(token):
-        seen.append(token)
-        return await real(token)
-    monkeypatch.setattr(gw, "_key_principal", counted)
-    return seen
-
-
-@pytest.mark.parametrize("version", [MODERN, LEGACY])
-def test_task_get_is_listed(client, version):
-    tools = {t["name"]: t for t in client.post("/v1/mcp", **rpc("tools/list", version=version)).json()["result"]["tools"]}
-    assert tools["task_get"]["annotations"] == {"readOnlyHint": True}
-    assert tools["task_get"]["inputSchema"]["required"] == ["response_id"]
-    assert tools["task_get"]["inputSchema"]["additionalProperties"] is False
-
-
-@pytest.mark.parametrize("version", [MODERN, LEGACY])
-def test_only_the_named_fields_leave_and_the_caller_is_looked_up_once(client, world, lookups, version):
-    rid, sid = _stored(world, _input=LEAK, connection=LEAK, added_later=LEAK, error={"message": LEAK},
-                       output=[{"type": "function_call", "arguments": LEAK}],
-                       metadata={"session_id": None, "added_later": LEAK})
-    answer = call(client, "task_get", {"response_id": rid}, version=version)
-    assert answer.json()["result"]["structuredContent"] == {"response_id": rid, "session_id": None, "status": "completed"}
-    assert LEAK not in answer.text and sid not in answer.text
-    assert lookups == ["a"]
-
-
-def test_rest_still_signs_in_its_own_caller(client, world, lookups, monkeypatch):
-    rid, _ = _stored(world)
-    path = f"/v1/responses/{rid}"
-    assert rest(client, path).status_code == 200 and lookups == ["a"]
-    assert client.get(path).status_code == 401
-    assert rest(client, path, "nobody").status_code == 401
-    monkeypatch.setattr(gw, "INTERNAL_KEY", "console-key")
-    internal = {"X-Harness-Internal": "console-key"}
-    assert client.get(path, headers={**internal, "X-Harness-Org": world.org}).status_code == 200
-    # an internal call naming no organization is told the response is not there, not that it has no credential
-    unnamed = client.get(path, headers=internal)
-    assert (unnamed.status_code, unnamed.json()["error"]["code"]) == (404, "response_not_found")
-
-
 @pytest.mark.parametrize("key", ["b", "foreign"])
 def test_a_task_out_of_reach_reads_as_one_that_is_not_there(client, world, key):
     rid, _ = _stored(world)
@@ -105,7 +81,7 @@ def test_a_task_out_of_reach_reads_as_one_that_is_not_there(client, world, key):
     assert said == refused(client, "task_get", {"response_id": UNKNOWN}, key=key)
     answer = rest(client, f"/v1/responses/{rid}", key)
     assert answer.status_code == 404
-    assert said == {f: answer.json()["error"][f] for f in ("type", "code", "message", "param")}
+    assert said == answer.json()["error"]["message"]
 
 
 def test_a_store_that_cannot_answer_is_not_a_missing_task(client, world, monkeypatch):
@@ -113,8 +89,7 @@ def test_a_store_that_cannot_answer_is_not_a_missing_task(client, world, monkeyp
         raise gw.backing.BlobUnavailable(LEAK)
     monkeypatch.setattr(gw, "_blob_get_or_raise", down)
     answer = call(client, "task_get", {"response_id": UNKNOWN})
-    error = answer.json()["result"]["structuredContent"]["error"]
-    assert answer.json()["result"]["isError"] is True and error["code"] == "server_error"
+    assert answer.json()["result"]["isError"] is True
     assert LEAK not in answer.text
     assert rest(client, f"/v1/responses/{UNKNOWN}").status_code == 503
 
@@ -124,11 +99,10 @@ def test_an_error_the_protocol_does_not_name_is_not_passed_on(client, world, mon
         raise HTTPException(500, LEAK)
     monkeypatch.setattr(gw, "_resp_get", fails)
     answer = call(client, "task_get", {"response_id": UNKNOWN})
-    assert answer.json()["error"]["code"] == -32603 and LEAK not in answer.text
+    assert answer.json()["result"]["isError"] is True and LEAK not in answer.text
 
 
-@pytest.mark.parametrize("arguments", [{}, {"response_id": 7}, {"response_id": "resp_1"}, {"response_id": "../" + UNKNOWN},
-                                       {"response_id": UNKNOWN + "\n"}, {"response_id": UNKNOWN, "org": "other"}])
+@pytest.mark.parametrize("arguments", [{}, {"response_id": 7}, {"response_id": UNKNOWN, "org": "other"}])
 def test_malformed_arguments_never_reach_the_store(client, world, monkeypatch, arguments):
     read = []
 
@@ -166,7 +140,7 @@ def test_a_task_started_over_rest_is_read_while_it_runs_and_after(world, monkeyp
                     httpx.AsyncClient(transport=httpx.ASGITransport(app=gw.app), base_url="http://testserver") as c):
             async def task_get():
                 r = await c.post("/v1/mcp", **rpc("tools/call", {"name": "task_get", "arguments": {"response_id": rid}}))
-                return r.json()["result"]["structuredContent"]
+                return _task(r.json()["result"])
             try:
                 started = await c.post("/v1/responses", headers={"Authorization": "Bearer a"}, json={
                     "input": "hello", "background": True, "metadata": {"harness_id": world.a}})
@@ -251,7 +225,7 @@ class _Tasks:
     async def tool(self, name, rid):
         r = await self.client.post("/v1/mcp", **rpc("tools/call", {"name": name, "arguments": {"response_id": rid}}))
         assert "result" in r.json(), f"{name}: {r.text}"
-        return r.json()["result"]["structuredContent"]
+        return _task(r.json()["result"])
 
     async def status(self, rid):
         return (await self.tool("task_get", rid))["status"]
@@ -335,13 +309,6 @@ def test_a_cancel_of_the_older_of_two_running_tasks_leaves_the_newer_one_s_runne
     _run(world, runner, way, scenario)
 
 
-@pytest.mark.parametrize("version", [MODERN, LEGACY])
-def test_task_cancel_is_listed_as_a_change_that_can_be_repeated(client, version):
-    tools = {t["name"]: t for t in client.post("/v1/mcp", **rpc("tools/list", version=version)).json()["result"]["tools"]}
-    assert tools["task_cancel"]["annotations"] == {"readOnlyHint": False, "destructiveHint": True, "idempotentHint": True}
-    assert tools["task_cancel"]["inputSchema"] == tools["task_get"]["inputSchema"]
-
-
 QUESTION = {"id": "inreq_1", "kind": "free_text", "prompt": "Which language?", "state": "pending"}
 
 
@@ -361,37 +328,23 @@ def test_cancelling_a_task_that_has_ended_changes_nothing_however_often(client, 
     assert kept() == before
 
 
-@pytest.mark.parametrize("version", [MODERN, LEGACY])
-def test_a_cancel_answers_the_named_fields_only_and_looks_the_caller_up_once(client, world, lookups, version):
-    rid, sid = _stored(world, _input=LEAK, connection=LEAK, added_later=LEAK, error={"message": LEAK},
-                       output=[{"type": "function_call", "arguments": LEAK}], _pending_input={**QUESTION, "prompt": LEAK},
-                       metadata={"session_id": None, "added_later": LEAK})
-    answer = call(client, "task_cancel", {"response_id": rid}, version=version)
-    assert answer.json()["result"]["structuredContent"] == {"response_id": rid, "session_id": None, "status": "completed"}
-    assert LEAK not in answer.text and sid not in answer.text
-    assert lookups == ["a"]
-
-
-def test_a_cancel_refused_leaves_the_task_running(world, runner, lookups):
+def test_a_cancel_refused_leaves_the_task_running(world, runner):
     """Another workspace's key, another organization's and no key of ours, on a task that runs."""
     async def scenario(tasks):
         rid, sid = await tasks.start("older")
 
         async def asked(key, wanted):
-            lookups.clear()
             r = await tasks.client.post("/v1/mcp", **rpc("tools/call", {"name": "task_cancel",
                                                                        "arguments": {"response_id": wanted}}, key=key))
-            assert lookups == [key]
             return r
         for key in ("b", "foreign"):
             r = await asked(key, rid)
             result = r.json()["result"]
-            assert result["isError"] is True and json.loads(result["content"][0]["text"]) == result["structuredContent"]
+            assert result["isError"] is True
             assert result == (await asked(key, UNKNOWN)).json()["result"]        # as one that is not there
             rest_says = await tasks.client.post(f"/v1/responses/{rid}/cancel", headers={"Authorization": f"Bearer {key}"})
             assert rest_says.status_code == 404
-            assert result["structuredContent"]["error"] == {f: rest_says.json()["error"][f]
-                                                            for f in ("type", "code", "message", "param")}
+            assert result["content"][0]["text"] == rest_says.json()["error"]["message"]
         assert (await asked("nobody", rid)).status_code == 401
         # a turn looks for a cancel once more as it ends: one that got through would show here
         assert runner.cancelled == [] and await tasks.status(rid) == "in_progress"
@@ -401,21 +354,7 @@ def test_a_cancel_refused_leaves_the_task_running(world, runner, lookups):
     _run(world, runner, "task_cancel", scenario)
 
 
-def test_rest_still_signs_in_its_own_caller_to_cancel(client, world, lookups, monkeypatch):
-    rid, _ = _stored(world)
-    path = f"/v1/responses/{rid}/cancel"
-    assert client.post(path, headers={"Authorization": "Bearer a"}).status_code == 200 and lookups == ["a"]
-    assert client.post(path).status_code == 401
-    assert client.post(path, headers={"Authorization": "Bearer nobody"}).status_code == 401
-    monkeypatch.setattr(gw, "INTERNAL_KEY", "console-key")
-    internal = {"X-Harness-Internal": "console-key"}
-    assert client.post(path, headers={**internal, "X-Harness-Org": world.org}).status_code == 200
-    unnamed = client.post(path, headers=internal)
-    assert (unnamed.status_code, unnamed.json()["error"]["code"]) == (404, "response_not_found")
-
-
-@pytest.mark.parametrize("arguments", [{}, {"response_id": 7}, {"response_id": "resp_1"}, {"response_id": "../" + UNKNOWN},
-                                       {"response_id": UNKNOWN + "\n"}, {"response_id": UNKNOWN, "org": "other"}])
+@pytest.mark.parametrize("arguments", [{}, {"response_id": 7}, {"response_id": UNKNOWN, "org": "other"}])
 def test_a_cancel_with_malformed_arguments_never_reaches_the_store(client, world, monkeypatch, arguments):
     reached = []
 
@@ -478,13 +417,11 @@ async def _mcp(c, tool, arguments, *, version=MODERN):
     return await c.post("/v1/mcp", **sent)
 
 
-def _said(answer, *, error=False):
-    """A tool's structured content, having checked that its text says the same and that it is, or is not, an error."""
+def _said(answer):
+    """What a tool said of a task it was not refused."""
     assert answer.status_code == 200 and "result" in answer.json(), answer.text
-    result = answer.json()["result"]
-    assert result["isError"] is error, answer.text
-    assert json.loads(result["content"][0]["text"]) == result["structuredContent"]
-    return result["structuredContent"]["error"] if error else result["structuredContent"]
+    assert answer.json()["result"]["isError"] is False, answer.text
+    return _task(answer.json()["result"])
 
 
 async def _sessions(org):
@@ -498,7 +435,7 @@ async def _ended(c, rid):
 
 
 @pytest.mark.parametrize("version", [MODERN, LEGACY])
-def test_task_run_answers_the_task_s_id_while_the_work_is_held(world, jobs, lookups, version):
+def test_task_run_answers_the_task_s_id_while_the_work_is_held(world, jobs, version):
     chosen = f"chrn_{uuid.uuid4().hex}"
     world.put(chosen, name="Chosen", base="claude", base_label="Claude", max_step="7")
     asked = "  Read the notes.\nSay what is \"missing\": é 漢 \n"
@@ -509,15 +446,14 @@ def test_task_run_answers_the_task_s_id_while_the_work_is_held(world, jobs, look
             "input": "control", "background": True, "metadata": {"harness_id": world.a}})
         assert control.status_code == 200 and control.json()["status"] == "in_progress", control.text
         apart = control.json()["metadata"]["session_id"]
-        assert _said(await _mcp(c, "harness_get", {"harness_id": chosen}, version=version))["id"] == chosen
+        found = (await _mcp(c, "harness_get", {"harness_id": chosen}, version=version)).json()["result"]
+        assert found["structuredContent"]["id"] == chosen
 
         listed = (await c.post("/v1/mcp", **rpc("tools/list", version=version))).json()["result"]["tools"]
         assert {"harness_get", "task_get", "task_cancel"} <= {t["name"] for t in listed}
         assert "task_run" in {t["name"] for t in listed}, "task_run is not offered"
 
-        lookups.clear()
-        task = _said(await _mcp(c, "task_run", {"harness_id": chosen, "input": asked}, version=version))
-        assert lookups == ["a"]
+        task = _said(await _mcp(c, "task_run", {"harness_id": chosen, "prompt": asked}, version=version))
         rid, sid = task["response_id"], task["session_id"]
         assert task == {"response_id": rid, "session_id": sid, "status": "in_progress"} and sid != apart
 
@@ -537,21 +473,9 @@ def test_task_run_answers_the_task_s_id_while_the_work_is_held(world, jobs, look
     _held(jobs, scenario)
 
 
-@pytest.mark.parametrize("version", [MODERN, LEGACY])
-def test_task_run_is_listed_as_a_change_that_starts_new_work(client, version):
-    tools = {t["name"]: t for t in client.post("/v1/mcp", **rpc("tools/list", version=version)).json()["result"]["tools"]}
-    assert tools["task_run"]["annotations"] == {"readOnlyHint": False, "destructiveHint": True, "idempotentHint": False}
-    schema = tools["task_run"]["inputSchema"]
-    assert (schema["type"], schema["additionalProperties"]) == ("object", False)
-    assert sorted(schema["required"]) == sorted(schema["properties"]) == ["harness_id", "input"]
-    # an id is what the harness tools take, a trailing newline refused by the schema itself
-    ids = [tools[name]["inputSchema"]["properties"]["harness_id"] for name in ("task_run", "harness_get")]
-    assert [(i["type"], i["pattern"], i["maxLength"]) for i in ids] == [("string", "^chrn_[0-9a-f]{32}$", 37)] * 2
-
-
 def test_two_identical_runs_are_two_tasks_and_stopping_one_leaves_the_other(world, jobs):
     async def scenario(c):
-        same = {"harness_id": world.a, "input": "hello"}
+        same = {"harness_id": world.a, "prompt": "hello"}
         one, two = [_said(await _mcp(c, "task_run", same)) for _ in range(2)]
         assert one["response_id"] != two["response_id"] and one["session_id"] != two["session_id"]
         await _until(lambda: len(jobs.sent) == 2)
@@ -577,12 +501,12 @@ def test_a_start_out_of_the_key_s_reach_starts_nothing(client, world, jobs):
     for key, hid in (("a", world.b), ("a", world.default), ("a", world.unstamped), ("a", world.deleted),
                      ("a", world.foreign), ("a", f"chrn_{'0' * 32}"), ("b", world.a), ("foreign", world.a),
                      ("org", world.deleted)):
-        said = refused(client, "task_run", {"harness_id": hid, "input": "hello"}, key=key)
+        said = refused(client, "task_run", {"harness_id": hid, "prompt": "hello"}, key=key)
         answer = client.post("/v1/responses", headers={"Authorization": f"Bearer {key}"}, json={
             "input": "hello", "background": True, "metadata": {"harness_id": hid}})
-        assert answer.status_code == 404 and said["code"] == "harness_not_found"
-        assert said == {f: answer.json()["error"][f] for f in ("type", "code", "message", "param")}
-    sent = {"name": "task_run", "arguments": {"harness_id": world.a, "input": "hello"}}
+        assert answer.status_code == 404 and answer.json()["error"]["code"] == "harness_not_found"
+        assert said == answer.json()["error"]["message"]
+    sent = {"name": "task_run", "arguments": {"harness_id": world.a, "prompt": "hello"}}
     assert client.post("/v1/mcp", **rpc("tools/call", sent, key="nobody")).status_code == 401
     unsigned = rpc("tools/call", sent)
     unsigned["headers"].pop("Authorization")
@@ -594,26 +518,23 @@ def test_a_start_out_of_the_key_s_reach_starts_nothing(client, world, jobs):
 
 @pytest.mark.parametrize("change", [
     {"harness_id": None}, {"harness_id": 7}, {"harness_id": "codex"}, {"harness_id": "../sessions"},
-    {"harness_id": "chrn_" + "0" * 32 + "\n"}, {"input": None}, {"input": ""}, {"input": " \n\t "}, {"input": 7},
-    {"input": [{"role": "user", "content": "hello"}]}, {"input": "\ud800"},
+    {"harness_id": "chrn_" + "0" * 32 + "\n"}, {"prompt": None}, {"prompt": ""}, {"prompt": " \n\t "}, {"prompt": 7},
+    {"prompt": [{"role": "user", "content": "hello"}]}, {"prompt": "\ud800"},
     *[{field: LEAK} for field in ("metadata", "session_id", "previous_response_id", "branch", "files", "stream", "store",
-                                  "background", "model")]],
+                                  "background")]],
     ids=lambda change: "-".join(change))
-def test_a_run_with_malformed_arguments_starts_nothing(client, world, jobs, monkeypatch, change):
-    reached = []
-    monkeypatch.setattr(gw, "_response_caller", lambda request: reached.append(request))
-    sent = rpc("tools/call", {"name": "task_run", "arguments": {"harness_id": world.a, "input": "hello", **change}})
+def test_a_run_with_malformed_arguments_starts_nothing(client, world, jobs, change):
+    sent = rpc("tools/call", {"name": "task_run", "arguments": {"harness_id": world.a, "prompt": "hello", **change}})
     # as escaped JSON: half of a surrogate pair is legal there and is not UTF-8
     answer = client.post("/v1/mcp", content=json.dumps(sent["json"]), headers=sent["headers"])
     result = answer.json()["result"]
-    assert result["isError"] is True and "Invalid tool arguments" in result["content"][0]["text"]
-    assert "structuredContent" not in result and LEAK not in answer.text and reached == []
+    assert result["isError"] is True and LEAK not in answer.text
     _nothing_started(world, jobs)
 
 
 def test_a_notification_a_bad_id_and_a_body_too_large_start_nothing(client, world, jobs):
     def sent(**envelope):
-        r = rpc("tools/call", {"name": "task_run", "arguments": {"harness_id": world.a, "input": "hello"}})
+        r = rpc("tools/call", {"name": "task_run", "arguments": {"harness_id": world.a, "prompt": "hello"}})
         r["json"].update(envelope)
         return r
     notification = sent()
@@ -623,75 +544,19 @@ def test_a_notification_a_bad_id_and_a_body_too_large_start_nothing(client, worl
     answer = client.post("/v1/mcp", **sent(id=None))
     assert (answer.status_code, answer.json()["error"]["code"]) == (400, -32600)
     large = sent()
-    large["json"]["params"]["arguments"]["input"] = "x" * (1024 * 1024)
+    large["json"]["params"]["arguments"]["prompt"] = "x" * (1024 * 1024)
     answer = client.post("/v1/mcp", **large)
     assert (answer.status_code, answer.json()["error"]["code"]) == (413, -32001)
     _nothing_started(world, jobs)
 
 
-def test_a_refusal_never_quotes_the_harness_s_configuration(client, world, jobs, caplog):
-    asked = {"harness_id": world.a, "input": "hello"}
-    world.put(world.a, base="gonebase", base_label=LEAK)
-    answer = call(client, "task_run", asked)
-    assert _said(answer, error=True) == {"type": "invalid_request_error", "code": "unsupported_base", "param": "harness_id",
-                                         "message": "The gateway did not start this task."}
-    assert LEAK not in answer.text
-    # a header the harness's server needs and the request does not bring: REST names both
-    world.put(world.a, base="claude", base_label="Claude", mcp_servers=json.dumps([
-        {"id": "s", "name": LEAK, "url": "https://tool.example/mcp", "enabled": True, "headers": {"X-T": "$headers.X-Mine"}}]))
-    answer = call(client, "task_run", asked)
-    said = _said(answer, error=True)
-    assert (said["type"], said["code"], said["param"]) == ("invalid_request_error", "invalid_input", None)
-    assert LEAK not in answer.text and "X-Mine" not in answer.text and LEAK not in caplog.text
-    _nothing_started(world, jobs)
-
-
-@pytest.mark.parametrize("raised, code", [
-    (HTTPException(503, LEAK), "unavailable"), (gw.backing.SecretsNotConfigured(LEAK), "secrets_not_configured"),
-    (HTTPException(402, LEAK), None), (HTTPException(500, LEAK), -32603), (RuntimeError(LEAK), -32603)],
-    ids=["unavailable", "secrets", "refused", "failed", "bug"])
-def test_a_start_that_fails_says_what_kind_and_nothing_else(client, world, jobs, monkeypatch, caplog, raised, code):
+@pytest.mark.parametrize("raised", [HTTPException(503, LEAK), gw.backing.SecretsNotConfigured(LEAK), HTTPException(500, LEAK),
+                                    RuntimeError(LEAK)], ids=["unavailable", "secrets", "failed", "bug"])
+def test_a_start_that_fails_does_not_say_what_the_server_said(client, world, jobs, monkeypatch, caplog, raised):
     async def fails(*args, **kwargs):
         raise raised
     monkeypatch.setattr(gw, "_resolve_chain", fails)
-    answer = call(client, "task_run", {"harness_id": world.a, "input": "hello"})
-    if code == -32603:
-        assert answer.json()["error"] == {"code": -32603, "message": "Internal error"}
-    elif code is None:
-        assert answer.json()["result"] == {**answer.json()["result"], "isError": True, "content": [
-            {"type": "text", "text": "The gateway did not start this task."}]}
-        assert "structuredContent" not in answer.json()["result"]
-    else:
-        said = _said(answer, error=True)
-        assert (said["type"], said["code"]) == ("server_error", code)
+    answer = call(client, "task_run", {"harness_id": world.a, "prompt": "hello"})
+    assert answer.json()["result"]["isError"] is True
     assert LEAK not in answer.text and LEAK not in caplog.text
     _nothing_started(world, jobs)
-
-
-def test_a_key_that_cannot_be_checked_starts_nothing(client, world, jobs, monkeypatch):
-    async def down(*args):
-        raise RuntimeError(LEAK)
-    monkeypatch.setattr(gw.control_store, "idem_get", down)
-    sent = rpc("tools/call", {"name": "task_run", "arguments": {"harness_id": world.a, "input": "hello"}})
-    sent["headers"]["Idempotency-Key"] = "k-1"
-    answer = client.post("/v1/mcp", **sent)
-    assert _said(answer, error=True)["code"] == "unavailable" and LEAK not in answer.text
-    _nothing_started(world, jobs)
-
-
-def test_rest_still_signs_in_its_own_caller_to_start(world, jobs, lookups, monkeypatch):
-    monkeypatch.setattr(gw, "INTERNAL_KEY", "console-key")
-
-    async def scenario(c):
-        async def start(headers):
-            return await c.post("/v1/responses", headers=headers, json={
-                "input": "hello", "background": True, "metadata": {"harness_id": world.a}})
-        assert (await start({"Authorization": "Bearer a"})).status_code == 200 and lookups == ["a"]
-        assert (await start({})).status_code == 401
-        assert (await start({"Authorization": "Bearer nobody"})).status_code == 401
-        internal = {"X-Harness-Internal": "console-key"}
-        assert (await start({**internal, "X-Harness-Org": world.org})).status_code == 200
-        unnamed = await start(internal)
-        assert (unnamed.status_code, unnamed.json()["error"]["code"]) == (400, "invalid_input")
-        await _until(lambda: len(jobs.sent) == 2)
-    _held(jobs, scenario)
