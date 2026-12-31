@@ -1885,6 +1885,19 @@ and clips come from the media server, which a new ViMax harness is given when it
 spends from the session's media budget. See [ViMax setup and verification](vimax.md) for
 connections, installation, the limits on spending, tools and what is not measured yet.
 
+### DeepTutor
+
+Add `deeptutor` to `HR_BACKENDS` to install [DeepTutor](https://github.com/HKUDS/DeepTutor) (Apache-2.0), a tutoring and
+study agent: it explains a topic, writes study notes and practice quizzes, checks answers and keeps track of what was
+learned. It is opt-in and gets an environment of its own.
+
+- **What it brings.** DeepTutor's tutor with its question bank, spaced review and memory, next to the harness's own files,
+  shell, skills and MCP servers. DeepTutor's own app isn't part of it: no knowledge bases, books or video lessons.
+- **What it remembers** stays with the task for its next messages. A new task starts without it.
+- **Questions.** It can stop and ask the person one, as other harnesses can, unless questions are switched off.
+- **The web.** It searches with DuckDuckGo, and web pages are fetched only from public addresses. Commands it runs have no
+  network.
+
 ### Dassi
 
 Add `dassi` to `HR_BACKENDS` to install [Dassi](https://dassi.ai), an agent that works in a real web browser: it opens
