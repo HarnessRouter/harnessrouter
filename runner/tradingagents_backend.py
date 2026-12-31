@@ -54,16 +54,26 @@ def history_path(cwd, sid):
     return path
 
 
-def load_history(cwd, sid):
+def load_session(cwd, sid):
     path = history_path(cwd, sid)
     if not path.is_file() or path.stat().st_size > _MAX_HISTORY:
         raise ValueError("Missing or oversized TradingAgents history")
-    messages = json.loads(path.read_bytes())
+    saved = json.loads(path.read_bytes())
+    messages = saved.get("messages") if isinstance(saved, dict) else saved
+    records = saved.get("records", []) if isinstance(saved, dict) else []
+    if not isinstance(records, list) or any(
+        not isinstance(row, dict) or row.get("id") != f"e{i}" for i, row in enumerate(records, 1)
+    ):
+        raise ValueError("Invalid TradingAgents evidence")
     if not isinstance(messages, list) or not messages or not all(
         isinstance(m, dict) and m.get("role") in ("assistant", "user", "tool") for m in messages
     ):
         raise ValueError("Invalid TradingAgents history")
-    return messages
+    return messages, records
+
+
+def load_history(cwd, sid):
+    return load_session(cwd, sid)[0]
 
 
 def session_present(cwd, cmd, sid):
@@ -74,10 +84,17 @@ def session_present(cwd, cmd, sid):
     return True
 
 
-def save_history(cwd, sid, messages):
+def save_history(cwd, sid, messages, records=()):
     path = history_path(cwd, sid)
     path.parent.mkdir(parents=True, exist_ok=True)
-    data = json.dumps(messages, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode()
+    saved = messages
+    if records:
+        # A session can move to another runner. Keep local evidence IDs and previews only.
+        saved = {"messages": messages, "records": [
+            {k: v for k, v in row.items() if k != "payload"} if row.get("local_only") else row
+            for row in records
+        ]}
+    data = json.dumps(saved, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode()
     if len(data) > _MAX_HISTORY:
         raise ValueError("Oversized TradingAgents history")
     stream = tempfile.NamedTemporaryFile(dir=path.parent, delete=False)

@@ -93,6 +93,10 @@ async def _exchange(proc, tools, request, emit):
         if not line:
             raise RuntimeError("TradingAgents exited without a result")
         msg = json.loads(line)
+        if msg["type"] == "unavailable":
+            emit({"type": "system", "subtype": "notice",
+                  "text": "Unavailable TradingAgents tools: " + ", ".join(msg["names"])})
+            continue
         if msg["type"] == "result":
             return msg
         if msg["type"] != "call":
@@ -119,7 +123,7 @@ async def _stop(proc):
             await proc.communicate()
 
 
-async def run_turn(job, *, bundle, relay_base, relay_token, history=(), emit):
+async def run_turn(job, *, bundle, relay_base, relay_token, history=(), emit, records=None):
     """Run in a dedicated session process. Keep the relay placeholder and history out of public events."""
     cwd = pathlib.Path(job["cwd"]).resolve(strict=True)
     node = shutil.which("node")
@@ -139,7 +143,10 @@ async def run_turn(job, *, bundle, relay_base, relay_token, history=(), emit):
             emit({"type": "system", "subtype": "skills_unavailable", "skills": tools.skills["skills_unavailable"]})
         for item in tools.skills["tools_unavailable"]:
             emit({"type": "system", "subtype": "notice", "tools_unavailable": [item], "text": item["reason"]})
-        request = {"model": job["model"], "base": relay_base, "token": relay_token,
+        prior = records or []
+        request = {"disabled": sorted(tools.disabled), "session": job.get("session_id") or uuid.uuid4().hex,
+                   "evidence": {"next": len(prior) + 1, "records": prior},
+                   "tauricKey": job.get("tauric_key"), "model": job["model"], "base": relay_base, "token": relay_token,
                    "instructions": tools.skills["instructions"], "prompt": job["prompt"], "history": history,
                    "tools": [tool.describe() for tool in tools._specs.values()]}
         proc = await asyncio.create_subprocess_exec(
@@ -153,6 +160,8 @@ async def run_turn(job, *, bundle, relay_base, relay_token, history=(), emit):
     finally:
         vimax_tools.close_stdio()
 
+    if records is not None:
+        records.extend(msg["records"])
     usage = msg["usage"]
     out = {"type": "result", "is_error": False, "result": msg["answer"],
            "usage": {"input_tokens": usage["inputTokens"], "output_tokens": usage["outputTokens"]}}
@@ -176,15 +185,16 @@ def _emit(event):
 
 async def _turn(job, token):
     sid = job.get("resume_session_id")
-    history = backend.load_history(job["cwd"], sid) if sid else []
+    history, records = backend.load_session(job["cwd"], sid) if sid else ([], [])
     sid = sid or uuid.uuid4().hex
     _emit({"type": "system", "subtype": "init", "session_id": sid, "model": job["model"]})
     loop = asyncio.get_running_loop()
     if os.name == "posix":
         loop.add_signal_handler(signal.SIGTERM, asyncio.current_task().cancel)
     try:
-        result, messages = await run_turn(job, bundle=job["bundle"], relay_base=job["relay_base"],
-                                          relay_token=token, history=history, emit=_emit)
+        result, messages = await run_turn(
+            {**job, "session_id": sid}, records=records, bundle=job["bundle"],
+            relay_base=job["relay_base"], relay_token=token, history=history, emit=_emit)
     except (asyncio.CancelledError, asyncio.TimeoutError) as exc:
         reason = "cancelled" if isinstance(exc, asyncio.CancelledError) else "timeout"
         messages = history
@@ -196,7 +206,7 @@ async def _turn(job, token):
     reason = result.get("reason")
     answered = result["subtype"] == "success" or reason == "capped"
     if answered or reason == "input_required":
-        backend.save_history(job["cwd"], sid, messages)
+        backend.save_history(job["cwd"], sid, messages, records)
     elif reason in ("cancelled", "timeout") and not history:
         backend.save_history(job["cwd"], sid, [{"role": "user", "text": job["prompt"]}])
     if answered and result["result"]:
@@ -207,6 +217,9 @@ async def _turn(job, token):
 def main():
     try:
         job = json.loads(os.environ.pop("HR_DRIVER_JOB"))
+        key = os.environ.pop("TAURIC_API_KEY", "")
+        if "TAURIC_API_KEY" in job.get("shell", {}).get("withhold", []):
+            job["tauric_key"] = key.strip()
         token = os.environ.pop("HR_TRADINGAGENTS_TOKEN")
         result = asyncio.run(_turn(job, token))
     except Exception as exc:

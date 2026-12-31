@@ -3,10 +3,57 @@ import { createInterface } from "node:readline";
 import OpenAI from "openai";
 import { z } from "zod";
 import { runAgent } from "tradingagents/src/agents/loop.ts";
-import { DATA_NOT_INSTRUCTIONS } from "tradingagents/src/agents/prompts.ts";
+import { randomUUID } from "node:crypto";
+import { calendarContext } from "tradingagents/src/engine/calendar.ts";
+import { TurnRuntime } from "tradingagents/src/engine/delegation.ts";
+import { EvidenceStore, restoreEvidence } from "tradingagents/src/tools/evidence-store.ts";
+import { evidenceTool } from "tradingagents/src/tools/evidence.ts";
+import { yahooProvider } from "tradingagents/src/data/yahoo/provider.ts";
+import { PolymarketClient } from "tradingagents/src/data/polymarket/client.ts";
+import { polymarketProvider } from "tradingagents/src/data/polymarket/provider.ts";
+import { TauricClient } from "tradingagents/src/data/tauric/client.ts";
+import { tauricProvider } from "tradingagents/src/data/tauric/provider.ts";
+import { builtinCatalog, matchTools, withSkills } from "tradingagents/src/agents/catalog.ts";
+import { mainPrompt } from "tradingagents/src/agents/prompts.ts";
+import { APP_NAME } from "tradingagents/src/contracts/index.ts";
+import { CAPABILITY_LABELS, route } from "tradingagents/src/data/router.ts";
+import { computeTools, dataTools } from "tradingagents/src/tools/catalog.ts";
 import { DEFAULT_LIMITS } from "tradingagents/src/contracts/limits.ts";
 import { ToolRegistry } from "tradingagents/src/tools/registry.ts";
 import { defineTool, ToolRefusalError } from "tradingagents/src/tools/tool.ts";
+
+function nativeTools(providers, disabled = [], clock = () => new Date()) {
+  const blocked = new Set(disabled);
+  const { capabilities, available } = route(providers);
+  const data = [];
+  const unavailable = [];
+  const missing = new Set();
+  for (const [capability, tool] of dataTools(capabilities, clock)) {
+    if (blocked.has(tool.name)) continue;
+    if (available.has(capability)) {
+      data.push(tool);
+    } else {
+      missing.add(CAPABILITY_LABELS[capability]);
+      unavailable.push(tool.name);
+    }
+  }
+
+  const names = data.map(tool => tool.name);
+  const catalog = builtinCatalog();
+  const agents = blocked.has("run_agent") ? [] : catalog.agents.flatMap(agent => {
+    const match = matchTools(agent.tools, names);
+    if (match.missing.length) return [];
+    return [{ ...agent, tools: match.tools, prompt: withSkills(agent, catalog.skills) }];
+  });
+
+  return {
+    data,
+    compute: computeTools().filter(tool => !blocked.has(tool.name)),
+    agents,
+    unavailable,
+    system: mainPrompt({ app: APP_NAME, missing: [...missing], keyAdds: false }),
+  };
+}
 
 function messagesFor({ system, messages }) {
   const out = [{ role: "system", content: system }];
@@ -71,15 +118,51 @@ function send(message) {
 
 async function turn(read, signal) {
   const job = await read();
+  const providers = {
+    yahoo: yahooProvider(),
+    polymarket: polymarketProvider(new PolymarketClient()),
+  };
+  if (job.tauricKey) providers.tauric = tauricProvider(new TauricClient({ apiKey: job.tauricKey }));
+  const { data, compute, agents, unavailable, system: prompt } = nativeTools(providers, job.disabled);
+  if (unavailable.length) send({ type: "unavailable", names: unavailable });
+  const core = [...compute];
+  if (!job.disabled.includes("evidence")) core.push(evidenceTool([...data, ...compute]));
+  const rows = [];
+  const evidence = new EvidenceStore(batch => rows.push(...batch), job.evidence);
+  const client = modelClient(job);
+  const id = randomUUID();
+  const calendar = calendarContext(new Date());
+  const usage = { inputTokens: 0, outputTokens: 0 };
+  function count(event) {
+    if (event.type !== "model.step.completed") return;
+    for (const part of [event.usage, event.setAside]) {
+      if (!part) continue;
+      usage.inputTokens += part.inputTokens;
+      usage.outputTokens += part.outputTokens;
+    }
+  }
+  const runtime = new TurnRuntime({
+    session: job.session, turn: id, main: id, client, data, core, evidence, agents,
+    skills: [], calendar, model: {}, limits: DEFAULT_LIMITS, clock: () => new Date(),
+    spentTokens: () => usage.inputTokens + usage.outputTokens,
+    emit: (_run, _parent, event) => count(event),
+  });
   const registry = new ToolRegistry();
   let asked = false;
+  // The loop can still visit sibling calls after ask_user ends the turn.
+  function register(tool) {
+    if (job.disabled.includes(tool.name)) return;
+    registry.add({ ...tool, async run(args, context) {
+      if (asked) throw new ToolRefusalError("Waiting for the person's answer.");
+      return tool.run(args, context);
+    } });
+  }
+  for (const tool of runtime.tools()) register(tool);
   let sequence = 0;
   for (const { name, description, parameters } of job.tools) {
-    registry.add(defineTool({
+    register(defineTool({
       name, description, input: z.fromJSONSchema(parameters), kind: "control", parallelSafe: false,
       async run(args) {
-        // ends stops the next model step, but the loop still visits siblings in this step.
-        if (asked) throw new ToolRefusalError("Waiting for the person's answer.");
         send({ type: "call", id: "ta-" + ++sequence, name, args });
         const reply = await read();
         if (reply.error) throw new ToolRefusalError(reply.error);
@@ -89,19 +172,26 @@ async function turn(read, signal) {
     }));
   }
   const system = [
-    "Research listed companies using the available tools. Cite the source and date of each figure.",
+    prompt, calendar, runtime.agentList(),
     "Distinguish reported data from estimates. Identify missing information and label the report as not investment advice.",
-    DATA_NOT_INSTRUCTIONS,
     registry.list().some(tool => tool.name === "ask_user")
       ? "Use ask_user for missing input. Ask alone and wait for the next turn."
       : "No person is available to answer questions. State any gaps without inventing missing data.",
     job.instructions,
   ].filter(Boolean).join("\n\n");
-  const outcome = await runAgent({
-    name: "main", system, tools: registry.list().map(t => t.name), caps: DEFAULT_LIMITS.question,
-  }, job.prompt, { registry, client: modelClient(job), signal, emit() {} }, job.history);
-  const { status, answer, usage, messages } = outcome;
-  send({ type: "result", status, answer, usage, messages });
+  try {
+    const { status, answer, messages } = await runAgent({
+      name: "main", system, tools: registry.list().map(t => t.name), caps: DEFAULT_LIMITS.question,
+    }, job.prompt, {
+      registry, client, signal, emit: count,
+      evidence: (step, abort) => evidence.scope(id, id, step, abort),
+    }, job.history);
+    const { records } = restoreEvidence(rows, new Set([id]));
+    send({ type: "result", status, answer, usage, messages, records });
+  } finally {
+    evidence.closeTurn(id);
+    await runtime.close();
+  }
 }
 
 async function main() {

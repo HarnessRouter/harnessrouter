@@ -129,6 +129,65 @@ def turn(endpoint, tmp_path, prompt, history=(), **kwargs):
     return result, messages
 
 
+def test_native_catalog_and_policy(endpoint, tmp_path):
+    endpoint.steps = ["Ready."]
+    turn(endpoint, tmp_path, "Research DEMO", tools_disabled=["quote", "calc"])
+    request = endpoint.requests[0]
+    names = {tool["function"]["name"] for tool in request["tools"]}
+    assert {"price_history", "prediction_markets", "indicators", "ask_user"} <= names
+    assert not names.intersection({"statements", "quote", "calc", "run_agent"})
+
+
+def test_native_evidence_survives_resume(endpoint, tmp_path):
+    endpoint.steps = [[("calc", {"expression": "17 * 3"})], "Computed."]
+    first, _ = _launch(endpoint, tmp_path, "Calculate", "first")
+    assert first[-1]["subtype"] == "success"
+    assert any("statements" in event.get("text", "") for event in first)
+    endpoint.steps = [[("evidence", {"id": "e1"})], "Recalled."]
+    second, _ = _launch(endpoint, tmp_path, "Show the result", "second", first[-1]["session_id"])
+    assert second[-1]["subtype"] == "success"
+    recalled = endpoint.requests[-1]["messages"][-1]
+    assert recalled["role"] == "tool" and "51" in recalled["content"]
+
+
+def test_question_stops_native_sibling(endpoint, tmp_path):
+    endpoint.steps = [[("ask_user", {"kind": "free_text", "prompt": "Which ticker?"}),
+                       ("calc", {"expression": "17 * 3"})]]
+    events, _ = _launch(endpoint, tmp_path, "Research", "first")
+    assert events[-1]["reason"] == "input_required"
+    _, records = driver.backend.load_session(tmp_path, events[0]["session_id"])
+    assert not any(record["tool"] == "calc" for record in records)
+
+
+@pytest.mark.parametrize("secret", [False, True])
+def test_tauric_requires_secret_reference(endpoint, tmp_path, monkeypatch, secret):
+    key = "fixture-only-data-key"
+    monkeypatch.setenv("TAURIC_API_KEY", key)
+    endpoint.steps = ["Ready."]
+    events, _ = _launch(endpoint, tmp_path, "Research", "first",
+                        shell={"withhold": ["TAURIC_API_KEY"] if secret else []})
+    names = {tool["function"]["name"] for tool in endpoint.requests[0]["tools"]}
+    assert ("statements" in names) == secret
+    assert ("run_agent" in names) == secret
+    assert key not in json.dumps([events, endpoint.requests])
+    assert key not in driver.backend.history_path(tmp_path, events[0]["session_id"]).read_text()
+
+
+def test_native_specialist_uses_relay(endpoint, tmp_path):
+    endpoint.steps = [[("run_agent", {"agent": "equity", "title": "Check DEMO",
+                                      "brief": "Review the supplied DEMO figures."})],
+                      "Specialist report.", "Finished."]
+    result, _ = turn(endpoint, tmp_path, "Research DEMO", tauric_key="dummy-tauric-secret")
+    assert result["subtype"] == "success"
+    assert result["usage"] == {"input_tokens": 21, "output_tokens": 6}
+    assert len(endpoint.requests) == 3
+    child = endpoint.requests[1]
+    assert child["model"] == "first"
+    names = {tool["function"]["name"] for tool in child["tools"]}
+    assert "statements" in names and "write_file" not in names
+    assert "dummy-tauric-secret" not in json.dumps(endpoint.requests)
+
+
 def test_tool_calls_with_stop_finish(endpoint, tmp_path):
     endpoint.tool_finish = "stop"
     endpoint.steps = [[("mcp__market__lookup", {})], "Done."]
@@ -172,6 +231,17 @@ def test_interrupted_first_turn_is_resumable(tmp_path, monkeypatch, error, reaso
     assert driver.backend.load_history(tmp_path, sid) == original
 
 
+def test_session_omits_local_only_evidence_payload(tmp_path):
+    messages = [{"role": "user", "text": "Compare the results"}]
+    local = {"id": "e1", "local_only": True, "preview": "Summary", "payload": {"raw": "local-only-data"}}
+    shared = {"id": "e2", "payload": {"value": 51}}
+    driver.backend.save_history(tmp_path, "abc", messages, [local, shared])
+    assert b"local-only-data" not in driver.backend.history_path(tmp_path, "abc").read_bytes()
+    assert driver.backend.load_session(tmp_path, "abc") == (
+        messages, [{"id": "e1", "local_only": True, "preview": "Summary"}, shared])
+    assert "payload" in local
+
+
 def test_interrupted_save_keeps_previous_messages(tmp_path, monkeypatch):
     import tradingagents_backend as backend
 
@@ -206,7 +276,7 @@ def test_rejects_invalid_jobs_before_creating_a_route(tmp_path, monkeypatch):
         assert error.value.status_code == status
 
 
-def _launch(endpoint, cwd, prompt, model, sid=None, *, relay=None, driver_cmd=None):
+def _launch(endpoint, cwd, prompt, model, sid=None, *, relay=None, driver_cmd=None, shell=None):
     from types import SimpleNamespace
 
     import tradingagents_backend as backend
@@ -220,7 +290,7 @@ def _launch(endpoint, cwd, prompt, model, sid=None, *, relay=None, driver_cmd=No
     cmd = backend.build(
         "openai-api", auth, model, prompt, str(cwd), env, driver_cmd=driver_cmd or command,
         relay=relay or (lambda base, key: (base, "placeholder")), resume_session_id=sid,
-        input_requests=True, agent_doc="Use the supplied data.", timeout_seconds=15,
+        input_requests=True, agent_doc="Use the supplied data.", timeout_seconds=15, shell=shell,
         mcp_servers=[{"name": "market", "url": endpoint.url + "/mcp", "disabledTools": ["disabled"],
                       "headers": {"Authorization": "private-header"}}])
     assert cmd == [sys.executable, backend.DRIVER]
