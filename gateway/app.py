@@ -29680,7 +29680,7 @@ def _plugin_blob_key(org: str, blob: str) -> str:
 def _skill_key(name: str) -> str:
     """The runner's skill directory name (its _skill_dir_name), so two skills the gateway sees
     as different cannot land in one folder."""
-    return re.sub(r"[^A-Za-z0-9_-]+", "-", str(name or ""))
+    return re.sub(r"[^A-Za-z0-9_-]+", "-", str(name or "").strip()).strip("-_") or "skill"
 def _plugin_json(raw: dict, path: str) -> tuple[object, str]:
     """(the document, "") or (None, why it does not parse). The why is the parser's reason and where it stopped,
     so a person can find the mistake (#725), and never the file's text."""
