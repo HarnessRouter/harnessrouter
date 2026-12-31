@@ -269,8 +269,9 @@ async def test_a_file_an_app_wrote_during_a_turn_and_the_agent_then_changed_is_t
     assert await box.shared() == {p: len(d) for p, d in want.items()} and await box.linked(name) == want[name]
 
 
-# What each route read from the store before files put since the turn were laid over the archive.
-READS = {"list": 6, "zip": 2, "share": 3, "link": 2, "list with no archive": 2}
+# What each route read from the store before files put since the turn were laid over the archive. One of them is the
+# session's record, read directly before the archive is fetched: it names the save that counts (_ws_blob_now).
+READS = {"list": 7, "zip": 3, "share": 4, "link": 3, "list with no archive": 3}
 
 
 @pytest.mark.parametrize("route", READS)

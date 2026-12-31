@@ -942,6 +942,7 @@ class RunnerWorkspaceFiles:
         self.key = key
         self.blob, self.kb = blob, kb
         self.ckpt_kb, self.key_for = ckpt_kb, key_for
+        self.key_now = None          # as CheckpointWorkspaceFiles.key_now
         self._client: httpx.AsyncClient | None = None
 
     def _c(self) -> httpx.AsyncClient:
@@ -1045,9 +1046,9 @@ class RunnerWorkspaceFiles:
           The refusal is the answer then, not a 200 that the next turn undoes."""
         if not self.blob or not self.ckpt_kb or not self.key_for:
             return WS_OK if live else WS_NOT_FOUND
-        key = self.key_for(sid)
         try:
             async with _ckpt_lock(sid):
+                key = await self.key_now(sid) if self.key_now else self.key_for(sid)
                 # an archive that could not be read is not a session without one
                 raw = await getattr(self.blob, "get_or_raise", self.blob.get)(self.ckpt_kb, key)
                 if not raw and op != "mkdir":
@@ -1124,6 +1125,12 @@ class CheckpointWorkspaceFiles:
         # async (sid, sha256 of the new archive) -> None, called after every rewrite. The gateway
         # sets it to record the archive's sha as the session's checkpoint sha (see _store).
         self.on_rewrite = on_rewrite
+        # async (sid) -> where the session's archive is now, set by the gateway: each save is an object of its own
+        # and the session's record names the one that counts. Without it, `key_for`.
+        self.key_now = None
+
+    async def _key(self, sid: str) -> str:
+        return await self.key_now(sid) if self.key_now else self.key_for(sid)
 
     async def _store(self, sid: str, key: str, tar: bytes) -> bool:
         """Put a rewritten archive. A sandbox kept warm from the last turn still holds the OLD
@@ -1148,7 +1155,7 @@ class CheckpointWorkspaceFiles:
         member = _safe_member(path)
         if not member:
             return None
-        raw = await self.blob.get(self.kb, self.key_for(sid))
+        raw = await self.blob.get(self.kb, await self._key(sid))
         if not raw:
             return None
 
@@ -1176,9 +1183,8 @@ class CheckpointWorkspaceFiles:
         member = _safe_member(path)
         if not member:
             return False
-        key = self.key_for(sid)
         async with _ckpt_lock(sid):
-            return await self._write_locked(sid, key, member, data)
+            return await self._write_locked(sid, await self._key(sid), member, data)
 
     async def _write_locked(self, sid: str, key: str, member: str, data: bytes) -> bool:
         raw = await self.blob.get(self.kb, key)
@@ -1241,9 +1247,9 @@ class CheckpointWorkspaceFiles:
         dest = _safe_member(to) if op == "move" else ""
         if not member or (op == "move" and not dest):
             return WS_BAD_PATH
-        key = self.key_for(sid)
         async with _ckpt_lock(sid):
             try:
+                key = await self._key(sid)
                 raw = await self.blob.get(self.kb, key)
                 outcome, tar = await asyncio.to_thread(tar_change, raw, op, member, dest)
             except Exception:      # noqa: BLE001

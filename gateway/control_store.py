@@ -15,19 +15,20 @@ Design contract:
   state co-locates and no cross-org scan is ever needed.
 - Idempotency: id=f"idem::{org}::{sha}". reserve() does create_item; a 409 means
   another request already reserved it — the caller reads the winner and replays.
-- Lease: id=f"lease::{org}::{sid}". A monotonic integer `fence` is bumped once per
-  turn; the turn carries its fence and only commits a checkpoint if the lease
-  fence still equals it (a newer turn would have advanced it → stale writer skips).
+- Lease: id=f"lease::{org}::{sid}". Each turn that takes the session gets a `fence` no
+  hold before it had, higher than the last; the turn carries it, and what it does late is
+  refused once the lease has another (a newer turn took the session).
 - Response control: id=f"resp::{org}::{rid}". `terminal` is a one-way latch — once
   a terminal status (cancelled/completed/failed/incomplete) is set, no later write
   may move it back to a live status. This makes cancellation monotonic.
 
-FAIL-CLOSED where correctness demands it (idempotency reserve), best-effort where
-it only optimizes (lease/heartbeat) — each call site decides. When COSMOS_ENDPOINT
-is unset (local dev), enabled() is False and callers fall back to prior behavior.
+FAIL-CLOSED where correctness demands it (idempotency reserve, taking a session's lease),
+best-effort where it only optimizes — each call site decides. When no store is configured
+enabled() is False, and no turn runs in a session: nothing could say whether one already does.
 """
 from __future__ import annotations
 
+import asyncio
 import os
 import time
 
@@ -177,157 +178,138 @@ async def idem_release(org: str, sha: str, resp_id: str) -> None:
         cont = await _container()
         cur = await cont.read_item(f"idem::{org}::{sha}", partition_key=_pk(org))
         if str(cur.get("resp_id") or "") == resp_id:
-            await cont.delete_item(f"idem::{org}::{sha}", partition_key=_pk(org))
-    except cex.CosmosResourceNotFoundError:
+            # only what was read: a key given back and reserved again in between is the other request's
+            await cont.delete_item(f"idem::{org}::{sha}", partition_key=_pk(org),
+                                   etag=cur["_etag"], match_condition=_IF_MATCH)
+    except (cex.CosmosResourceNotFoundError, cex.CosmosAccessConditionFailedError):
         return
     except Exception:  # noqa: BLE001
         return
 
 
 # ── per-session execution lease (fencing) ──────────────────────────────────────
-async def lease_acquire(org: str, sid: str, owner: str, ttl_s: int) -> int:
-    """Bump and take the session lease; returns THIS turn's fence token (monotonic
-    int). A newer turn will get a higher fence, so a stale turn detects it lost the
-    workspace at checkpoint time. Best-effort: returns 0 on contention exhaustion OR
-    any store error (the caller then behaves as today — no fencing, but the turn
-    still runs). NOTE: fencing is not yet wired into the turn path (deferred)."""
-    cex = _exceptions()
+# One document a session. While a turn has it: `owner` (the response), `fence` (which hold of the session this is),
+# `ts` (its last heartbeat), `expires` (0 once it was given back) and `work` (what it last sent to the runner, so that
+# whoever finds the hold lapsed can ask the runner about it: _runner_is_free in app.py).
+def _lease_id(org: str, sid: str) -> str:
+    return f"lease::{org}::{sid}"
+
+
+async def lease_read(org: str, sid: str) -> dict | None:
+    """The session's lease as it stands, None when it has none. Raises when the store can't say."""
+    cont = await _container()
     try:
-        cont = await _container()
-        doc_id = f"lease::{org}::{sid}"
-        for _ in range(5):                   # bounded CAS retry
-            try:
-                cur = await cont.read_item(doc_id, partition_key=_pk(org))
-                fence = int(cur.get("fence", 0)) + 1
-                cur.update(fence=fence, owner=owner, expires=time.time() + ttl_s,
-                           ts=time.time(), ttl=max(int(ttl_s) * 4, 3600))
-                await cont.replace_item(doc_id, cur,
-                                        etag=cur["_etag"], match_condition=_IF_MATCH)
-                return fence
-            except cex.CosmosResourceNotFoundError:
-                try:
-                    await cont.create_item({"id": doc_id, "pk": _pk(org), "kind": "lease",
-                                            "fence": 1, "owner": owner,
-                                            "expires": time.time() + ttl_s,
-                                            "ts": time.time(), "ttl": max(int(ttl_s) * 4, 3600)})
-                    return 1
-                except cex.CosmosResourceExistsError:
-                    continue                 # someone created it first — retry the read/bump
-            except cex.CosmosAccessConditionFailedError:
-                continue                     # ETag moved under us — retry
-        return 0                             # gave up (contention) → unfenced fallback
-    except Exception:                        # noqa: BLE001 — store down: fail open per docstring
-        return 0
+        return await _retryable(lambda: cont.read_item(_lease_id(org, sid), partition_key=_pk(org)))
+    except _exceptions().CosmosResourceNotFoundError:
+        return None
 
 
-async def lease_admit(org: str, sid: str, owner: str, ttl_s: int, *,
-                      reject_on_conflict: bool = False, fresh_s: float = 75.0) -> dict:
-    """Admission gate at turn start. Reads the session lease and classifies the incumbent:
-    a DIFFERENT owner counts as an ACTIVE conflict only if its lease is BOTH live (expires in
-    the future) AND fresh (heartbeated within `fresh_s`) — so a crashed/completed-but-unreleased
-    lease (which stops renewing) does NOT falsely reject a legitimate follow-up.
+async def lease_admit(org: str, sid: str, owner: str, ttl_s: int, *, fresh_s: float = 75.0, free=None,
+                      work: dict | None = None, asked: dict | None = None, keep_s: int = 3600) -> dict:
+    """Take the session for `owner`, or say who has it: {fence, rejected, holder, asked}.
 
-    Returns {fence, conflict, rejected, holder}.
-    - reject_on_conflict=False (observe): ALWAYS take ownership (bump fence) and just report the
-      conflict — the turn proceeds; fence identifies it for checkpoint/heartbeat.
-    - reject_on_conflict=True (enforce): on an ACTIVE conflict, DO NOT touch the lease (never steal
-      the running turn's fence — that would make ITS checkpoint stale) and return rejected=True so
-      the caller refuses the duplicate. Otherwise take ownership.
-    Best-effort: on any store error returns {fence:0, conflict:False, rejected:False} → fail OPEN."""
-    cex = _exceptions()
-    doc_id = f"lease::{org}::{sid}"
-    now = time.time()
-    try:
-        cont = await _container()
-        for _ in range(5):
-            try:
-                cur = await cont.read_item(doc_id, partition_key=_pk(org))
-                held_by = str(cur.get("owner") or "")
-                live = float(cur.get("expires") or 0) > now
-                fresh = (now - float(cur.get("ts") or 0)) < fresh_s
-                other = bool(held_by and held_by != owner)
-                conflict = bool(live and other)
-                active_conflict = bool(conflict and fresh)
-                if reject_on_conflict and active_conflict:
-                    # Refuse WITHOUT modifying the lease — the incumbent keeps its fence.
-                    return {"fence": 0, "conflict": True, "rejected": True, "holder": held_by}
-                fence = int(cur.get("fence", 0)) + 1
-                cur.update(fence=fence, owner=owner, expires=now + ttl_s, ts=now,
-                           ttl=max(int(ttl_s) * 4, 3600))
-                try:
-                    await cont.replace_item(doc_id, cur, etag=cur["_etag"], match_condition=_IF_MATCH)
-                    return {"fence": fence, "conflict": conflict, "rejected": False, "holder": held_by}
-                except cex.CosmosAccessConditionFailedError:
-                    continue                 # another writer moved it — re-read
-            except cex.CosmosResourceNotFoundError:
-                try:
-                    await cont.create_item({"id": doc_id, "pk": _pk(org), "kind": "lease",
-                                            "fence": 1, "owner": owner, "expires": now + ttl_s,
-                                            "ts": now, "ttl": max(int(ttl_s) * 4, 3600)})
-                    return {"fence": 1, "conflict": False, "rejected": False, "holder": ""}
-                except cex.CosmosResourceExistsError:
-                    continue
-        return {"fence": 0, "conflict": False, "rejected": False, "holder": ""}
-    except Exception:  # noqa: BLE001 — store down: fail open (turn runs unfenced)
-        return {"fence": 0, "conflict": False, "rejected": False, "holder": ""}
+    `asked` names the request the session is taken for ({key, hash} of its idempotency key), in the same write: whoever
+    is refused is told it, and so knows its own request sent twice from another one. `keep_s` is how long the document
+    outlives its last write: as long as the work it names may go on, since that is asked about after the lease lapsed.
 
+    A lease whose holder still renews it is that holder's: rejected, and the document is left as it is. One that lapsed,
+    was given back or is not there says nothing about the runner, so `free` is asked with the document that was read:
+    False is a turn that still runs (rejected, untouched), and whatever it raises goes to the caller, untouched too. The
+    lease is then taken only over that very document: a holder that renewed meanwhile, or another that took it, makes
+    the answer worthless, and everything is asked again.
 
-async def lease_renew(org: str, sid: str, owner: str, fence: int, ttl_s: int) -> bool:
-    """Heartbeat: extend the lease expiry while WE still hold `fence`. Without this a long turn's
-    lease would expire and a follow-up could steal it and wipe the live workspace. Best-effort."""
-    if fence <= 0:
-        return False
-    cex = _exceptions()
-    doc_id = f"lease::{org}::{sid}"
-    try:
-        cont = await _container()
-        cur = await cont.read_item(doc_id, partition_key=_pk(org))
-        if int(cur.get("fence", 0)) != fence or str(cur.get("owner") or "") != owner:
-            return False                     # superseded — we no longer hold it
-        cur.update(expires=time.time() + ttl_s, ts=time.time())
+    The fence is never used twice, not even after the document expired: it is the time in milliseconds, or one more than
+    the last one. Raises when the store can't say; fence 0 when others kept changing the document."""
+    cont, cex, doc_id = await _container(), _exceptions(), _lease_id(org, sid)
+    for _ in range(5):
+        cur = await lease_read(org, sid)
+        held = cur or {}
+        now = time.time()
+        said = {"fence": 0, "rejected": True, "holder": str(held.get("owner") or ""),
+                "asked": held.get("asked") or {}}
+        if float(held.get("expires") or 0) > now and now - float(held.get("ts") or 0) < fresh_s:
+            return said
+        if free is not None and not await free(cur):
+            return said
+        now = time.time()
+        fence = max(int(now * 1000), int(held.get("fence") or 0) + 1)
+        doc = {"id": doc_id, "pk": _pk(org), "kind": "lease", "fence": fence, "owner": owner, "ts": now, "expires": now + ttl_s,
+               "ttl": max(int(ttl_s) * 4, int(keep_s)), "work": work or {}, "asked": asked or {}}
         try:
-            await cont.replace_item(doc_id, cur, etag=cur["_etag"], match_condition=_IF_MATCH)
-            return True
-        except cex.CosmosAccessConditionFailedError:
-            return False
+            if cur is None:
+                await cont.create_item(doc)
+            else:
+                await cont.replace_item(doc_id, doc, etag=cur["_etag"], match_condition=_IF_MATCH)
+        except (cex.CosmosAccessConditionFailedError, cex.CosmosResourceExistsError, cex.CosmosResourceNotFoundError):
+            continue                         # renewed, taken or gone since it was read
+        except asyncio.CancelledError:
+            await asyncio.shield(lease_release(org, sid, owner, fence))      # it may have landed
+            raise
+        except Exception:
+            # landed with its answer lost, or not at all: the document says which
+            after = await lease_read(org, sid) or {}
+            if int(after.get("fence") or 0) != fence or after.get("owner") != owner:
+                raise
+        return {"fence": fence, "rejected": False, "holder": said["holder"], "asked": {}}
+    return {"fence": 0, "rejected": False, "holder": "", "asked": {}}
+
+
+async def lease_renew(org: str, sid: str, owner: str, fence: int, ttl_s: int, work: dict | None = None) -> dict:
+    """Heartbeat, and `work` recorded with it: {held, owner}. `held` is True once this hold is renewed, False when the
+    session is certainly not this hold's any more (`owner` then has it, "" for nobody), and None when the store can't
+    say, which is neither. A lease that was given back stays given back."""
+    unsure = {"held": None, "owner": ""}
+    cex = _exceptions()
+    try:
+        cont = await _container()
+        for _ in range(3):
+            cur = await lease_read(org, sid) or {}
+            if int(cur.get("fence") or 0) != fence or str(cur.get("owner") or "") != owner or not cur.get("expires"):
+                return {"held": False, "owner": str(cur.get("owner") or "")}
+            now = time.time()
+            cur.update(expires=now + ttl_s, ts=now, work=work or {})
+            try:
+                await cont.replace_item(cur["id"], cur, etag=cur["_etag"], match_condition=_IF_MATCH)
+                return {"held": True, "owner": owner}
+            except (cex.CosmosAccessConditionFailedError, cex.CosmosResourceNotFoundError):
+                continue
     except Exception:  # noqa: BLE001
-        return False
+        return unsure
+    return unsure
 
 
-async def lease_release(org: str, sid: str, owner: str, fence: int) -> None:
-    """Turn end: relinquish the lease (expire it now) if we still hold `fence`, so a follow-up
-    turn admits without waiting out the TTL. Best-effort; never blocks turn completion."""
+async def lease_release(org: str, sid: str, owner: str, fence: int, work: dict | None = None) -> None:
+    """Turn end: give the session back (expire it now) if we still hold `fence`, so a follow-up turn is admitted
+    without waiting out the TTL. `work` stays on it when the runner never said that work was over: the next request
+    asks. Best-effort; never blocks turn completion."""
     if fence <= 0:
         return
     cex = _exceptions()
-    doc_id = f"lease::{org}::{sid}"
     try:
         cont = await _container()
-        cur = await cont.read_item(doc_id, partition_key=_pk(org))
-        if int(cur.get("fence", 0)) != fence or str(cur.get("owner") or "") != owner:
-            return
-        cur.update(expires=0, ts=time.time())
-        try:
-            await cont.replace_item(doc_id, cur, etag=cur["_etag"], match_condition=_IF_MATCH)
-        except cex.CosmosAccessConditionFailedError:
-            return
+        for _ in range(5):
+            cur = await lease_read(org, sid) or {}
+            if int(cur.get("fence") or 0) != fence or str(cur.get("owner") or "") != owner:
+                return
+            cur.update(expires=0, ts=time.time(), work=work or {})
+            try:
+                await cont.replace_item(cur["id"], cur, etag=cur["_etag"], match_condition=_IF_MATCH)
+                return
+            except cex.CosmosAccessConditionFailedError:
+                continue                     # our own last renewal landed in between, or a newer holder: read again
     except Exception:  # noqa: BLE001
         return
 
 
 async def lease_still_held(org: str, sid: str, fence: int) -> bool:
-    """True iff the lease fence is UNCHANGED since this turn acquired it. Used to
-    gate the checkpoint write so a superseded turn never clobbers newer work.
-    Fail-safe: if the store is unreadable we return True (write proceeds) rather
-    than silently drop a checkpoint — availability over the rare stale-write race,
-    since a single-turn session never advances its own fence."""
+    """False only when the session is certainly another hold's by now. Unread is held: what asks (a turn's end, its
+    checkpoint, its meter) then lands on the session's record only while that still carries the turn's mark. What
+    can't be taken back afterwards asks lease_renew, which tells the two apart."""
     if fence <= 0:
-        return True                      # unfenced (store was down at acquire) — don't block
+        return True
     try:
-        cont = await _container()
-        cur = await cont.read_item(f"lease::{org}::{sid}", partition_key=_pk(org))
-        return int(cur.get("fence", 0)) == fence
-    except Exception:
+        return int((await lease_read(org, sid) or {}).get("fence") or 0) == fence
+    except Exception:  # noqa: BLE001
         return True
 
 

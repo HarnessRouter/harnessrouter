@@ -161,13 +161,13 @@ def test_the_accept_time_write_stamps_the_heartbeat():
     src = pathlib.Path(gw.__file__).read_text()
     i = src.index('"running_response_id": resp_id, "runner_turn_id": "",')
     assert '"heartbeat": str(time.time())' in src[i:i + 200]
-    assert src.count("async with _turn_slot(org, sid):") == 3
+    assert src.count("async with _turn_slot(org, sid, lease=lease):") == 3
     assert src.count("async with _tenant_sem(org), _global_sem():") == 1   # inside _turn_slot only
     slot = src[src.index("async def _turn_slot("):src.index("def _pool_is_local(")]
     assert "async with _tenant_sem(org), _global_sem():" in slot
     # a branch's preparation takes the same gates, through the slot, without its heartbeat: a typed branch's, and a
-    # call's placed with branch_from
-    assert src.count("async with _turn_slot(org, sid, heartbeat=False):") == 2
+    # call's placed with branch_from. The client of either may leave while it waits
+    assert src.count("async with _turn_slot(org, sid, heartbeat=False, lease=lease):") == 2
 
 
 def test_a_branch_preparation_holds_the_gates_and_writes_no_heartbeat(monkeypatch):

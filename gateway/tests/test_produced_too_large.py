@@ -243,7 +243,10 @@ class _Store:
         return None
 
     async def lease_renew(self, *a, **k):
-        return None
+        return {"held": True, "owner": "resp_adopt"}
+
+    async def lease_still_held(self, *a, **k):
+        return True
 
     async def lease_release(self, *a, **k):
         return None

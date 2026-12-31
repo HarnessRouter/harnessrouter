@@ -234,7 +234,7 @@ def test_a_turn_whose_cancel_marker_could_not_be_written_logs_its_shape(monkeypa
     TestClient(gw.app).post("/v1/responses", json={"input": "hi", "harness_id": "h_lines", "stream": True})
     out = capsys.readouterr().out
     _clean(out)
-    assert "[cancel] accept-time running_response_id write failed" in out and "type=RuntimeError" in out
+    assert "[lease] accept-time stamp failed" in out and "type=RuntimeError" in out
 
 
 # ── names the gateway knows, and lengths ────────────────────────────────────────────────────────

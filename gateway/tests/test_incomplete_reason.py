@@ -81,19 +81,6 @@ def test_a_finishing_owner_is_not_settled_from_under(monkeypatch):
     assert out["status"] == "incomplete" and calls == ["put"]
 
 
-def test_a_refused_turn_leaves_the_session_as_it_found_it():
-    """The lease is checked before the session is stamped running/starting: a follow-up refused
-    as 'already in progress' must not leave a finished session looking live, or the orphan sweep
-    adopts it and every retry is refused in turn (omp follow-ups, 2026-09-15)."""
-    import inspect
-    src = inspect.getsource(A._resp_execute)
-    admit = src.index("control_store.lease_admit(")
-    stamp = src.index('"turn_status": "starting"')
-    assert admit < stamp, "the session must be stamped only after admission"
-    refused = src.index('"a turn is already in progress for this session"')
-    assert refused < stamp, "a refused turn returns before the stamp"
-
-
 class _Resp:
     def __init__(self, code):
         self.status_code = code

@@ -1397,6 +1397,7 @@ docker build -t harnessrouter --build-arg WITH_BROWSER=1 .
 | `HR_SANDBOX_TRUST` | `owner` | You own the box, the agent and the key, so the key is handed over directly rather than brokered. |
 | `HARNESS_WORKSPACE` | `/data/workspaces` | One directory per session, on the volume, so a restart doesn't discard work in flight. |
 | `HR_WS_MARKER_DIR` | `/data/ws-markers` | Which checkpoint each workspace holds, on the volume too. After a restart the next turn finds the workspace where the interrupted turn left it, instead of restoring the previous checkpoint over it. |
+| `HR_LEASE_FRESH_S` | `75` | After a crash, how many seconds the session of an interrupted task stays busy before the next request asks the runner whether that task is over ([One task at a time in a session](#run-a-task)). A clean stop gives the session back at once. Keep it well above 24, the seconds between two signs of life from a running task. |
 | `HR_STEP_CHECKPOINT` | off | Off here: the workspace already sits on the volume and outlives a restart (`HARNESS_WORKSPACE`, `HR_WS_MARKER_DIR`). `1` also saves the workspace after each finished tool step while a task runs, so a sandbox that dies mid-task keeps the steps before it. Turn it on when the workspace lives somewhere a restart loses, such as `/tmp`. |
 | `HR_STEP_CHECKPOINT_EVERY_S` | `30` | With `HR_STEP_CHECKPOINT=1`, at most one save per this many seconds per session. A step that finishes inside the interval is saved when it ends, not dropped. |
 | `HR_STEP_CHECKPOINT_MAX_BYTES` | `268435456` | With `HR_STEP_CHECKPOINT=1`, a session whose last save was larger than this (256 MiB) is saved only when its task ends, since each save copies the whole workspace. |
@@ -1558,6 +1559,28 @@ back at once with the task's id and `status: in_progress`, and `GET /v1/response
 it until it ends. Attached files land in the task's working directory under the name you give;
 a relative path in `filename` (`inputs/report.pdf`) puts the file in that folder.
 
+**One task at a time in a session.** A request for a session that is still running a task answers **409** with
+`code: "session_busy"`, however it names the session (`previous_response_id` or `metadata.session_id`) and
+whether or not it streams. Nothing of it is kept: no response, no change to the session, and its
+`Idempotency-Key` is free. Wait until the running task has ended (`GET /v1/responses/{id}`), then send the same
+request again, with the same key if it had one. No wait is suggested in the answer, since the server does not know
+how long a task will take; when you poll, leave a few seconds between tries. Different sessions do not wait for
+each other, and a branch (`branch: true`) starts a session of its own.
+
+- A request sent again with the `Idempotency-Key` of the task that is running is that task, not a second one: it
+  is answered with that task's response.
+- `POST /v1/responses/{id}/cancel` stops that response and no other. The session is busy for a few seconds more,
+  while the task ends and its files are saved.
+- A task that waits for a free slot on a busy server holds its session too. Cancel it, or close the connection of a
+  request that streams or waits for the whole answer, and it is never started. A task that already runs goes on
+  without its client, and so does one sent with `background: true`.
+- An answer to a task's question that meets a busy session leaves the question open.
+- **503** `server_error` with a `Retry-After` header means the server could not tell whether the session is free: its
+  control store or the runner did not answer. Nothing was started or kept; send the same request again after that many
+  seconds.
+- After a crash the session stays busy for `HR_LEASE_FRESH_S` seconds. The next request then asks the runner about the
+  interrupted task: over, and the session is free; still working, **409**; no answer, **503**.
+
 **How much the model thinks.** A task can say it, with the Responses API's own field:
 
 ```bash
@@ -1599,7 +1622,7 @@ All paths below are relative to the API base above and use the same Bearer key.
 | Read session history | `GET /v1/sessions/{session_id}/turns` |
 | Upload inputs or retrieve outputs | `POST /v1/files`; `GET /v1/sessions/{session_id}/files` |
 | Read or change one workspace file between turns | `GET`, `PUT` or `DELETE /v1/sessions/{session_id}/files/{path}` (`PUT` takes `{"content": "..."}` or `{"content_b64": "..."}`; `DELETE` removes a folder with everything in it); `POST /v1/sessions/{session_id}/files/{path}:mkdir` makes a folder and its parents (`created: false` when it was already there); `POST /v1/sessions/{session_id}/files/{path}:move` with `{"to": "<path>"}` renames a file or folder and never overwrites (409 `file_exists`). The next turn sees each change. All but `GET` answer 409 `session_busy` while a turn runs, and every one refuses a path that leaves the workspace; `DELETE`, `:mkdir` and `:move` also refuse the agent's own files (`.git`, `.harness`, a base's skills and memory) A path with any segment that starts with a dot is refused on all of these, and so is a link that lands on one: those hold the runner's and the agent's own state. |
-| Cancel work | `POST /v1/responses/{response_id}/cancel` |
+| Cancel work | `POST /v1/responses/{response_id}/cancel`: that response only, never a later one of its session |
 | Delete | `DELETE /v1/sessions/{session_id}`, `DELETE /v1/responses/{response_id}`, `DELETE /v1/harnesses/{harness_id}`, `DELETE /v1/files/{file_id}`, `DELETE /v1/mcp-secrets/{ref}`; what each removes and when is in [What a delete removes, and when](#what-a-delete-removes-and-when) |
 | Describe the API | `GET /v1/openapi.json`, the surface above as an OpenAPI document, readable without a login |
 | Inspect execution | `GET /v1/sessions/{session_id}/turns` for the turns; `GET /v1/traces/{session_id}/all` for the stored event stream of the harness as newline-delimited JSON, one event per line (`content-type: application/x-ndjson`; assistant, tool and result events as the CLI emitted them); `/v1/traces/{session_id}/events?chunk=N` reads one stored chunk. Provider-call spans (the model requests behind a turn) are part of the hosted service's observability, not of this edition |

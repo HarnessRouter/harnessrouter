@@ -54,8 +54,10 @@ def _prev(pend: dict) -> dict:
 
 
 @pytest.fixture(autouse=True)
-def _no_control_store(monkeypatch):
-    monkeypatch.setattr(gw.control_store, "enabled", lambda: False)
+def _own_control_store(monkeypatch, tmp_path):
+    import control_sqlite
+    monkeypatch.setattr(gw.control_store, "_cont", control_sqlite.SqliteContainer(str(tmp_path / "control.db")))
+    monkeypatch.setattr(gw.control_store, "enabled", lambda: True)
 
 
 def _accept(pend: dict, stored: bool = True, **answer) -> dict:

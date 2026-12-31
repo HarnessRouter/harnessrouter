@@ -17,6 +17,8 @@ import os
 import pathlib
 import re
 import sys
+import tempfile
+import time
 
 import httpx
 import pytest
@@ -146,6 +148,13 @@ class World:
             self.labels.setdefault(vid, label)
             self.graph.setdefault(vid, {}).update({k: v for k, v in props.items()})
 
+        async def graph_update_if(label, vid, was, props):
+            now = self.graph.get(vid)
+            if now is None or any(str(now.get(k) or "") != str(x) for k, x in was.items()):
+                return False
+            await graph_upsert(label, vid, props)
+            return True
+
         async def graph_find(label, where=None, **kw):
             return [{**v, "id": k} for k, v in self.graph.items() if self.labels.get(k, label) == label
                     and all(str(v.get(f)) == str(x) for f, x in (where or {}).items())]
@@ -217,6 +226,7 @@ class World:
         mp.setattr(gw, "_harness_vertex", vertex_get)
         mp.setattr(gw.BACKING.graph, "get", vertex_get)
         mp.setattr(gw.BACKING.graph, "upsert", graph_upsert)
+        mp.setattr(gw.BACKING.graph, "update_if", graph_update_if)
         mp.setattr(gw.BACKING.graph, "find", graph_find)
         mp.setattr(gw.BACKING.graph, "find_strict", graph_find)
         mp.setattr(gw, "_vg_edge", nothing)
@@ -230,8 +240,24 @@ class World:
         mp.setattr(gw, "plugs_mcp", plugs_mcp)
         mp.setattr(gw, "_report_usage", lambda org, metric, amount, **kw: self.usage.append((org, metric, amount, kw)))
         mp.setattr(gw, "_spawn_forever", lambda name, fn: self.spawned.append(name))
-        mp.setattr(gw.control_store, "enabled", lambda: False)
-        mp.setattr(gw, "_REALTIME_LOCKS", {})
+        import control_sqlite
+        # a store of its own: a call on a session holds that session as a turn does, and is refused without one
+        mp.setattr(gw.control_store, "_cont", control_sqlite.SqliteContainer(
+            os.path.join(tempfile.mkdtemp(prefix="hr-rt-"), "control.db")))
+        mp.setattr(gw.control_store, "enabled", lambda: True)
+        locks: dict[str, float] = {}
+
+        async def try_lock(name, ttl_s):
+            if locks.get(name, 0.0) > time.time():
+                return False
+            locks[name] = time.time() + ttl_s
+            return True
+
+        async def unlock(name):
+            locks.pop(name, None)
+        mp.setattr(gw, "_REALTIME_LOCKS", locks)                 # where the tests look for what a call holds
+        mp.setattr(gw.control_store, "try_lock", try_lock)
+        mp.setattr(gw.control_store, "unlock", unlock)
         mp.setattr(rp, "transport", httpx.MockTransport(
             lambda r: self.rth.handle(r) if r.url.host == "rth.internal" else azure(r)))
         mp.setattr(rp, "clock", lambda: self.now[0])
@@ -484,6 +510,34 @@ def test_a_session_with_a_call_live_or_a_turn_running_is_busy(w):
     e = _refused(lambda: w.create(session_id=sid))
     assert e.status_code == 409 and _code(e) == "session_busy" and e.detail["message"] == rp.TURN_BUSY
     assert len(w.calls()) == 1
+
+
+def test_a_call_being_placed_holds_its_session_as_a_turn_does(w, tmp_path, monkeypatch):
+    import control_sqlite
+    cs = gw.control_store
+    monkeypatch.setattr(cs, "_cont", control_sqlite.SqliteContainer(str(tmp_path / "control.db")))
+    monkeypatch.setattr(cs, "enabled", lambda: True)
+    monkeypatch.setattr(cs, "_ENDPOINT", "")
+    monkeypatch.setattr(cs, "_local_mode", lambda: True)
+    sid = _typed_session(w)
+    org = w.graph[sid]["tenant"]
+
+    def admit(owner):
+        return asyncio.run(cs.lease_admit(org, sid, owner, 90))
+    turn = admit("resp_turn")                                       # a turn accepted, and not on the session yet
+    e = _refused(lambda: w.create(session_id=sid))
+    assert e.status_code == 409 and _code(e) == "session_busy" and e.detail["message"] == rp.TURN_BUSY
+    assert w.calls() == {}
+    asyncio.run(cs.lease_release(org, sid, "resp_turn", turn["fence"]))
+    placing, held = gw._realtime_context, []
+
+    async def context(at):
+        held.append(await cs.lease_admit(org, sid, "resp_meanwhile", 90))
+        return await placing(at)
+    monkeypatch.setattr(gw, "_realtime_context", context)
+    out = w.create(session_id=sid)
+    assert [h["rejected"] for h in held] == [True] and w.graph[sid]["rt_call"] == out["call_id"]
+    assert not admit("resp_after").get("rejected")                   # given back: the live call itself refuses a turn now
 
 
 def test_a_call_that_ended_leaves_its_session_ready_for_the_next(w):

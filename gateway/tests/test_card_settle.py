@@ -10,7 +10,7 @@ import app as gw  # noqa: E402
 
 def _wire(monkeypatch, vertex, indexed):
     async def vget(sid): return vertex
-    async def index(base, m): indexed.append((base, dict(m)))
+    async def index(base, m, **_kw): indexed.append((base, dict(m)))
     monkeypatch.setattr(gw, "_vertex_get", vget)
     monkeypatch.setattr(gw, "_index_manifest", index)
     monkeypatch.setattr(gw, "_prefix_from_vertex", lambda sid, v: "org/1_sid")
