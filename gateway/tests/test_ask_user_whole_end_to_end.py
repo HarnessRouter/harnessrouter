@@ -30,7 +30,7 @@ def test_one_question_with_long_texts_reaches_the_person_whole():
     assert item["options"][0] == {"id": "i" * 400, "label": "A" * 900, "description": "O" * 2000}
     assert item["options"][1]["label"] == "B" * 700
     prose = gw._input_request_text(item)
-    assert "P" * 9000 in prose and "D" * 5000 in prose and f"- {'A' * 900} ({'i' * 400})" in prose
+    assert "P" * 9000 in prose and "D" * 5000 in prose and f"- {'A' * 900}: {'O' * 2000} ({'i' * 400})" in prose
 
 
 def test_a_form_with_long_texts_reaches_the_person_whole():

@@ -1280,6 +1280,7 @@ def _asked(tmp_path, call, ask=True):
     return asyncio.run(dd._run(job, lambda _e: None, client=client)), client
 
 
+@needs_deeptutor
 def test_a_quiz_is_asked_whole_and_the_model_is_told_to_ask_it_there(tmp_path):
     questions = [{"prompt": f"Question {n}? " + "x" * 900} for n in range(1, 6)] + [
         {"prompt": "Which one?", "options": [{"label": f"option {n} " + "y" * 130} for n in range(1, 11)]}]
@@ -1295,17 +1296,20 @@ def test_a_quiz_is_asked_whole_and_the_model_is_told_to_ask_it_there(tmp_path):
     assert "a quiz" in tool["description"] and "ONLY when you are blocked" not in json.dumps(client.calls[0])
 
 
+@needs_deeptutor
 def test_more_questions_than_a_request_holds_is_said_and_no_card_goes_out_short(tmp_path):
     res, client = _asked(tmp_path, {"questions": [{"prompt": f"Question {n}?"} for n in range(9)]})
     assert res["subtype"] == "success" and not res.get("input_request")
     assert "questions must be a list of 1 to 8" in json.dumps(client.calls[1]["messages"])
 
 
+@needs_deeptutor
 def test_a_turn_that_asks_nothing_is_not_told_to(tmp_path):
     _res, client = _asked(tmp_path, {"questions": [{"prompt": "One?"}]}, ask=False)
     assert dd.QUIZ_LINE not in json.dumps(client.calls[0]["messages"], ensure_ascii=False)
 
 
+@needs_deeptutor
 def test_a_long_page_is_read_on_from_where_it_stopped(monkeypatch):
     import deeptutor.tools.web_fetch as wf
 
@@ -1327,6 +1331,7 @@ def test_a_long_page_is_read_on_from_where_it_stopped(monkeypatch):
     assert not asyncio.run(tool.execute(url="https://example.org/", start=len(page))).success
 
 
+@needs_deeptutor
 def test_a_page_that_never_ends_is_let_go(monkeypatch):
     import deeptutor.tools.web_fetch as wf
 
@@ -1339,6 +1344,7 @@ def test_a_page_that_never_ends_is_let_go(monkeypatch):
     assert not res.success and "did not finish" in res.content
 
 
+@needs_deeptutor
 def test_the_real_reader_hands_back_a_whole_long_page_and_says_when_it_stopped(monkeypatch):
     import httpx
 
