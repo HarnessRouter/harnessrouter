@@ -57,7 +57,7 @@ test('the address is the console’s own, first on the page, and Copy copies it'
 
 test('every client has a tab, and its steps carry the address and a place for the key', async () => {
   await mount();
-  expect(Array.from(el.querySelectorAll('[role="tab"]')).map((t) => t.textContent)).toEqual(['Claude Code', 'Codex', 'Grok Build (Cursor)', 'Other']);
+  expect(Array.from(el.querySelectorAll('[role="tab"]')).map((t) => t.textContent)).toEqual(['Claude Code', 'Codex', 'Grok Build', 'Other']);
   for (const c of CLIENTS) {
     await act(async () => { (el.querySelector(`#mp-t-${c}`) as HTMLButtonElement).click(); });
     expect(el.querySelector('[role="tab"][aria-selected="true"]')?.id).toBe(`mp-t-${c}`);
@@ -90,7 +90,7 @@ test('no key is made until Create key; then its secret fills every client’s st
   expect(button('Create key')).toBeNull();
   await click('Copy key');
   expect(writeText).toHaveBeenCalledWith(SECRET);
-  await click('Grok Build (Cursor)');
+  await click('Grok Build');
   expect(wells()[1]).toContain(`Bearer ${SECRET}`);
 });
 

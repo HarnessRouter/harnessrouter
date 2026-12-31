@@ -1455,6 +1455,7 @@
 #hrui .mp-code .code-bar .btn:not(.primary):hover{background:var(--line)}
 @media (max-width:600px){
   #hrui .mp-reveal .btn{flex:1 1 100%;justify-content:center}
-  #hrui .tabs.inline.mp-tabs{gap:14px;padding-right:12px;-webkit-mask-image:linear-gradient(90deg,#000 calc(100% - 12px),transparent);mask-image:linear-gradient(90deg,#000 calc(100% - 12px),transparent)}
-  #hrui .mp-tabs button{gap:5px;font-size:14px}
+  #hrui .tabs.inline.mp-tabs{gap:9px;padding-right:12px;-webkit-mask-image:linear-gradient(90deg,#000 calc(100% - 12px),transparent);mask-image:linear-gradient(90deg,#000 calc(100% - 12px),transparent)}
+  #hrui .mp-tabs button{gap:4px;font-size:14px}
+  #hrui .mp-tabs .mp-logo,#hrui .mp-tabs .mp-glyph svg{width:16px;height:16px}
 }
