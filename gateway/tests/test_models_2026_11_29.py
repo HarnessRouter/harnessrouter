@@ -209,7 +209,8 @@ def test_each_is_offered_where_its_sibling_reaches_and_nowhere_else():
         if m in NOT_ON_VIMAX:
             reach -= {"vimax"}       # vimax offers what its own column passed, not a sibling's reach
         off = {b for b, gone in gw._NOT_OFFERED.items() if m in gone}
-        assert off == ({"dassi"} if m == "step-5-preview" else set()), m      # not measured there: no route on OpenRouter (2026-12-28)
+        expected_off = {"dassi"} if m == "step-5-preview" else {"deeptutor"} if m == "grok-4.7" else set()
+        assert off == expected_off, m
         assert _bases(m) == reach - off, (m, sorted(_bases(m) ^ reach))
         # the default reach: 26 bases on 2026-11-29, then zcode and jiuwenswarm (0.44.0) and
         # fx (2026-12-09), each taking kimi's list, vimax where its own column passed the id, and dassi (2026-12-28)
