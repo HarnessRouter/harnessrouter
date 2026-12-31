@@ -1516,10 +1516,28 @@ async def _turn(job: dict, emit, client=None, started: float | None = None, post
                 base_prompt = super()._build_system_prompt(
                     enabled_tools_arg, ctx, include_tool_manifest=include_tool_manifest
                 )
-                extra = (ctx.persona_context or "").strip()
+                extra = instructions.strip()
                 if not extra or extra in base_prompt:
                     return base_prompt
                 return f"{base_prompt.rstrip()}\n\n{extra}" if base_prompt.strip() else extra
+
+            def _build_loop_messages(self, **kw) -> list[dict[str, Any]]:
+                """DeepTutor sends its runtime context (date, directory, skills) as user messages before the person's.
+                Providers that join neighbouring user messages show the model one text, in which the person's words read
+                as part of the context. Here the context goes to the end of the system prompt, and the person's message
+                stands alone. The saved history leaves these rows out, so every turn sends them anew either way."""
+                messages = super()._build_loop_messages(**kw)
+                context_rows = [m for m in messages if m.get("_context_snapshot")]
+                if context_rows and messages[0].get("role") == "system":
+                    messages = [m for m in messages if not m.get("_context_snapshot")]
+                    messages[0] = {
+                        **messages[0],
+                        "content": "\n\n".join(
+                            [str(messages[0]["content"]).rstrip(), *(str(m["content"]) for m in context_rows)]
+                        ),
+                    }
+                    self._model_turn_start = len(messages) - 1
+                return messages
 
             def _augment_tool_kwargs(self, tool_name: str, args: dict[str, Any], context: UnifiedContext) -> dict[str, Any]:
                 kwargs = dict(args)
@@ -1577,7 +1595,6 @@ async def _turn(job: dict, emit, client=None, started: float | None = None, post
             session_id=sid,
             user_message=prompt,
             conversation_history=[m for m in history if m.get("role") in ("user", "assistant") and not m.get("tool_calls")],
-            persona_context=instructions,
             language="en",
         )
         if history:

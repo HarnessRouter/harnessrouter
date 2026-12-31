@@ -12433,6 +12433,10 @@ _NOT_OFFERED: dict[str, frozenset[str]] = {
                         "step-5-preview", "muse-ember-1.1"}),
     "vimax": frozenset({"grok-4.6", "claude-fable-5-1", "claude-haiku-4.5", "nemotron-3-super", "gpt-5.4-mini",
                         "nemotron-3.5-lightning"}),
+    # deeptutor (0.47.22, 85 models through OpenRouter): grok-4.7 and grok-4.6 refused harmless
+    # requests (such as repeating a short code) even in plain wording; llama-3.3-70b sometimes
+    # wrote its tool call as prose. nemotron-3.5-lightning passed 3 of 3 in plain wording and stays.
+    "deeptutor": frozenset({"grok-4.7", "grok-4.6", "llama-3.3-70b"}),
 }
 # Muse Wonder (muse-wonder-1.0), on every base that offers the Meta family, review instance
 # 0.34.0-rc.7 (2026-10-15): the five scenarios passed on all 21 through OpenRouter and through Vercel;

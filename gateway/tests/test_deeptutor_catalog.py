@@ -43,3 +43,10 @@ def test_it_speaks_chat_completions_only_and_channel_refuses_sol_with_tools():
         assert A._channel_refuses(p, "deeptutor", "gpt-6.1-sol"), p
     assert A._channel_refuses("harnessrouter", "deeptutor", "gpt-6.1-sol")
     assert not A._channel_refuses("openrouter", "deeptutor", "gpt-6.1-sol")
+
+
+def test_models_dropped_from_openrouter_column():
+    models = set(A._MODEL_CATALOG["deeptutor"]["models"])
+    for dropped in ("grok-4.7", "grok-4.6", "llama-3.3-70b"):
+        assert dropped not in models, dropped
+    assert "nemotron-3.5-lightning" in models

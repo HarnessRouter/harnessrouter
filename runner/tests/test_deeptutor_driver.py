@@ -1129,3 +1129,61 @@ def test_output_limit_refuses_truncated_write_file_and_recovers_reasoning_exhaus
         if m.get("role") == "user"
     )
     assert any(ev.get("type") == "system" and ev.get("subtype") == "notice" for ev in events_think)
+
+
+@needs_deeptutor
+def test_runtime_context_moves_to_system_prompt_and_instructions_appear_once(tmp_path):
+    doc = "UNIQUE_HARNESS_INSTRUCTION_SENTINEL_42"
+    client1 = _FakeOpenAIClient([{"text": "FIRST_REPLY"}])
+    res1 = dd.run_turn(
+        {
+            "cwd": str(tmp_path),
+            "model": "test-model",
+            "prompt": "Repeat code ALPHA-77.",
+            "agent_doc": doc,
+        },
+        emit=[].append,
+        client=client1,
+    )
+    assert res1["subtype"] == "success"
+    msgs1 = client1.calls[0]["messages"]
+    assert msgs1[0]["role"] == "system"
+    sys1 = str(msgs1[0]["content"])
+    assert sys1.count(doc) == 1
+    assert "[Runtime context:" in sys1
+    assert msgs1[-1]["role"] == "user"
+    assert "Repeat code ALPHA-77." in str(msgs1[-1]["content"])
+    assert "[Runtime context:" not in str(msgs1[-1]["content"])
+    assert not any(
+        m.get("role") == "user" and (m.get("_context_snapshot") or "[Runtime context:" in str(m.get("content") or ""))
+        for m in msgs1
+    )
+
+    # Turn 2 resumes the same session: runtime context stays in system prompt, instructions appear
+    # once, and the second user message stands alone without neighbouring context user messages.
+    sid = res1["session_id"]
+    client2 = _FakeOpenAIClient([{"text": "SECOND_REPLY"}])
+    res2 = dd.run_turn(
+        {
+            "cwd": str(tmp_path),
+            "model": "test-model",
+            "prompt": "Now repeat code BETA-88.",
+            "resume_session_id": sid,
+            "agent_doc": doc,
+        },
+        emit=[].append,
+        client=client2,
+    )
+    assert res2["subtype"] == "success"
+    msgs2 = client2.calls[0]["messages"]
+    assert msgs2[0]["role"] == "system"
+    sys2 = str(msgs2[0]["content"])
+    assert sys2.count(doc) == 1
+    assert "[Runtime context:" in sys2
+    assert msgs2[-1]["role"] == "user"
+    assert "Now repeat code BETA-88." in str(msgs2[-1]["content"])
+    assert "[Runtime context:" not in str(msgs2[-1]["content"])
+    assert not any(
+        m.get("role") == "user" and (m.get("_context_snapshot") or "[Runtime context:" in str(m.get("content") or ""))
+        for m in msgs2
+    )
