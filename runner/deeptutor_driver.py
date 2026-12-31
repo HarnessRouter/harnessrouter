@@ -9,26 +9,33 @@ DeepTutor (github.com/HKUDS/DeepTutor, Apache-2.0) is imported unmodified. This 
   1. LOOP SCHEDULING (runner/round_loop.py): DeepTutor's AgentLoopHost is driven directly by
      round_loop.run_round_loop instead of DeepTutor's python_scheduler.py or TypeScript engine.
      Exploration and settlement budgets, max_steps, graceful cancellation (SIGTERM / turn cap)
-     and pause/resume all go through run_round_loop.
+     and pause/resume all go through run_round_loop. Each incoming user message starts with
+     fresh round budgets.
 
-  2. STATE PERSISTENCE (.harness/deeptutor/<sid>/state.json): Conversation history, the latest
-     LoopCheckpoint, pending ask_user pause context, and per-item spaced-repetition SM-2 state
-     live under .harness/deeptutor/ (checkpointed across sandbox recycles, never in produced
-     files). All persisted workspace JSON is validated as untrusted input on load.
+  2. STATE PERSISTENCE (.harness/deeptutor/<sid>/state.json): Full conversation history
+     (including assistant tool_calls and tool results), pending ask_user pause context, and
+     per-item spaced-repetition SM-2 state live under .harness/deeptutor/ (checkpointed across
+     sandbox recycles, never in produced files). All persisted workspace JSON is validated as
+     untrusted input on load and written atomically through a random-named O_EXCL|O_NOFOLLOW
+     temporary file.
 
   3. PAUSE / RESUME (UHP Tasks §3.2): DeepTutor's AskUserTool pauses the loop; resolve_pause()
-     translates the payload into a validated UHP input_request, saves state, and returns False so
-     run_round_loop exits cleanly and the driver emits an incomplete/input_required result. When
-     autonomous=True or input_requests=False, ask_user is withheld and AUTONOMOUS_LINE is added.
+     translates the payload into a validated UHP input_request, saves state (including prior
+     tool calls and results), and returns False so run_round_loop exits cleanly and the driver
+     emits an incomplete/input_required result. When autonomous=True or input_requests=False,
+     ask_user is absent from the turn's registry and AUTONOMOUS_LINE is added.
 
   4. TIMED SCHEDULING: DeepTutor's background cron service is never started and its `cron` tool is
      unconditionally withheld. Spaced-repetition interval arithmetic
      (deeptutor.services.practice.scheduler.schedule) is exposed via `practice_review` and
      computed next review due dates are surfaced on the turn's result event.
 
-  5. HARD TOOL ENFORCEMENT, SKILLS & MCP: Disabled tools are excluded from both tool schemas and
-     the turn's ToolRegistry. Skills load via realtime_skills; MCP servers (Streamable HTTP and
-     stdio) connect via vimax_tools and are torn down cleanly before the result event is emitted.
+  5. HARD TOOL ENFORCEMENT, SHELL POLICY, SKILLS & MCP: The turn's ToolRegistry holds strictly
+     the turn's enabled_tools (no unoffered built-ins or aliases). `exec` runs through
+     realtime_shell.run under the runner's shell policy (task sandbox only, off-network, scrubbed
+     environment without relay or minted keys). Skills load via realtime_skills; MCP servers
+     (Streamable HTTP and stdio) connect via vimax_tools with turn timer/SIGTERM already active,
+     report every skipped or colliding tool, and are torn down cleanly before the result event.
 """
 from __future__ import annotations
 
@@ -41,16 +48,19 @@ import math
 import os
 import pathlib
 import re
+import secrets
+import shlex
 import shutil
 import signal
 import sqlite3
 import sys
+import threading
 import time
 import uuid
 from typing import Any
 
-# Ensure sibling runner modules (round_loop, ask_user_mcp, realtime_skills, vimax_tools) resolve
-# when invoked from the isolated deeptutor-venv Python interpreter.
+# Ensure sibling runner modules (round_loop, ask_user_mcp, realtime_shell, realtime_skills,
+# vimax_skills, vimax_tools) resolve when invoked from the isolated deeptutor-venv Python.
 _RUNNER_DIR = str(pathlib.Path(__file__).resolve().parent)
 if _RUNNER_DIR not in sys.path:
     sys.path.insert(0, _RUNNER_DIR)
@@ -59,6 +69,7 @@ import ask_user_mcp
 import realtime_shell
 import realtime_skills
 import round_loop
+import vimax_skills
 import vimax_tools
 
 _STARTED = time.monotonic()
@@ -67,13 +78,16 @@ DEFAULT_EXPLORATION_BUDGET = 10
 DEFAULT_SETTLEMENT_BUDGET = 3
 DEFAULT_EMPTY_RECOVERY_BUDGET = 2
 _SID_RE = re.compile(r"[A-Za-z0-9_-]{1,80}")
-_ROLES = ("user", "assistant")
+_ROLES = ("user", "assistant", "tool")
 _RESERVED_DIRS = (".harness", ".deeptutor")
 ALWAYS_WITHHELD = frozenset({"cron"})
 NOT_SAVED = "This conversation could not be saved in the task's files, so the next message starts without it."
 STOPPED_NOTE = "[This turn was stopped before it finished.]"
 _KEY_ENV = "HR_DEEPTUTOR_RELAY_KEY"
 _BASE_ENV = "HR_DEEPTUTOR_RELAY_BASE"
+_EXEC_WITHHOLD = (_KEY_ENV, _BASE_ENV, "HR_DRIVER_JOB", "HR_IMAGE_KEY", "HR_CALIBRATION_TOKEN")
+_EXEC_LANGUAGES = ("python", "c", "cpp", "shell")
+_MAX_SOURCE_CHARS = 256_000
 
 _BASE_TOOLS = (
     "read_file",
@@ -126,19 +140,156 @@ def writable(value):
     return value
 
 
+def _write_new_private_file(directory: pathlib.Path, prefix: str, suffix: str, data: bytes) -> pathlib.Path:
+    """Create a new random-named file with O_EXCL | O_NOFOLLOW (mode 0600) and write `data`."""
+    directory.mkdir(parents=True, exist_ok=True)
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+    tmp = directory / f"{prefix}{secrets.token_hex(12)}{suffix}"
+    fd = os.open(str(tmp), flags, 0o600)
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+            f.flush()
+    except BaseException:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+    return tmp
+
+
 # ── persisted per-session state (.harness/deeptutor/<sid>/state.json) ─────────────────────────
 def state_path(cwd: pathlib.Path, sid: str) -> pathlib.Path:
     return cwd / ".harness" / "deeptutor" / sid / "state.json"
 
 
-def _clean_messages(raw: Any) -> tuple[list[dict[str, str]], int]:
+def _clean_tool_calls(raw: Any) -> list[dict[str, Any]] | None:
+    if not isinstance(raw, list) or not raw:
+        return None
+    out: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
+    for tc in raw:
+        if not isinstance(tc, dict):
+            return None
+        cid = tc.get("id")
+        fn = tc.get("function")
+        if not isinstance(cid, str) or not cid or cid in seen_ids or not isinstance(fn, dict):
+            return None
+        name = fn.get("name")
+        args = fn.get("arguments")
+        if not isinstance(name, str) or not name or not isinstance(args, str):
+            return None
+        seen_ids.add(cid)
+        out.append({
+            "id": writable(cid),
+            "type": "function",
+            "function": {"name": writable(name), "arguments": writable(args)},
+        })
+    return out
+
+
+def _clean_messages(raw: Any) -> tuple[list[dict[str, Any]], int]:
+    """Validate persisted user/assistant/tool messages with strict tool_call <-> tool pairing."""
     if not isinstance(raw, list):
         return [], 0
-    kept: list[dict[str, str]] = []
+    kept: list[dict[str, Any]] = []
+    dropped = 0
+    pending: set[str] = set()
+    group_start: int | None = None
+
+    def flush_incomplete() -> None:
+        nonlocal dropped, group_start
+        if pending and group_start is not None:
+            dropped += len(kept) - group_start
+            del kept[group_start:]
+        pending.clear()
+        group_start = None
+
     for item in raw:
-        if isinstance(item, dict) and item.get("role") in _ROLES and isinstance(item.get("content"), str):
-            kept.append({"role": item["role"], "content": writable(item["content"])})
-    return kept, len(raw) - len(kept)
+        if not isinstance(item, dict) or item.get("role") not in _ROLES:
+            dropped += 1
+            continue
+        role = item["role"]
+        if role == "tool":
+            cid = item.get("tool_call_id")
+            content = item.get("content")
+            if not pending or not isinstance(cid, str) or cid not in pending or not isinstance(content, str):
+                dropped += 1
+                continue
+            pending.remove(cid)
+            msg: dict[str, Any] = {
+                "role": "tool",
+                "tool_call_id": writable(cid),
+                "content": writable(content),
+            }
+            if isinstance(item.get("name"), str) and item["name"]:
+                msg["name"] = writable(item["name"])
+            kept.append(msg)
+            if not pending:
+                group_start = None
+            continue
+
+        if pending:
+            flush_incomplete()
+
+        if role == "user":
+            content = item.get("content")
+            if not isinstance(content, str):
+                dropped += 1
+                continue
+            kept.append({"role": "user", "content": writable(content)})
+        else:
+            raw_tcs = item.get("tool_calls")
+            content = item.get("content")
+            if raw_tcs is not None and raw_tcs != []:
+                tcs = _clean_tool_calls(raw_tcs)
+                if tcs is None or (content is not None and not isinstance(content, str)):
+                    dropped += 1
+                    continue
+                group_start = len(kept)
+                pending = {tc["id"] for tc in tcs}
+                kept.append({
+                    "role": "assistant",
+                    "content": writable(content) if isinstance(content, str) else "",
+                    "tool_calls": tcs,
+                })
+            else:
+                if not isinstance(content, str):
+                    dropped += 1
+                    continue
+                kept.append({"role": "assistant", "content": writable(content)})
+
+    if pending:
+        flush_incomplete()
+    return kept, dropped
+
+
+def _extract_turn_messages(
+    model_turn: dict[str, Any] | None,
+    *,
+    fallback_prompt: str,
+    trailing_assistant: str | None = None,
+) -> list[dict[str, Any]]:
+    """Extract portable user/assistant/tool messages from DeepTutor's model_turn."""
+    extracted: list[dict[str, Any]] = []
+    if isinstance(model_turn, dict) and isinstance(model_turn.get("messages"), list):
+        candidates = [
+            m for m in model_turn["messages"]
+            if isinstance(m, dict) and not m.get("_context_snapshot")
+        ]
+        extracted, _ = _clean_messages(candidates)
+    if not extracted:
+        extracted = [{"role": "user", "content": writable(fallback_prompt)}]
+    if trailing_assistant is not None:
+        text = writable(trailing_assistant)
+        last = extracted[-1]
+        if last.get("role") == "assistant" and not last.get("tool_calls"):
+            if text and not last.get("content"):
+                last["content"] = text
+        else:
+            extracted.append({"role": "assistant", "content": text})
+    return extracted
 
 
 def _clean_reviews(raw: Any) -> dict[str, dict[str, Any]]:
@@ -202,12 +353,17 @@ def save_state(cwd: pathlib.Path, sid: str, data: dict[str, Any]) -> bool:
         "pending_pause": data.get("pending_pause") if isinstance(data.get("pending_pause"), dict) else None,
     }
     path = state_path(cwd, sid)
-    tmp = path.with_name(path.name + ".tmp")
+    raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    tmp: pathlib.Path | None = None
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+        tmp = _write_new_private_file(path.parent, f".{path.name}.", ".tmp", raw)
         os.replace(tmp, path)
     except OSError:
+        if tmp is not None:
+            try:
+                tmp.unlink(missing_ok=True)
+            except OSError:
+                pass
         return False
     return True
 
@@ -267,10 +423,9 @@ def deeptutor_ask_to_uhp(payload: dict[str, Any] | None) -> dict[str, Any]:
         candidate = {"questions": converted[:8]}
         if intro:
             candidate["title"] = intro
-    validated, err = ask_user_mcp.validate_request(candidate)
+    validated, _err = ask_user_mcp.validate_request(candidate)
     if validated is not None:
         return validated
-    # Fallback to plain free_text carrying the prompt if an option collided or exceeded limits.
     fallback_prompt = intro or (converted[0]["prompt"] if converted else "Please provide your input to continue.")
     req, _ = ask_user_mcp.validate_request({"kind": "free_text", "prompt": fallback_prompt})
     return req or {"kind": "free_text", "prompt": fallback_prompt}
@@ -290,7 +445,7 @@ def asked_words(req: dict) -> str:
     return one(req)
 
 
-# ── workspace confinement & custom BaseTool wrappers ──────────────────────────────────────────
+# ── workspace confinement, shell policy, and driver-owned BaseTool wrappers ───────────────────
 def _check_reserved_path(cwd: pathlib.Path, path_str: str) -> str | None:
     raw = pathlib.Path(str(path_str or ".")).expanduser()
     candidate = (raw if raw.is_absolute() else cwd / raw).resolve()
@@ -303,24 +458,38 @@ def _check_reserved_path(cwd: pathlib.Path, path_str: str) -> str | None:
     return None
 
 
+def _is_reserved_rel(rel_path: str) -> bool:
+    """Whether a workspace-relative listing or search path sits under `.harness/` or `.deeptutor/`."""
+    norm = rel_path.replace("\\", "/").strip()
+    while norm.startswith("./"):
+        norm = norm.removeprefix("./")
+    norm = norm.lstrip("/")
+    parts = pathlib.PurePosixPath(norm).parts
+    return bool(parts) and parts[0] in _RESERVED_DIRS
+
+
 def _iso_utc(ts: float) -> str:
     return datetime.fromtimestamp(ts, tz=timezone.utc).isoformat().replace("+00:00", "Z")
 
 
-def _build_driver_tools(
+def _exec_env(environ: dict[str, str], withhold=()) -> dict[str, str]:
+    """Scrubbed environment for `exec` via realtime_shell: no relay, minted, or secret vars."""
+    drop = [*_EXEC_WITHHOLD, *(str(n) for n in (withhold or ()) if n)]
+    return realtime_shell.env_for(environ, drop)
+
+
+def _build_local_driver_tools(
     *,
     cwd: pathlib.Path,
     review_items: dict[str, dict[str, Any]],
     turn_reviews: list[dict[str, Any]],
     skills: list[realtime_skills.Skill],
-    mcp_servers_cfg: list[dict[str, Any]],
     disabled_tools: set[str],
-    post=None,
-) -> tuple[dict[str, Any], list[str], list[dict[str, str]]]:
-    """Build driver-owned BaseTool instances (workspace files, practice_review, skills, MCP).
-
-    Returns (tools_by_name, extra_enabled_names, mcp_unavailable).
-    """
+    can_exec: bool,
+    exec_env: dict[str, str],
+    left,
+) -> tuple[dict[str, Any], list[str]]:
+    """Build local driver-owned BaseTool instances (workspace files, exec, practice_review, skills)."""
     from deeptutor.core.tool_protocol import BaseTool, ToolDefinition, ToolParameter, ToolResult
     from deeptutor.services.practice.scheduler import schedule as sm2_schedule
     from deeptutor.tools.file_tools import EditFileTool, ListDirTool, ReadFileTool, WriteFileTool
@@ -328,10 +497,6 @@ def _build_driver_tools(
 
     tools: dict[str, Any] = {}
     extra_enabled: list[str] = []
-
-    def _is_reserved_rel(rel_path: str) -> bool:
-        parts = pathlib.PurePosixPath(rel_path.replace("\\", "/").lstrip("./")).parts
-        return bool(parts) and parts[0] in _RESERVED_DIRS
 
     class _ConfinedFileTool(BaseTool):
         def __init__(self, inner: BaseTool, name: str):
@@ -349,7 +514,6 @@ def _build_driver_tools(
                     return ToolResult(content=f"Error: {err}", success=False)
             res = await self._inner.execute(**kwargs)
             if self._name == "list_dir" and res.success and isinstance(res.content, str):
-                # Hide internal harness/deeptutor dirs from workspace listings.
                 lines = [
                     ln for ln in res.content.splitlines()
                     if not _is_reserved_rel(ln.strip())
@@ -391,6 +555,155 @@ def _build_driver_tools(
         ("workspace_search", WorkspaceSearchTool),
     ):
         tools[name] = _ConfinedFileTool(cls(), name)
+
+    if can_exec:
+        vimax_skills.undumpable()
+        pace = realtime_shell.Pace()
+        exec_tmp_dir = cwd / ".harness" / "deeptutor" / "exec_tmp"
+
+        def _ceiling() -> float:
+            rem = left() if left is not None else None
+            return realtime_shell.MAX_TIMEOUT_S if rem is None else min(realtime_shell.MAX_TIMEOUT_S, rem)
+
+        class _SafeExecTool(BaseTool):
+            def get_definition(self) -> ToolDefinition:
+                top = max(1, int(_ceiling()))
+                return ToolDefinition(
+                    name="exec",
+                    description=(
+                        "Run source code or a shell command in this task's workspace sandbox (no network, "
+                        "no credentials). Put source or shell text in `code`; `language` defaults to "
+                        "python and also accepts c, cpp, or shell."
+                    ),
+                    raw_parameters={
+                        "type": "object",
+                        "additionalProperties": False,
+                        "required": ["code"],
+                        "properties": {
+                            "code": {
+                                "type": "string",
+                                "description": "Complete source code, or a shell command when language=shell.",
+                            },
+                            "language": {
+                                "type": "string",
+                                "enum": list(_EXEC_LANGUAGES),
+                                "default": "python",
+                                "description": "Execution language. Omit for Python.",
+                            },
+                            "stdin": {
+                                "type": "string",
+                                "description": "Optional stdin text passed to the process.",
+                            },
+                            "timeout": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": top,
+                                "description": f"Timeout in seconds (default 30, max {top}).",
+                            },
+                        },
+                    },
+                )
+
+            async def execute(self, **kwargs: Any) -> ToolResult:
+                ceiling = _ceiling()
+                if ceiling < 1:
+                    return ToolResult(content="Error: the turn has no time left to run a command.", success=False)
+                code = kwargs.get("code")
+                if not isinstance(code, str) or not code.strip():
+                    return ToolResult(content="Error: `code` must be a non-empty string.", success=False)
+                language = str(kwargs.get("language") or "python").strip().lower()
+                if language not in _EXEC_LANGUAGES:
+                    return ToolResult(
+                        content=f"Error: `language` must be one of {', '.join(_EXEC_LANGUAGES)}.",
+                        success=False,
+                    )
+                max_len = realtime_shell.COMMAND_CHARS if language == "shell" else _MAX_SOURCE_CHARS
+                if len(code) > max_len:
+                    return ToolResult(
+                        content=f"Error: `code` exceeds the {max_len:,}-character limit.",
+                        success=False,
+                    )
+                raw_stdin = kwargs.get("stdin")
+                if raw_stdin is not None and not isinstance(raw_stdin, str):
+                    return ToolResult(content="Error: `stdin` must be a string.", success=False)
+                raw_timeout = kwargs.get("timeout")
+                if raw_timeout is None:
+                    seconds = min(float(realtime_shell.DEFAULT_TIMEOUT_S), ceiling)
+                elif isinstance(raw_timeout, bool) or not isinstance(raw_timeout, (int, float)):
+                    return ToolResult(content="Error: `timeout` must be a positive number.", success=False)
+                else:
+                    if not math.isfinite(raw_timeout) or raw_timeout < 1:
+                        return ToolResult(content="Error: `timeout` must be at least 1 second.", success=False)
+                    seconds = min(float(raw_timeout), ceiling)
+
+                why = pace.take()
+                if why:
+                    return ToolResult(content=f"Error: {why}", success=False)
+
+                temp_files: list[pathlib.Path] = []
+                try:
+                    stdin_redirect = ""
+                    if raw_stdin:
+                        stdin_path = _write_new_private_file(
+                            exec_tmp_dir, "stdin_", ".txt", writable(raw_stdin).encode("utf-8")
+                        )
+                        temp_files.append(stdin_path)
+                        stdin_redirect = f" < {shlex.quote(str(stdin_path))}"
+
+                    if language == "shell":
+                        command = f"({code}){stdin_redirect}" if stdin_redirect else code
+                    elif language == "python":
+                        src_path = _write_new_private_file(
+                            exec_tmp_dir, "run_", ".py", writable(code).encode("utf-8")
+                        )
+                        temp_files.append(src_path)
+                        py_bin = shutil.which("python3", path=exec_env.get("PATH")) or sys.executable
+                        command = f"{shlex.quote(py_bin)} {shlex.quote(str(src_path))}{stdin_redirect}"
+                    else:
+                        ext = ".c" if language == "c" else ".cpp"
+                        compiler = "cc" if language == "c" else "c++"
+                        src_path = _write_new_private_file(
+                            exec_tmp_dir, "run_", ext, writable(code).encode("utf-8")
+                        )
+                        bin_path = exec_tmp_dir / f"bin_{secrets.token_hex(12)}"
+                        temp_files.extend([src_path, bin_path])
+                        command = (
+                            f"{compiler} -O2 {shlex.quote(str(src_path))} -o {shlex.quote(str(bin_path))} "
+                            f"&& {shlex.quote(str(bin_path))}{stdin_redirect}"
+                        )
+
+                    stop = threading.Event()
+                    try:
+                        result = await asyncio.to_thread(
+                            realtime_shell.run,
+                            command,
+                            cwd=str(cwd),
+                            env=exec_env,
+                            timeout_s=seconds,
+                            stop=stop,
+                        )
+                    except asyncio.CancelledError:
+                        stop.set()
+                        raise
+                    except OSError as exc:
+                        return ToolResult(
+                            content=f"Error: the command could not be started ({type(exc).__name__})",
+                            success=False,
+                        )
+                    ok = (
+                        result.get("exit_code") == 0
+                        and not result.get("timed_out")
+                        and not result.get("stopped")
+                    )
+                    return ToolResult(content=realtime_shell.text(result, seconds), success=ok)
+                finally:
+                    for p in temp_files:
+                        try:
+                            p.unlink(missing_ok=True)
+                        except OSError:
+                            pass
+
+        tools["exec"] = _SafeExecTool()
 
     class _PracticeReviewTool(BaseTool):
         def get_definition(self) -> ToolDefinition:
@@ -453,7 +766,6 @@ def _build_driver_tools(
 
     tools["practice_review"] = _PracticeReviewTool()
 
-    # Skills via HarnessRouter's shared realtime_skills helpers (load_skill / read_skill_resource).
     if skills:
         from types import SimpleNamespace
 
@@ -461,7 +773,7 @@ def _build_driver_tools(
             SimpleNamespace(tools={}),
             skills,
             disabled=list(disabled_tools),
-            shell=("exec" not in disabled_tools),
+            shell=can_exec,
         )
         skill_exec.settle()
         for fn in skill_exec.own_functions():
@@ -489,69 +801,122 @@ def _build_driver_tools(
             tools[fn_name] = _make_skill_tool(fn_name, fn_desc, fn_params)
             extra_enabled.append(fn_name)
 
-    # MCP servers (Streamable HTTP + stdio) reusing vimax_tools' audited clients.
+    return tools, extra_enabled
+
+
+async def _connect_mcp_servers(
+    *,
+    cwd: pathlib.Path,
+    mcp_servers_cfg: list[dict[str, Any]],
+    disabled_tools: set[str],
+    taken_names: set[str],
+    cancel_event: asyncio.Event,
+    left,
+    post=None,
+) -> tuple[dict[str, Any], list[str], list[dict[str, str]]]:
+    """Connect Streamable HTTP and stdio MCP servers while honoring cancel_event and turn cap."""
+    from deeptutor.core.tool_protocol import BaseTool, ToolDefinition, ToolResult
+
+    tools: dict[str, Any] = {}
+    extra_enabled: list[str] = []
     unavailable: list[dict[str, str]] = []
     mcp_added = 0
     stdio_guarded = False
-    for entry in mcp_servers_cfg or []:
-        if not isinstance(entry, dict) or entry.get("enabled") is False:
+
+    async def _run_cancelable(fn, *args):
+        task = asyncio.create_task(asyncio.to_thread(fn, *args))
+        waiter = asyncio.create_task(cancel_event.wait())
+        done, _ = await asyncio.wait({task, waiter}, return_when=asyncio.FIRST_COMPLETED)
+        waiter.cancel()
+        if cancel_event.is_set() and task not in done:
+            return None, True
+        return await task, False
+
+    for i, entry in enumerate(mcp_servers_cfg or []):
+        if cancel_event.is_set():
+            break
+        if not isinstance(entry, dict) or entry.get("enabled", True) is False:
             continue
-        name = str(entry.get("name") or "mcp")
+        name = vimax_tools.server_name(entry, i)
         url = str(entry.get("url") or "").strip()
-        cmd = str(entry.get("command") or "").strip()
-        transport = str(entry.get("transport") or "").strip().lower()
-        if url and transport == "sse":
-            unavailable.append({"name": name, "reason": "SSE servers must be bridged through stdio"})
+        cmd = str(entry.get("command") or "").strip() if isinstance(entry.get("command"), str) else ""
+        if not url:
+            args = entry.get("args") if entry.get("args") is not None else []
+            if not cmd:
+                unavailable.append({"name": name, "reason": "it has neither an address nor a command"})
+                continue
+            if not isinstance(args, list) or not all(isinstance(a, str) for a in args):
+                unavailable.append({"name": name, "reason": "its command's arguments are not a list of words"})
+                continue
+            if not stdio_guarded:
+                vimax_tools._undumpable()
+                stdio_guarded = True
+            client = vimax_tools.StdioServer(
+                name,
+                [cmd, *args],
+                vimax_tools.stdio_env(os.environ, entry.get("env")),
+                str(cwd),
+            )
+        elif vimax_tools._is_sse(entry, url):
+            unavailable.append({
+                "name": name,
+                "reason": "it is connected over SSE, which is not supported here; "
+                          "connect it at its Streamable HTTP address instead",
+            })
             continue
-        if not url and not cmd:
-            continue
-        client = None
+        else:
+            headers = entry.get("headers") if isinstance(entry.get("headers"), dict) else None
+            client = (
+                vimax_tools.McpServer(name, url, headers=headers, post=post)
+                if post is not None
+                else vimax_tools.McpServer(name, url, headers=headers)
+            )
+
         try:
-            if url:
-                headers = entry.get("headers") if isinstance(entry.get("headers"), dict) else None
-                client = (
-                    vimax_tools.McpServer(name, url, headers=headers, post=post)
-                    if post is not None
-                    else vimax_tools.McpServer(name, url, headers=headers)
-                )
-            else:
-                args = entry.get("args") if entry.get("args") is not None else []
-                if not isinstance(args, list) or not all(isinstance(a, str) for a in args):
-                    unavailable.append({"name": name, "reason": "its command's arguments are not a list of words"})
-                    continue
-                if not stdio_guarded:
-                    vimax_tools._undumpable()
-                    stdio_guarded = True
-                client = vimax_tools.StdioServer(
-                    name,
-                    [cmd, *args],
-                    vimax_tools.stdio_env(os.environ, entry.get("env")),
-                    str(cwd),
-                )
-            client.start()
-            remote_tools = client.tools()
+            rem = left() if left is not None else None
+            t_limit = vimax_tools.LIST_TIMEOUT_S if rem is None else max(0.05, min(vimax_tools.LIST_TIMEOUT_S, rem))
+            _, cancelled = await _run_cancelable(client.start, t_limit)
+            if cancelled:
+                if isinstance(client, vimax_tools.StdioServer):
+                    client.close()
+                break
+            rem = left() if left is not None else None
+            t_limit = vimax_tools.LIST_TIMEOUT_S if rem is None else max(0.05, min(vimax_tools.LIST_TIMEOUT_S, rem))
+            remote_tools, cancelled = await _run_cancelable(client.tools, t_limit)
+            if cancelled:
+                if isinstance(client, vimax_tools.StdioServer):
+                    client.close()
+                break
         except Exception as exc:
             if isinstance(client, vimax_tools.StdioServer):
                 client.close()
-            unavailable.append({"name": name, "reason": vimax_tools._why(exc)})
+            reason = str(exc) if isinstance(exc, vimax_tools.McpStartError) else f"it did not answer ({vimax_tools._why(exc)})"
+            unavailable.append({"name": name, "reason": reason})
             continue
 
-        server_disabled = {str(t) for t in (entry.get("disabled_tools") or [])}
-        slug_server = vimax_tools._SERVER_RE.sub("_", name).strip("_") or "mcp"
-        for rt in remote_tools:
-            if mcp_added >= vimax_tools.MAX_TOOLS:
-                break
-            raw_tool_name = str(rt.get("name") or "").strip()
-            if not raw_tool_name:
+        server_disabled = {str(t) for t in (entry.get("disabled_tools") or entry.get("disabledTools") or [])}
+        left_out: list[str] = []
+        for rt in remote_tools or []:
+            raw_tool_name = str(rt.get("name") or "")
+            if not raw_tool_name or raw_tool_name in server_disabled:
                 continue
-            slug_tool = vimax_tools._SERVER_RE.sub("_", raw_tool_name).strip("_") or "tool"
-            fq = f"mcp__{slug_server}__{slug_tool}"[:64]
-            if raw_tool_name in server_disabled or fq in server_disabled or fq in disabled_tools or fq in tools:
+            shown = f"mcp__{name}__{raw_tool_name}"
+            if shown in server_disabled or shown in disabled_tools:
+                continue
+            if (
+                not vimax_tools._FUNCTION_RE.fullmatch(shown)
+                or shown in tools
+                or shown in taken_names
+                or mcp_added >= vimax_tools.MAX_TOOLS
+            ):
+                left_out.append(raw_tool_name)
                 continue
             schema = rt.get("inputSchema")
             if not isinstance(schema, dict):
                 schema = {"type": "object", "properties": {}}
-            desc = str(rt.get("description") or f"Call {raw_tool_name} on MCP server {name}.")
+            else:
+                schema = {"type": "object", "properties": {}, **schema}
+            desc = str(rt.get("description") or raw_tool_name)[:1024]
 
             def _make_mcp_tool(c, tname: str, fqname: str, tdesc: str, tschema: dict) -> BaseTool:
                 class _McpProxyTool(BaseTool):
@@ -566,13 +931,22 @@ def _build_driver_tools(
                         try:
                             ok, text = await asyncio.to_thread(c.call, tname, clean_args)
                         except Exception as exc:
-                            return ToolResult(content=f"MCP tool error: {vimax_tools._why(exc)}", success=False)
-                        return ToolResult(content=text[: vimax_tools.MAX_RESULT_CHARS], success=ok)
+                            return ToolResult(content=f"{c.name} did not answer {tname} ({vimax_tools._why(exc)}).", success=False)
+                        return ToolResult(content=text, success=ok)
                 return _McpProxyTool()
 
-            tools[fq] = _make_mcp_tool(client, raw_tool_name, fq, desc, schema)
-            extra_enabled.append(fq)
+            tools[shown] = _make_mcp_tool(client, raw_tool_name, shown, desc, schema)
+            extra_enabled.append(shown)
             mcp_added += 1
+
+        if left_out:
+            unavailable.append({
+                "name": name,
+                "reason": (
+                    f"{len(left_out)} of its tools could not be offered "
+                    f"({', '.join(left_out[:5])}{', …' if len(left_out) > 5 else ''})"
+                ),
+            })
 
     return tools, extra_enabled, unavailable
 
@@ -705,6 +1079,16 @@ class _StreamBridge:
                         val = str(meta.get(key) or "")
                         if val:
                             self._failed_calls.add(val)
+                elif meta.get("trace_kind") == "warning":
+                    note = writable(str(ev.content or "")).strip()
+                    if note:
+                        self.flush()
+                        self._emit({"type": "system", "subtype": "notice", "text": note})
+            elif kind == StreamEventType.ERROR:
+                note = writable(str(ev.content or "")).strip()
+                if note:
+                    self.flush()
+                    self._emit({"type": "system", "subtype": "notice", "text": note})
             elif kind == StreamEventType.TOOL_RESULT:
                 self.flush()
                 meta = ev.metadata if isinstance(ev.metadata, dict) else {}
@@ -751,27 +1135,6 @@ class _StreamBridge:
 
 
 # ── DeepTutor pipeline & AgentLoop bound to runner/round_loop.py ──────────────────────────────
-_MINTED_TURN_KEYS = frozenset({"HR_IMAGE_KEY", "HR_CALIBRATION_TOKEN"})
-
-
-def _build_safe_exec_env(exec_env_keys: list[str]) -> dict[str, str]:
-    raw: dict[str, str] = {}
-    minted: dict[str, str] = {}
-    for k in exec_env_keys:
-        if k in os.environ and k not in (_KEY_ENV, _BASE_ENV, "HR_DRIVER_JOB"):
-            if k in _MINTED_TURN_KEYS:
-                minted[k] = os.environ[k]
-            else:
-                raw[k] = os.environ[k]
-    out = {**realtime_shell.scrub(raw), **minted}
-    if shutil.which("python3") is None:
-        base_path = out.get("PATH") or os.environ.get("PATH") or ""
-        py_dir = os.path.dirname(sys.executable)
-        if py_dir and py_dir not in base_path.split(os.pathsep):
-            out["PATH"] = f"{base_path}{os.pathsep}{py_dir}" if base_path else py_dir
-    return out
-
-
 def _int_opt(value: Any, *, minimum: int, default: int) -> int:
     if isinstance(value, bool) or value is None:
         return default
@@ -790,7 +1153,13 @@ def _cap(job: dict) -> float | None:
     return cap if cap > 0 else None
 
 
-def _compose_instructions(job: dict, skills: list[realtime_skills.Skill], ask_enabled: bool) -> str:
+def _compose_instructions(
+    job: dict,
+    skills: list[realtime_skills.Skill],
+    ask_enabled: bool,
+    *,
+    has_exec: bool,
+) -> str:
     parts: list[str] = []
     doc = str(job.get("agent_doc") or "").strip()
     if doc:
@@ -801,9 +1170,14 @@ def _compose_instructions(job: dict, skills: list[realtime_skills.Skill], ask_en
         parts.append(ask_user_mcp.AUTONOMOUS_LINE)
     elif ask_enabled:
         parts.append(ask_user_mcp.ASKING_LINE.format(tool="ask_user"))
+    file_tools_note = (
+        "read_file, write_file, edit_file, list_dir, workspace_search, and exec"
+        if has_exec
+        else "read_file, write_file, edit_file, list_dir, and workspace_search"
+    )
     parts.append(
-        "Workspace files live directly in the current working directory. Use read_file, write_file, "
-        "edit_file, list_dir, workspace_search, and exec to inspect or produce files requested by the user."
+        f"Workspace files live directly in the current working directory. Use {file_tools_note} "
+        "to inspect or produce files requested by the user."
     )
     return "\n\n".join(p for p in parts if p)
 
@@ -829,123 +1203,15 @@ async def _turn(job: dict, emit, client=None, started: float | None = None, post
     prompt = writable(str(job.get("prompt") or ""))
     emit({"type": "system", "subtype": "init", "session_id": sid, "model": model})
 
-    # Scope all DeepTutor runtime storage under .harness/deeptutor/home before importing DeepTutor
-    # singletons so memory, learning journal, and question bank persist across sandbox recycles.
-    dt_home = cwd / ".harness" / "deeptutor" / "home"
-    dt_home.mkdir(parents=True, exist_ok=True)
-    os.environ["DEEPTUTOR_HOME"] = str(dt_home)
-    os.environ["DEEPTUTOR_WORKSPACE_ROOT"] = str(cwd)
-    os.environ["DEEPTUTOR_SANDBOX_ALLOW_SUBPROCESS"] = "1"
-    os.environ.pop("DEEPTUTOR_SANDBOX_RUNNER_URL", None)
-    os.environ.pop("DEEPTUTOR_CHAT_ENGINE", None)
+    # Install turn wall-clock timer and SIGTERM handler BEFORE MCP servers start so a slow or
+    # hanging MCP server startup still honors timeout and cancellation cleanly.
+    started_at = _STARTED if started is None else started
+    cap = _cap(job)
+    margin = min(STOP_MARGIN_S, cap / 4) if cap else STOP_MARGIN_S
+    deadline = (started_at + cap - margin) if cap else None
 
-    # Import DeepTutor runtime symbols lazily after DEEPTUTOR_HOME is configured.
-    import openai
-    from deeptutor.agents.chat.agentic_pipeline import AgenticChatPipeline
-    from deeptutor.agents.loop.agent_loop import AgentLoop
-    from deeptutor.agents.loop.loop_host import AgentLoopHost
-    from deeptutor.agents.loop.loop_state import LoopOutcome
-    from deeptutor.core.context import UnifiedContext, WorkspaceRuntimeContext
-    from deeptutor.runtime.registry.tool_registry import ToolRegistry
-    from deeptutor.runtime.stream_bus import StreamBus
-    from deeptutor.services.llm.config import LLMConfig
-    from deeptutor.services.path_service import PathService
-    from deeptutor.services.sandbox import service as sandbox_service_mod
-    from deeptutor.services.sandbox.backends import RestrictedSubprocessBackend
-    from deeptutor.services.sandbox.config import SandboxSettings
-
-    PathService.reset_instance()
-    sb = sandbox_service_mod.SandboxService(settings=SandboxSettings(allow_subprocess=True))
-    sb._backend = RestrictedSubprocessBackend(inherit_virtualenv=False)
-    sb._healthy = True
-    sandbox_service_mod._service = sb
-
-    state, dropped = load_state(cwd, sid)
-    if dropped:
-        emit({
-            "type": "system",
-            "subtype": "notice",
-            "text": f"{dropped} entr{'y' if dropped == 1 else 'ies'} of the saved conversation could not be read and were left out.",
-        })
-    history: list[dict[str, str]] = list(state["messages"])
-    review_items: dict[str, dict[str, Any]] = dict(state["review_items"])
-    # Carry over a saved LoopCheckpoint only when resuming an ask_user pause or an interrupted
-    # turn (timeout/cancelled); completed, errored, or capped turns clear checkpoint to None so
-    # new user messages start with fresh budgets.
-    resume_cp = state.get("checkpoint") if isinstance(state.get("checkpoint"), dict) else None
-    turn_reviews: list[dict[str, Any]] = []
-    turn_start_wall = time.time()
-
-    disabled = set(ALWAYS_WITHHELD) | {str(t).strip() for t in (job.get("tools_disabled") or []) if str(t).strip()}
-    if vimax_tools.ASK_SHOWN in disabled:
-        disabled.add("ask_user")
-    ask_enabled = asks(job) and ("ask_user" not in disabled)
-
-    # Skills (offered with scripts when `exec` is enabled).
-    skills, skills_unavailable = realtime_skills.read(
-        cwd, job.get("skills"), scripts=("exec" not in disabled)
-    )
-    if skills_unavailable:
-        emit({"type": "system", "subtype": "skills_unavailable", "skills": skills_unavailable})
-
-    driver_tools, extra_enabled, mcp_unavailable = _build_driver_tools(
-        cwd=cwd,
-        review_items=review_items,
-        turn_reviews=turn_reviews,
-        skills=skills,
-        mcp_servers_cfg=job.get("mcp_servers") or [],
-        disabled_tools=disabled,
-        post=post,
-    )
-    if mcp_unavailable:
-        emit({"type": "system", "subtype": "mcp_unavailable", "servers": mcp_unavailable})
-
-    # Assemble a turn-scoped ToolRegistry with hard withholding: disabled/cron tools are absent.
-    registry = ToolRegistry()
-    registry.load_builtins()
-    for name, tool in driver_tools.items():
-        registry.register(tool)
-    for name in disabled:
-        registry._builtin_specs.pop(name, None)
-        registry.unregister(name)
-
-    enabled_tools = [t for t in _BASE_TOOLS if t not in disabled and registry.get(t) is not None]
-    if ask_enabled and registry.get("ask_user") is not None:
-        enabled_tools.append("ask_user")
-    for name in extra_enabled:
-        if name not in disabled and name not in enabled_tools and registry.get(name) is not None:
-            enabled_tools.append(name)
-
-    relay_base = os.environ.get(_BASE_ENV, "")
-    relay_key = os.environ.get(_KEY_ENV, "")
-    llm_cfg = LLMConfig(
-        model=model,
-        api_key=relay_key or "placeholder",
-        base_url=relay_base or None,
-        effective_url=relay_base or None,
-        binding="openai",
-        provider_name="openai",
-        wire_api="chat_completions",
-        api_format="openai_chat",
-        reasoning_effort=None,
-        context_window=200000,
-    )
-
-    raw_max = job.get("max_turns")
-    max_turns = raw_max if isinstance(raw_max, int) and not isinstance(raw_max, bool) and raw_max >= 1 else None
-    exploration_budget = _int_opt(job.get("exploration_budget"), minimum=1, default=DEFAULT_EXPLORATION_BUDGET)
-    settlement_budget = _int_opt(job.get("settlement_budget"), minimum=0, default=DEFAULT_SETTLEMENT_BUDGET)
-    if max_turns is not None and job.get("exploration_budget") is None:
-        exploration_budget = min(exploration_budget, max_turns)
-    loop_cfg = round_loop.LoopConfig(
-        exploration_budget=exploration_budget,
-        settlement_budget=settlement_budget,
-        empty_recovery_budget=DEFAULT_EMPTY_RECOVERY_BUDGET,
-        max_steps=max_turns,
-    )
-
-    exec_env_keys = [str(k) for k in (job.get("exec_env_keys") or []) if k]
-    safe_exec_env = _build_safe_exec_env(exec_env_keys)
+    def left() -> float | None:
+        return None if deadline is None else max(deadline - time.monotonic(), 0.0)
 
     cancel_event = asyncio.Event()
     halt_reason: list[str] = []
@@ -955,205 +1221,8 @@ async def _turn(job: dict, emit, client=None, started: float | None = None, post
             halt_reason.append(why)
         cancel_event.set()
 
-    captured_pause: dict[str, Any] = {}
-    loop_holder: dict[str, Any] = {}
-
-    class _HarnessLoopHost(AgentLoopHost):
-        async def resolve_pause(self) -> bool:
-            assert self.dispatch is not None
-            pp = self.dispatch.pause_payload or {}
-            raw_ask = pp.get("ask_user") if isinstance(pp, dict) and isinstance(pp.get("ask_user"), dict) else pp
-            uhp_req = deeptutor_ask_to_uhp(raw_ask)
-            captured_pause["input_request"] = uhp_req
-            captured_pause["ask_user"] = raw_ask
-            captured_pause["tool_call_id"] = self.dispatch.pause_tool_call_id or ""
-            self.outcome = LoopOutcome(final_text="", completed=False)
-            return False
-
-    class _HarnessAgentLoop(AgentLoop):
-        async def _run_loop(
-            self,
-            *,
-            messages: list[dict[str, Any]],
-            state,
-            checkpoint_boundary: int,
-            scheduler: str = "python",
-        ) -> LoopOutcome:
-            del scheduler
-            host = _HarnessLoopHost(self, messages, state, checkpoint_boundary)
-            res = await round_loop.run_round_loop(
-                host,
-                loop_cfg,
-                initial_state=resume_cp,
-                cancel_event=cancel_event,
-            )
-            loop_holder["result"] = res
-            host.sync_state(res.checkpoint.to_dict())
-            if host.outcome is not None:
-                return host.outcome
-            return LoopOutcome(final_text="", completed=False)
-
-    class _HarnessPipeline(AgenticChatPipeline):
-        def __init__(self) -> None:
-            self.language = "en"
-            self.llm_config = llm_cfg
-            self.binding = "openai"
-            self.model = model
-            self.api_key = llm_cfg.api_key
-            self.base_url = llm_cfg.base_url
-            self.api_version = None
-            self.extra_headers = {}
-            self.reasoning_effort = None
-            self.registry = registry
-            from deeptutor.runtime.agentic.usage import UsageTracker
-            self._usage = UsageTracker(model=model)
-            self._tool_view = None
-            self._deferred_loader = None
-            self._deferred_pool = []
-            self._exec_enabled = "exec" in enabled_tools
-            self._kb_manifests = []
-            self.initial_tool_choice = None
-            self._last_prompt_blocks = []
-            self.event_source = "chat"
-            self.event_stage = "responding"
-            self.emit_result = False
-            self.last_result = None
-            self._chat_temperature = 0.2
-            self._max_rounds = loop_cfg.exploration_budget
-            self._exploring_max_tokens = 2048
-            self._respond_max_tokens = 8192
-            from deeptutor.agents.loop.reasoning_recovery import ReasoningBudgetRecovery
-            self.reasoning_budget_recovery = ReasoningBudgetRecovery.from_config(
-                None, base_max_tokens=self.loop_max_tokens
-            )
-            self._prompts = self._load_prompt_pack()
-            self._prompt_assembler = self.prompt_assembler_class(prompts=self._prompts, language=self.language)
-            self._ui_prompts = self._prompts
-            self._runtime_snapshots = {}
-            self._model_turn_start = 0
-
-        async def _prepare_deferred_tools(self, context: UnifiedContext) -> None:
-            return None
-
-        async def _prepare_kb_manifests(self, context: UnifiedContext) -> None:
-            return None
-
-        async def _exec_allowed(self, context: UnifiedContext) -> bool:
-            return "exec" in enabled_tools
-
-        def _compose_enabled_tools(self, context: UnifiedContext) -> list[str]:
-            return list(enabled_tools)
-
-        def _can_use_native_tool_calling(self) -> bool:
-            return bool(enabled_tools)
-
-        def _build_openai_client(self):
-            if client is not None:
-                return client
-            return openai.AsyncOpenAI(api_key=self.api_key, base_url=self.base_url)
-
-        def _completion_kwargs(self, max_tokens: int) -> dict[str, Any]:
-            # Leave provider-specific reasoning/thinking flags to HarnessRouter's loopback relay
-            # (runner/reasoning.py) so Thinking=Off and OpenRouter/Vercel routes never collide
-            # with vendor-specific extra_body fields such as DashScope's enable_thinking.
-            kw = super()._completion_kwargs(max_tokens)
-            kw.pop("reasoning_effort", None)
-            kw.pop("extra_body", None)
-            return kw
-
-        def _build_system_prompt(self, enabled_tools_arg, ctx, *, include_tool_manifest: bool = True) -> str:
-            base_prompt = super()._build_system_prompt(
-                enabled_tools_arg, ctx, include_tool_manifest=include_tool_manifest
-            )
-            extra = (ctx.persona_context or "").strip()
-            if not extra or extra in base_prompt:
-                return base_prompt
-            return f"{base_prompt.rstrip()}\n\n{extra}" if base_prompt.strip() else extra
-
-        def _augment_tool_kwargs(self, tool_name: str, args: dict[str, Any], context: UnifiedContext) -> dict[str, Any]:
-            kwargs = dict(args)
-            if tool_name in {"read_file", "write_file", "edit_file", "list_dir"}:
-                kwargs["_workspace_dir"] = str(cwd)
-                kwargs["_allowed_dir"] = str(cwd)
-                return kwargs
-            if tool_name.startswith("workspace_") and context.runtime.workspace is not None:
-                kwargs["_workspace_id"] = context.runtime.workspace.workspace_id
-                kwargs["_language"] = context.language or "en"
-                return kwargs
-            if tool_name in driver_tools:
-                return kwargs
-            if tool_name == "exec":
-                from deeptutor.services.sandbox import Mount
-                exec_internal = cwd / ".harness" / "deeptutor" / "exec_internal"
-                exec_calls = cwd / ".harness" / "deeptutor" / "exec_calls"
-                exec_internal.mkdir(parents=True, exist_ok=True)
-                exec_calls.mkdir(parents=True, exist_ok=True)
-                kwargs["_sandbox_user_id"] = sid
-                kwargs["_sandbox_workdir"] = str(cwd)
-                kwargs["_sandbox_code_workdir"] = str(cwd)
-                kwargs["_sandbox_internal_root"] = str(exec_internal)
-                kwargs["_sandbox_source_dir"] = str(exec_calls)
-                kwargs["_sandbox_env"] = dict(safe_exec_env)
-                kwargs["_sandbox_mounts"] = (
-                    Mount(host_path=str(cwd), sandbox_path=str(cwd), read_only=False),
-                )
-                return kwargs
-            return super()._augment_tool_kwargs(tool_name, args, context)
-
-        async def run(self, context: UnifiedContext, stream: StreamBus) -> dict[str, Any]:
-            if context.runtime.workspace is None:
-                from deeptutor.services.workspace import get_content_workspace_service
-                svc = get_content_workspace_service()
-                binding = svc.current_binding()
-                context.runtime.workspace = WorkspaceRuntimeContext(
-                    workspace_id=binding.workspace_id,
-                    root=str(cwd),
-                    output_dir=str(cwd),
-                    logical_output_dir=".",
-                    security_level="application",
-                    instructions="",
-                )
-            tool_schemas = self._turn_tool_schemas(enabled_tools, context) if enabled_tools else None
-            loop = _HarnessAgentLoop(
-                pipeline=self,
-                context=context,
-                stream=stream,
-                client=self._build_openai_client(),
-                enabled_tools=list(enabled_tools),
-                tool_schemas=tool_schemas,
-            )
-            self.last_result = await loop.run()
-            return self.last_result
-
-    # Persist an in-progress marker right away so a hard kill still preserves the user's message.
-    save_state(
-        cwd,
-        sid,
-        {
-            "messages": [*history, {"role": "user", "content": prompt}, {"role": "assistant", "content": STOPPED_NOTE}],
-            "review_items": review_items,
-            "checkpoint": resume_cp,
-            "pending_pause": None,
-        },
-    )
-
-    instructions = _compose_instructions(job, skills, ask_enabled)
-    context = UnifiedContext(
-        session_id=sid,
-        user_message=prompt,
-        conversation_history=list(history),
-        persona_context=instructions,
-        language="en",
-    )
-    stream = StreamBus()
-    bridge = _StreamBridge(emit, ask_enabled=ask_enabled)
-    consumer = asyncio.create_task(bridge.consume(stream))
-
-    started_at = _STARTED if started is None else started
-    cap = _cap(job)
-    margin = min(STOP_MARGIN_S, cap / 4) if cap else STOP_MARGIN_S
     aio = asyncio.get_running_loop()
-    timer = aio.call_later(max(started_at + cap - margin - time.monotonic(), 0.0), halt, "timeout") if cap else None
+    timer = aio.call_later(max(deadline - time.monotonic(), 0.0), halt, "timeout") if deadline is not None else None
     try:
         aio.add_signal_handler(signal.SIGTERM, halt, "cancelled")
         on_term = True
@@ -1161,6 +1230,364 @@ async def _turn(job: dict, emit, client=None, started: float | None = None, post
         on_term = False
 
     try:
+        # Scope all DeepTutor runtime storage under .harness/deeptutor/home before importing
+        # DeepTutor singletons so memory, learning journal, and question bank persist across
+        # sandbox recycles.
+        dt_home = cwd / ".harness" / "deeptutor" / "home"
+        dt_home.mkdir(parents=True, exist_ok=True)
+        os.environ["DEEPTUTOR_HOME"] = str(dt_home)
+        os.environ["DEEPTUTOR_WORKSPACE_ROOT"] = str(cwd)
+        os.environ.pop("DEEPTUTOR_SANDBOX_RUNNER_URL", None)
+        os.environ.pop("DEEPTUTOR_CHAT_ENGINE", None)
+
+        # Import DeepTutor runtime symbols lazily after DEEPTUTOR_HOME is configured.
+        import openai
+        from deeptutor.agents.chat.agentic_pipeline import AgenticChatPipeline
+        from deeptutor.agents.loop.agent_loop import AgentLoop
+        from deeptutor.agents.loop.loop_host import AgentLoopHost
+        from deeptutor.agents.loop.loop_state import LoopOutcome
+        from deeptutor.core.context import UnifiedContext, WorkspaceRuntimeContext
+        from deeptutor.runtime.registry.tool_registry import ToolRegistry
+        from deeptutor.runtime.stream_bus import StreamBus
+        from deeptutor.services.llm.config import LLMConfig
+        from deeptutor.services.path_service import PathService
+
+        PathService.reset_instance()
+
+        state, dropped = load_state(cwd, sid)
+        if dropped:
+            emit({
+                "type": "system",
+                "subtype": "notice",
+                "text": f"{dropped} entr{'y' if dropped == 1 else 'ies'} of the saved conversation could not be read and were left out.",
+            })
+        history: list[dict[str, Any]] = list(state["messages"])
+        review_items: dict[str, dict[str, Any]] = dict(state["review_items"])
+        turn_reviews: list[dict[str, Any]] = []
+        turn_start_wall = time.time()
+
+        disabled = set(ALWAYS_WITHHELD) | {str(t).strip() for t in (job.get("tools_disabled") or []) if str(t).strip()}
+        if vimax_tools.ASK_SHOWN in disabled:
+            disabled.add("ask_user")
+        ask_enabled = asks(job) and ("ask_user" not in disabled)
+
+        # Runner shell policy: `exec` runs only when the runner certifies a sandboxed off-network
+        # turn (`shell.on == True`), matching Realtime and ViMax (runner/vimax_skills.py).
+        shell_cfg = job.get("shell") if isinstance(job.get("shell"), dict) else None
+        shell_on = bool(shell_cfg and shell_cfg.get("on"))
+        can_exec = shell_on and ("exec" not in disabled)
+        if not shell_on and "exec" not in disabled and shell_cfg is not None:
+            why_no_shell = str(shell_cfg.get("why") or "") or realtime_shell.NO_SANDBOX
+            emit({
+                "type": "system",
+                "subtype": "notice",
+                "tools_unavailable": [{"name": "exec", "reason": why_no_shell}],
+                "text": f"exec is not available on this turn: {why_no_shell}",
+            })
+        exec_env = _exec_env(os.environ, (shell_cfg or {}).get("withhold") or ()) if can_exec else {}
+
+        # Skills (scripted skills only when `exec` is offered).
+        skills, skills_unavailable = realtime_skills.read(cwd, job.get("skills"), scripts=can_exec)
+        if skills_unavailable:
+            emit({"type": "system", "subtype": "skills_unavailable", "skills": skills_unavailable})
+
+        driver_tools, local_extra = _build_local_driver_tools(
+            cwd=cwd,
+            review_items=review_items,
+            turn_reviews=turn_reviews,
+            skills=skills,
+            disabled_tools=disabled,
+            can_exec=can_exec,
+            exec_env=exec_env,
+            left=left,
+        )
+
+        # Names already taken by enabled base tools, ask_user, or skill tools so MCP collisions
+        # are detected and reported rather than silently overwriting or dropping tools.
+        taken_names = {t for t in _BASE_TOOLS if t not in disabled and (t != "exec" or can_exec)}
+        if ask_enabled:
+            taken_names.add("ask_user")
+        taken_names.update(local_extra)
+
+        mcp_tools, mcp_extra, mcp_unavailable = await _connect_mcp_servers(
+            cwd=cwd,
+            mcp_servers_cfg=job.get("mcp_servers") or [],
+            disabled_tools=disabled,
+            taken_names=taken_names,
+            cancel_event=cancel_event,
+            left=left,
+            post=post,
+        )
+        if mcp_unavailable:
+            emit({"type": "system", "subtype": "mcp_unavailable", "servers": mcp_unavailable})
+
+        # If timeout or SIGTERM fired during MCP server startup, close out cleanly right away.
+        if halt_reason or cancel_event.is_set():
+            why = halt_reason[0] if halt_reason else "cancelled"
+            out: dict[str, Any] = {
+                "type": "result",
+                "session_id": sid,
+                "usage": {},
+                "subtype": "incomplete",
+                "is_error": False,
+                "reason": why,
+                "result": "",
+            }
+            history.extend([{"role": "user", "content": prompt}, {"role": "assistant", "content": STOPPED_NOTE}])
+            if not save_state(
+                cwd,
+                sid,
+                {"messages": history, "review_items": review_items, "checkpoint": None, "pending_pause": None},
+            ):
+                emit({"type": "system", "subtype": "notice", "text": NOT_SAVED})
+            emit(out)
+            return out
+
+        driver_tools.update(mcp_tools)
+        extra_enabled = [*local_extra, *mcp_extra]
+
+        # Build a strict turn-scoped ToolRegistry holding ONLY enabled_tools (no unoffered
+        # built-ins and no TOOL_ALIASES expansion).
+        class _StrictToolRegistry(ToolRegistry):
+            def _resolve_request(
+                self,
+                name: str,
+                kwargs: dict[str, Any] | None = None,
+            ) -> tuple[str, dict[str, Any]]:
+                return name, dict(kwargs or {})
+
+        builtin_factory = ToolRegistry()
+        builtin_factory.load_builtins()
+
+        registry = _StrictToolRegistry()
+        enabled_tools: list[str] = []
+        candidate_names = [t for t in _BASE_TOOLS if t not in disabled and (t != "exec" or can_exec)]
+        if ask_enabled:
+            candidate_names.append("ask_user")
+        for name in extra_enabled:
+            if name not in disabled and name not in candidate_names:
+                candidate_names.append(name)
+
+        for name in candidate_names:
+            tool = driver_tools.get(name) if name in driver_tools else builtin_factory.get(name)
+            if tool is not None:
+                registry.register(tool)
+                enabled_tools.append(name)
+
+        relay_base = os.environ.get(_BASE_ENV, "")
+        relay_key = os.environ.get(_KEY_ENV, "")
+        llm_cfg = LLMConfig(
+            model=model,
+            api_key=relay_key or "placeholder",
+            base_url=relay_base or None,
+            effective_url=relay_base or None,
+            binding="openai",
+            provider_name="openai",
+            wire_api="chat_completions",
+            api_format="openai_chat",
+            reasoning_effort=None,
+            context_window=200000,
+        )
+
+        raw_max = job.get("max_turns")
+        max_turns = raw_max if isinstance(raw_max, int) and not isinstance(raw_max, bool) and raw_max >= 1 else None
+        settlement_budget = _int_opt(job.get("settlement_budget"), minimum=0, default=DEFAULT_SETTLEMENT_BUDGET)
+        if job.get("exploration_budget") is not None:
+            exploration_budget = _int_opt(job.get("exploration_budget"), minimum=1, default=DEFAULT_EXPLORATION_BUDGET)
+        elif max_turns is not None:
+            exploration_budget = max(1, max_turns - settlement_budget)
+        else:
+            exploration_budget = DEFAULT_EXPLORATION_BUDGET
+        loop_cfg = round_loop.LoopConfig(
+            exploration_budget=exploration_budget,
+            settlement_budget=settlement_budget,
+            empty_recovery_budget=DEFAULT_EMPTY_RECOVERY_BUDGET,
+            max_steps=max_turns,
+        )
+
+        captured_pause: dict[str, Any] = {}
+        loop_holder: dict[str, Any] = {}
+
+        class _HarnessLoopHost(AgentLoopHost):
+            async def resolve_pause(self) -> bool:
+                assert self.dispatch is not None
+                pp = self.dispatch.pause_payload or {}
+                raw_ask = pp.get("ask_user") if isinstance(pp, dict) and isinstance(pp.get("ask_user"), dict) else pp
+                uhp_req = deeptutor_ask_to_uhp(raw_ask)
+                captured_pause["input_request"] = uhp_req
+                captured_pause["ask_user"] = raw_ask
+                captured_pause["tool_call_id"] = self.dispatch.pause_tool_call_id or ""
+                self.outcome = LoopOutcome(final_text="", completed=False)
+                return False
+
+        class _HarnessAgentLoop(AgentLoop):
+            async def _run_loop(
+                self,
+                *,
+                messages: list[dict[str, Any]],
+                state,
+                checkpoint_boundary: int,
+                scheduler: str = "python",
+            ) -> LoopOutcome:
+                del scheduler
+                host = _HarnessLoopHost(self, messages, state, checkpoint_boundary)
+                # Every incoming user message starts with fresh round budgets.
+                res = await round_loop.run_round_loop(
+                    host,
+                    loop_cfg,
+                    initial_state=None,
+                    cancel_event=cancel_event,
+                )
+                loop_holder["result"] = res
+                host.sync_state(res.checkpoint.to_dict())
+                if host.outcome is not None:
+                    return host.outcome
+                return LoopOutcome(final_text="", completed=False)
+
+        class _HarnessPipeline(AgenticChatPipeline):
+            def __init__(self) -> None:
+                self.language = "en"
+                self.llm_config = llm_cfg
+                self.binding = "openai"
+                self.model = model
+                self.api_key = llm_cfg.api_key
+                self.base_url = llm_cfg.base_url
+                self.api_version = None
+                self.extra_headers = {}
+                self.reasoning_effort = None
+                self.registry = registry
+                from deeptutor.runtime.agentic.usage import UsageTracker
+                self._usage = UsageTracker(model=model)
+                self._tool_view = None
+                self._deferred_loader = None
+                self._deferred_pool = []
+                self._exec_enabled = "exec" in enabled_tools
+                self._kb_manifests = []
+                self.initial_tool_choice = None
+                self._last_prompt_blocks = []
+                self.event_source = "chat"
+                self.event_stage = "responding"
+                self.emit_result = False
+                self.last_result = None
+                self._chat_temperature = 0.2
+                self._max_rounds = loop_cfg.exploration_budget
+                self._exploring_max_tokens = 2048
+                self._respond_max_tokens = 8192
+                from deeptutor.agents.loop.reasoning_recovery import ReasoningBudgetRecovery
+                self.reasoning_budget_recovery = ReasoningBudgetRecovery.from_config(
+                    None, base_max_tokens=self.loop_max_tokens
+                )
+                self._prompts = self._load_prompt_pack()
+                self._prompt_assembler = self.prompt_assembler_class(prompts=self._prompts, language=self.language)
+                self._ui_prompts = self._prompts
+                self._runtime_snapshots = {}
+                self._model_turn_start = 0
+
+            async def _prepare_deferred_tools(self, context: UnifiedContext) -> None:
+                return None
+
+            async def _prepare_kb_manifests(self, context: UnifiedContext) -> None:
+                return None
+
+            async def _exec_allowed(self, context: UnifiedContext) -> bool:
+                return "exec" in enabled_tools
+
+            def _compose_enabled_tools(self, context: UnifiedContext) -> list[str]:
+                return list(enabled_tools)
+
+            def _can_use_native_tool_calling(self) -> bool:
+                return bool(enabled_tools)
+
+            def _build_openai_client(self):
+                if client is not None:
+                    return client
+                return openai.AsyncOpenAI(api_key=self.api_key, base_url=self.base_url)
+
+            def _completion_kwargs(self, max_tokens: int) -> dict[str, Any]:
+                # Leave provider-specific reasoning/thinking flags to HarnessRouter's loopback relay
+                # (runner/reasoning.py) so Thinking=Off and OpenRouter/Vercel routes never collide
+                # with vendor-specific extra_body fields such as DashScope's enable_thinking.
+                kw = super()._completion_kwargs(max_tokens)
+                kw.pop("reasoning_effort", None)
+                kw.pop("extra_body", None)
+                return kw
+
+            def _build_system_prompt(self, enabled_tools_arg, ctx, *, include_tool_manifest: bool = True) -> str:
+                base_prompt = super()._build_system_prompt(
+                    enabled_tools_arg, ctx, include_tool_manifest=include_tool_manifest
+                )
+                extra = (ctx.persona_context or "").strip()
+                if not extra or extra in base_prompt:
+                    return base_prompt
+                return f"{base_prompt.rstrip()}\n\n{extra}" if base_prompt.strip() else extra
+
+            def _augment_tool_kwargs(self, tool_name: str, args: dict[str, Any], context: UnifiedContext) -> dict[str, Any]:
+                kwargs = dict(args)
+                if tool_name in {"read_file", "write_file", "edit_file", "list_dir"}:
+                    kwargs["_workspace_dir"] = str(cwd)
+                    kwargs["_allowed_dir"] = str(cwd)
+                    return kwargs
+                if tool_name.startswith("workspace_") and context.runtime.workspace is not None:
+                    kwargs["_workspace_id"] = context.runtime.workspace.workspace_id
+                    kwargs["_language"] = context.language or "en"
+                    return kwargs
+                if tool_name in driver_tools:
+                    return kwargs
+                return super()._augment_tool_kwargs(tool_name, args, context)
+
+            async def run(self, context: UnifiedContext, stream: StreamBus) -> dict[str, Any]:
+                if context.runtime.workspace is None:
+                    from deeptutor.services.workspace import get_content_workspace_service
+                    svc = get_content_workspace_service()
+                    binding = svc.current_binding()
+                    context.runtime.workspace = WorkspaceRuntimeContext(
+                        workspace_id=binding.workspace_id,
+                        root=str(cwd),
+                        output_dir=str(cwd),
+                        logical_output_dir=".",
+                        security_level="application",
+                        instructions="",
+                    )
+                tool_schemas = self._turn_tool_schemas(enabled_tools, context) if enabled_tools else None
+                loop = _HarnessAgentLoop(
+                    pipeline=self,
+                    context=context,
+                    stream=stream,
+                    client=self._build_openai_client(),
+                    enabled_tools=list(enabled_tools),
+                    tool_schemas=tool_schemas,
+                )
+                self.last_result = await loop.run()
+                return self.last_result
+
+        # Persist an in-progress marker right away so a hard kill still preserves the user's message.
+        save_state(
+            cwd,
+            sid,
+            {
+                "messages": [*history, {"role": "user", "content": prompt}, {"role": "assistant", "content": STOPPED_NOTE}],
+                "review_items": review_items,
+                "checkpoint": None,
+                "pending_pause": None,
+            },
+        )
+
+        instructions = _compose_instructions(job, skills, ask_enabled, has_exec=("exec" in enabled_tools))
+        context = UnifiedContext(
+            session_id=sid,
+            user_message=prompt,
+            conversation_history=[m for m in history if m.get("role") in ("user", "assistant") and not m.get("tool_calls")],
+            persona_context=instructions,
+            language="en",
+        )
+        if history:
+            # Replay the full prior conversation including assistant tool_calls and tool results.
+            context.runtime.model_history = list(history)
+
+        stream = StreamBus()
+        bridge = _StreamBridge(emit, ask_enabled=ask_enabled)
+        consumer = asyncio.create_task(bridge.consume(stream))
+
         pipeline = _HarnessPipeline()
         crashed: BaseException | None = None
         payload: dict[str, Any] = {}
@@ -1173,8 +1600,6 @@ async def _turn(job: dict, emit, client=None, started: float | None = None, post
         except BaseException as exc:
             crashed = exc
         finally:
-            if timer is not None:
-                timer.cancel()
             await stream.close()
             await consumer
 
@@ -1188,12 +1613,12 @@ async def _turn(job: dict, emit, client=None, started: float | None = None, post
             if (r["item_id"], r["due_at"]) not in seen_ids:
                 turn_reviews.append(r)
 
-        out: dict[str, Any] = {"type": "result", "session_id": sid, "usage": {}}
+        out = {"type": "result", "session_id": sid, "usage": {}}
         if turn_reviews:
             emit({"type": "system", "subtype": "review_schedule", "items": turn_reviews})
             out["review_schedule"] = turn_reviews
 
-        saved_cp: dict[str, Any] | None = None
+        model_turn = context.runtime.model_turn if isinstance(context.runtime.model_turn, dict) else None
         next_pending: dict[str, Any] | None = None
 
         if captured_pause.get("input_request"):
@@ -1206,31 +1631,29 @@ async def _turn(job: dict, emit, client=None, started: float | None = None, post
                 result=answer,
                 input_request=req,
             )
-            history.extend([{"role": "user", "content": prompt}, {"role": "assistant", "content": asked_words(req)}])
-            saved_cp = loop_res.checkpoint.to_dict() if loop_res is not None else resume_cp
+            history.extend(_extract_turn_messages(model_turn, fallback_prompt=prompt, trailing_assistant=asked_words(req)))
             next_pending = {"input_request": req, "tool_call_id": captured_pause.get("tool_call_id", "")}
         elif halt_reason or (loop_res is not None and loop_res.status == "cancelled"):
             why = halt_reason[0] if halt_reason else (loop_res.reason or "cancelled")
             bridge.close_open_calls(why)
             out.update(subtype="incomplete", is_error=False, reason=why, result=answer)
-            history.extend([{"role": "user", "content": prompt}, {"role": "assistant", "content": answer or STOPPED_NOTE}])
-            saved_cp = loop_res.checkpoint.to_dict() if loop_res is not None else resume_cp
+            history.extend(_extract_turn_messages(model_turn, fallback_prompt=prompt, trailing_assistant=answer or STOPPED_NOTE))
         elif loop_res is not None and loop_res.reason == "max_steps":
             bridge.close_open_calls("max_steps")
             out.update(subtype="error_max_turns", is_error=False, reason="max_steps", result=answer)
-            history.extend([{"role": "user", "content": prompt}, {"role": "assistant", "content": answer or STOPPED_NOTE}])
+            history.extend(_extract_turn_messages(model_turn, fallback_prompt=prompt, trailing_assistant=answer or STOPPED_NOTE))
         elif crashed is not None:
             bridge.close_open_calls("error")
             msg = _format_error(crashed)
             reason = _error_reason(crashed)
             out.update(subtype="error", is_error=True, reason=reason, result=msg)
-            history.extend([{"role": "user", "content": prompt}, {"role": "assistant", "content": STOPPED_NOTE}])
+            history.extend(_extract_turn_messages(model_turn, fallback_prompt=prompt, trailing_assistant=STOPPED_NOTE))
         elif loop_res is not None and loop_res.status == "incomplete":
             out.update(subtype="incomplete", is_error=False, reason=loop_res.reason or "max_steps", result=answer)
-            history.extend([{"role": "user", "content": prompt}, {"role": "assistant", "content": answer or STOPPED_NOTE}])
+            history.extend(_extract_turn_messages(model_turn, fallback_prompt=prompt, trailing_assistant=answer or STOPPED_NOTE))
         else:
             out.update(subtype="success", is_error=False, result=answer)
-            history.extend([{"role": "user", "content": prompt}, {"role": "assistant", "content": answer}])
+            history.extend(_extract_turn_messages(model_turn, fallback_prompt=prompt, trailing_assistant=answer))
 
         if not save_state(
             cwd,
@@ -1238,7 +1661,7 @@ async def _turn(job: dict, emit, client=None, started: float | None = None, post
             {
                 "messages": history,
                 "review_items": review_items,
-                "checkpoint": saved_cp,
+                "checkpoint": None,
                 "pending_pause": next_pending,
             },
         ):
@@ -1247,6 +1670,8 @@ async def _turn(job: dict, emit, client=None, started: float | None = None, post
         emit(out)
         return out
     finally:
+        if timer is not None:
+            timer.cancel()
         if on_term:
             aio.remove_signal_handler(signal.SIGTERM)
 
@@ -1292,7 +1717,6 @@ def check() -> str:
     from deeptutor.services.llm.config import LLMConfig  # noqa: F401
     from deeptutor.services.practice.scheduler import schedule  # noqa: F401
     from deeptutor.tools.builtin import AskUserTool  # noqa: F401
-    from deeptutor.tools.exec_tool import ExecTool  # noqa: F401
     from deeptutor.tools.file_tools import EditFileTool, ListDirTool, ReadFileTool, WriteFileTool  # noqa: F401
     from deeptutor.tools.learning_journal_tools import LearningStatusTool, LearningUpdateTool  # noqa: F401
     from deeptutor.tools.workspace import WorkspaceSearchTool  # noqa: F401

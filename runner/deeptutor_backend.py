@@ -74,27 +74,6 @@ _ENV_OFF = (
     "DEEPTUTOR_API_KEY",
 )
 
-# Environment layer and platform turn keys forwarded into DeepTutor's `exec` subprocesses
-# (matching nanobot's explicit allowlist so skills and environment layers work without leaking
-# relay or driver credentials).
-_ENV_LAYER_KEYS = (
-    "PROJECT_ROOT",
-    "HR_ENVIRONMENT",
-    "PYTHONPATH",
-    "VIRTUAL_ENV",
-    "NODE_PATH",
-    "LD_LIBRARY_PATH",
-)
-_TURN_SHELL_KEYS = (
-    "HR_IMAGE_BASE_URL",
-    "HR_IMAGE_KEY",
-    "HR_IMAGE_MODEL",
-    "HR_API_URL",
-    "HR_INNER_HARNESS",
-    "HR_CALIBRATION_TOKEN",
-    "OFFICECLI_RESIDENT_FLUSH",
-)
-
 
 def _positive_int(val) -> int | None:
     if isinstance(val, bool) or val is None:
@@ -136,24 +115,6 @@ def _job_server(s: dict) -> dict:
     return out
 
 
-def _exec_env_keys(env: dict, caller_keys: list[str] | tuple = (), env_secret: list[str] | tuple = ()) -> list[str]:
-    """Names of non-secret env vars the driver forwards into DeepTutor's `exec` tool."""
-    secrets = {str(k) for k in (env_secret or ()) if k}
-    link = str(env.get("HR_ENVIRONMENT") or "").strip()
-    keys: list[str] = []
-    for k in _ENV_LAYER_KEYS:
-        if link and env.get(k) and k not in secrets and k not in keys:
-            keys.append(k)
-    for k in caller_keys or ():
-        ks = str(k)
-        if ks and ks not in secrets and env.get(ks) is not None and ks not in keys:
-            keys.append(ks)
-    for k in _TURN_SHELL_KEYS:
-        if env.get(k) and k not in secrets and k not in keys:
-            keys.append(k)
-    return keys
-
-
 def _bad_request(msg: str):
     from fastapi import HTTPException
     raise HTTPException(400, msg)
@@ -176,13 +137,16 @@ def build(
     timeout_seconds=None,
     agent_doc="",
     skills=None,
+    shell=None,
     input_requests=False,
     autonomous=False,
-    caller_keys=(),
-    env_secret=(),
     metadata=None,
 ):
-    """Build one DeepTutor turn command line with its job serialized in the environment."""
+    """Build one DeepTutor turn command line with its job serialized in the environment.
+
+    `shell` is the runner's word on whether commands may run on this turn (server.py _shell_policy,
+    plus `withhold` for the setup's secret variable names); without it the driver offers no `exec`.
+    """
     pr = provider or "openai-api"
     if pr not in PROVIDERS:
         _bad_request(f"unknown deeptutor provider '{pr}' (one of {sorted(PROVIDERS)})")
@@ -218,7 +182,6 @@ def build(
         "settlement_budget": settlement_budget,
         "timeout_seconds": timeout_seconds,
         "agent_doc": agent_doc or "",
-        "exec_env_keys": _exec_env_keys(env, caller_keys, env_secret),
         "skills": [
             {
                 "name": str(s.get("name") or ""),
@@ -230,6 +193,12 @@ def build(
             if isinstance(s, dict)
         ],
     }
+    if shell is not None:
+        job["shell"] = {
+            "on": bool(shell.get("on")),
+            "why": str(shell.get("why") or ""),
+            "withhold": [str(n) for n in shell.get("withhold") or [] if n],
+        }
     return driver_cmd(PYTHON, DRIVER, job, env)
 
 

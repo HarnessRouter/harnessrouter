@@ -7245,6 +7245,9 @@ def _without_platform_memory(servers: list[dict] | None) -> tuple[list[dict] | N
 # docker-agent's memory toolset (never declared).
 _OWN_MEMORY_TOOLS: dict[str, tuple[str, ...]] = {
     "cheetahclaws": ("MemoryDelete", "MemoryList", "MemorySave", "MemorySearch", "MemoryVerify"),
+    # DeepTutor's own workspace memory tools (runner/deeptutor_backend.py ALL_DEEPTUTOR_TOOLS),
+    # withheld when a harness uses HarnessRouter's memory.
+    "deeptutor": ("read_memory", "write_memory"),
     # Qwen Code 0.26.3's memory tools (ToolNames.MANAGE_MEMORY, SEARCH_MEMORY, and the older
     # save_memory name its aliases still resolve), withheld through permissions.deny. Its background
     # memory agents are switched off in its settings file as well (_qwen_settings, own_memory_off).
@@ -24062,13 +24065,14 @@ def _shell_policy() -> dict:
     return {"on": not why, "why": why}
 
 
-def _realtime_doc(agent_doc: str, environment: dict | None, tools_disabled: list | None) -> str:
+def _realtime_doc(agent_doc: str, environment: dict | None, tools_disabled: list | None,
+                  shell_tool: str = realtime_shell.TOOL) -> str:
     """A typed turn's instructions on the Realtime base: the harness's, then the environment's section, the one every
     other base's instruction file carries (environments.doc_section), when the turn has an environment and run_command,
     the one tool that reaches it, is offered (a sandbox that keeps commands off the network, and the setup does not
     disable it). A call's instructions say it in the same words (gateway/call_shell.py environment_section)."""
     section = "\n".join(environments.doc_section(environment)).strip()
-    if not section or not _shell_policy()["on"] or realtime_shell.TOOL in {str(t).strip() for t in tools_disabled or []}:
+    if not section or not _shell_policy()["on"] or shell_tool in {str(t).strip() for t in tools_disabled or []}:
         return agent_doc
     return ((agent_doc.rstrip() + "\n\n") if (agent_doc or "").strip() else "") + section
 
@@ -25025,14 +25029,13 @@ def _start_turn(req: TurnReq, identifier: str = "") -> dict:
                                           resume_session_id=req.resume_session_id, mcp_servers=req.mcp_servers,
                                           tools_disabled=req.tools_disabled, max_turns=req.max_turns,
                                           timeout_seconds=_turn_cap(req.timeout_seconds),
-                                          agent_doc=_realtime_doc(agent_doc, turn_environment, req.tools_disabled),
+                                          agent_doc=_realtime_doc(agent_doc, turn_environment, req.tools_disabled,
+                                                                  shell_tool="exec"),
                                           skills=installed_skills,
+                                          shell={**_shell_policy(), "withhold": list(req.env_secret or [])},
                                           # ask_user is built into deeptutor_driver via resolve_pause() -> False
                                           input_requests=bool(req.input_requests),
                                           autonomous=bool(req.autonomous),
-                                          caller_keys=[*_caller_env(req.env),
-                                                       *(k for k in (req.env or {}) if isinstance(k, str) and k.startswith("HR_"))],
-                                          env_secret=list(req.env_secret or []),
                                           metadata=req.metadata)
         elif backend == "jcode":
             model = model or JCODE_DEFAULT_MODEL
