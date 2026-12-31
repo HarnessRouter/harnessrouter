@@ -290,13 +290,14 @@ def test_word_commands_in_a_dm(w):
     assert said(w)[-1]["markdown_text"] == slack_inbound.NEW_TEXT
 
 
-def test_stop_by_word_with_a_mention_stops_the_threads_work(w):
+@pytest.mark.parametrize("bot", ["<@U0BOT00001>", "<@U0BOT00001|ops>"])
+def test_stop_by_word_with_a_mention_stops_the_threads_work(w, bot):
     w.make()
     allow(w, "group", PUB)
     post(w, mention(PUB, ANA, "<@U0BOT00001> help", ts=T(21)))
     running = run(core.get_task(w.started[0]["id"]))
     assert running["status"] == core.TASK_RUNNING
-    post(w, mention(PUB, BEN, "<@U0BOT00001> stop", ts=T(22), thread_ts=T(21)))
+    post(w, mention(PUB, BEN, f"{bot} stop", ts=T(22), thread_ts=T(21)))
     assert w.cancelled == [running["id"]] and said(w)[-1]["markdown_text"] == slack_inbound.STOPPING
 
 
