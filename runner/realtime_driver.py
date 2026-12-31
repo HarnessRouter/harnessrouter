@@ -561,6 +561,13 @@ def asks(job: dict) -> bool:
 CONTEXT_FIELDS = ("when_context_is_full", "context_window_tokens", "context_reserve_percent", "context_target_percent")
 
 
+def answer_window(model: str, own: int) -> int:
+    """The window a command's answer is measured by: the model's, or the setup's own when that is smaller; 0 when the
+    model's is not known."""
+    window = realtime_shell.WINDOWS.get(model, 0)
+    return min(window, own or window)
+
+
 def context_fields(job: dict, config) -> dict:
     """The job's context settings as `config` (the harness's HarnessConfig) takes them: each the job gives and the
     harness has a field for, {} for none. A harness before 0.4.8 has no such field, and the turn runs as before."""
@@ -786,7 +793,8 @@ async def _run(job: dict, emit, connect=None, started: float | None = None) -> d
     executor = realtime_shell.ShellTools(ask, cwd=str(cwd), env=dict(os.environ), offered=shell_on,
                                          why=(str(shell.get("why") or "") or realtime_shell.NO_SANDBOX) if shell else "",
                                          disabled=harness.disabled_tools, left=time_left,
-                                         withhold=[str(n) for n in (shell or {}).get("withhold") or []])
+                                         withhold=[str(n) for n in (shell or {}).get("withhold") or []],
+                                         window=answer_window(model, getattr(harness, "context_window_tokens", 0)))
     if executor.offered:
         undumpable()
     max_step = int(job["max_turns"]) if job.get("max_turns") else None
