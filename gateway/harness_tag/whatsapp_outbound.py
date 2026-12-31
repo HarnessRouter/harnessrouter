@@ -131,15 +131,17 @@ def _inline(line: str) -> str:
 
 
 def _unbold(title: str) -> str:
-    """A heading's words without their bold marks (all of it becomes bold), addresses as they are."""
+    """A heading's words without their bold marks (all of it becomes bold), code and addresses as they are."""
     kept: list[str] = []
 
     def keep(s: str) -> str:
         kept.append(s)
         return _HOLD.format(len(kept) - 1)
-    title = _BOLD.sub(lambda m: m.group(2), delivery.keep_addresses(title, keep))
-    for i, s in enumerate(kept):
-        title = title.replace(_HOLD.format(i), s)
+    title = _CODE.sub(lambda m: keep(m.group(0)), title)
+    title = delivery.keep_addresses(title, keep)
+    title = _BOLD.sub(lambda m: m.group(2), title)
+    for i in range(len(kept) - 1, -1, -1):
+        title = title.replace(_HOLD.format(i), kept[i])
     return title.strip()
 
 
