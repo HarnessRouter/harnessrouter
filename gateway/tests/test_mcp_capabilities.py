@@ -205,6 +205,14 @@ def test_a_server_keeps_its_credential_unless_told_and_its_reference_works(api):
     assert not {"auth", "headers"} & {k for k, v in held(api, hid)["mcpServers"][0].items() if v}
 
 
+def test_every_tool_that_takes_a_secret_says_that_it_passes_through_the_chat_and_that_the_console_avoids_it():
+    takes = {t["name"]: json.dumps(t) for t in [*mc.tools(), *gw.mcp_secret_control.tools()]
+             if {"auth", "headers", "secrets", "token"} & set(t["inputSchema"]["properties"])}
+    assert set(takes) == {"harness_server_set", "mcp_server_test", "connection_set", "mcp_secret_set"}
+    for name, said in takes.items():
+        assert "passes through this chat" in said and "console" in said, name
+
+
 def test_a_server_is_tested_without_its_token_in_the_answer(api, monkeypatch):
     seen = []
 

@@ -65,7 +65,7 @@ _FILES = {"type": "array", "minItems": 1, "items": {
         "content_b64": {"type": "string", "description": "Its bytes as base64, for a file that is not text."}}}}
 _TYPE = _str("The connection's type, as connection_list names it, such as github.")
 _AUTH = ("`vault:<name>`, the reference mcp_secret_set answers, or `$headers.X-Name` for a header each request brings. A "
-         "token written here passes through this chat: store it with mcp_secret_set instead")
+         "token written here, or given to mcp_secret_set, passes through this chat; the console avoids that")
 _KINDS = {"skill": "skills", "plugin": "plugins", "mcp_server": "mcpServers"}
 
 _READ = {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True}
