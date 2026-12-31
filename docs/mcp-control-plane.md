@@ -63,23 +63,60 @@ Unexpected handler errors are returned as `-32603` without exposing details.
 
 ## Harness tools
 
-Three tools read harnesses. `gateway/mcp_harnesses.py` defines them, and each answers from the code its REST route
-answers from.
+The harness tools in `gateway/mcp_harnesses.py` share the gateway's public REST operations.
+The gateway resolves the caller once per request and uses that caller for workspace and permission checks.
 
 | Tool | Input | Answers | REST route |
 |---|---|---|---|
 | `harness_list` | none | `{"harnesses": [...]}`, newest first | `GET /v1/harnesses` |
 | `harness_get` | `harness_id` | one harness | `GET /v1/harnesses/{hid}` |
 | `harness_list_models` | `harness_id` | `harness_id`, `backend`, `default`, `fallback` and `models`, each with `available` | `GET /v1/harnesses/{hid}/models` |
+| `harness_create` | `name`, `base` and optional settings | saved harness including its new `id` | `POST /v1/harnesses` |
+| `harness_update` | `harness_id`, `name`, unchanged `base` and replacement settings | saved harness | `PUT /v1/harnesses/{hid}` |
+| `harness_delete` | `harness_id` | `id`, `deleted` and, when applicable, `memory_kept` | `DELETE /v1/harnesses/{hid}` |
 
-Use the `id` returned by `harness_list`. This gateway generates IDs with the prefix `chrn_` followed by
-32 lowercase hexadecimal digits. Both ID-based tools take only `harness_id`. A successful call returns the same
-JSON in `structuredContent` and in the text content.
+Use the `id` returned by `harness_list` or `harness_create` as `harness_id`. The gateway generates
+IDs with the prefix `chrn_` followed by 32 lowercase hexadecimal digits. Successful calls return
+the same JSON in `structuredContent` and in the text content.
 
-**Who can read what.** The endpoint resolves the API key once and the tools use that caller. A key held to a workspace
-reads that workspace's harnesses. A Default Workspace key lists the Default Workspace, with the harnesses made before
-workspaces existed, and reads any harness of its organization by id. A harness that is unknown, deleted or out of the
-key's reach gives the same `harness_not_found`. A calibration credential can't use this endpoint.
+### Creating, replacing and deleting a harness
+
+Create and update take the snake_case fields from the gateway's `HarnessBody` model directly
+in `arguments`. See `tools/list` for the generated schemas. For example, a `tools/call` request
+can use these parameters to create a harness without attaching memory.
+
+```json
+{
+  "name": "harness_create",
+  "arguments": {"name": "Reviewer", "base": "codex", "memory": "none", "max_step": 8}
+}
+```
+
+**Update replaces the configuration.** Start from your original settings. The result of
+`harness_get` omits sensitive values. If the harness has a system prompt, environment variables,
+an environment, servers, skills, plugins, disabled tools or header names and the call leaves one
+out, the update fails with `settings_missing`, names what is missing and changes nothing. Send an
+empty value (`""`, `[]`, `{}` or `null`) to clear a setting. The REST route has no such check and
+clears what a request leaves out. The base cannot change. As with REST, updating
+preserves the source and memory attachment, and omitting `ask_user` preserves its value.
+
+Clients that can set HTTP headers per call can send `Idempotency-Key` with `harness_create`.
+Within 24 hours, retrying the same request with the same key in the same workspace returns
+the original harness. If the harness has been deleted, the retry creates a new one.
+
+For `harness_update`, send the `ETag` from a REST read in the optional `If-Match` header.
+A stale version fails with `precondition_failed` before replacement.
+
+Deleting a harness again within its 30-day retention period keeps the original deletion time.
+Sessions and responses remain. Update and delete carry both `destructiveHint` and
+`idempotentHint`. Create has neither hint enabled.
+
+### Access and responses
+
+A workspace key can only manage harnesses in its workspace. A Default Workspace key lists
+the Default Workspace, including harnesses made before workspaces existed, and can access
+any harness in its organization by id. An unknown or out-of-scope id gives `harness_not_found`,
+as does a read or update of a deleted harness. Calibration credentials cannot use this endpoint.
 
 **What a harness answers with.** A tool's result goes into a model's context, so a harness is not passed on as REST
 returns it. These differ, and every other field a tool gives has its REST name and value:
@@ -100,17 +137,17 @@ given as they were written, so a secret typed into a name is not hidden. `GET /v
 
 **Errors.** Invalid tool arguments produce a text-only result with `isError: true`. For a known error such as
 `harness_not_found`, the result also includes an `error` object with `type`, `code`, `message` and `param` in
-`structuredContent`. Unexpected handler failures use JSON-RPC error `-32603`.
+`structuredContent`. Write errors that could quote submitted values use a generic message.
+Unexpected handler failures use JSON-RPC error `-32603`.
 
-**`readOnlyHint`.** All three tools describe read operations. As on the REST routes, `harness_list` and
+**`readOnlyHint`.** Only the first three tools describe read operations. As on the REST routes, `harness_list` and
 `harness_get` may trigger an existing migration of legacy tokens or database settings when the deployment supports it.
 
 `harness_list` is not paged, as its route is not.
 
 ## Current scope
 
-The harness tools above are the first to arrive. The others come with their platform modules:
-harness changes, tasks, sessions and files (#916), capabilities (#917) and memory (#918). The
+Further tools will cover tasks, sessions and files (#916), capabilities (#917) and memory (#918). The
 Skills extension is #919. The stdio shim, progress notifications for long-running tasks and the
 OpenAPI coverage check are follow-up work.
 

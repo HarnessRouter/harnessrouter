@@ -16,11 +16,13 @@
 //                                     README, so an instance still running them is open to
 //                                     anyone who read it. Change them here or on the profile
 //                                     page, which stores them on the data volume and wins.
-//   HR_AUTH_DISABLED=1                no gate at all. Only for a box nobody else can reach.
+//   HR_AUTH_DISABLED=1                no sign-in. Only for a box nobody else can reach. A task still needs an API key
+//                                     (lib/selfhost-open.ts).
 import { NextResponse, type NextRequest } from 'next/server';
 import { AUTH_DISABLED, SELF_HOSTED, SESSION_COOKIE } from '@/lib/selfhost-auth';
 import { isApiKeyCall, refusal } from '@/lib/selfhost-access';
 import { askSignedIn } from '@/lib/selfhost-gate';
+import { consoleOpenTo } from '@/lib/selfhost-open';
 import { movedTo } from '@/components/hrui/moved';
 
 export async function middleware(req: NextRequest) {
@@ -61,7 +63,7 @@ const CALL_HEADERS = ['host', 'connection', 'upgrade', 'sec-websocket-key', 'sec
  *  would stay open until its client gave up. Neither takes the console's sign-in along, a cookie or a key. */
 async function carrySocket(req: NextRequest, path: string): Promise<NextResponse> {
   const open = path === CALL_PATH
-    && (AUTH_DISABLED || isApiKeyCall(req, path) || await askSignedIn(req.cookies.get(SESSION_COOKIE)?.value) === 'yes');
+    && (isApiKeyCall(req, path) || (AUTH_DISABLED ? consoleOpenTo(req) === 'yes' : await askSignedIn(req.cookies.get(SESSION_COOKIE)?.value) === 'yes'));
   const to = new URL(`http://127.0.0.1:${Number(process.env.HR_REALTIME_HARNESS_PORT) || 8790}/v1/realtime/connect`);
   const token = req.nextUrl.searchParams.get('token');
   if (open && token) to.searchParams.set('token', token);

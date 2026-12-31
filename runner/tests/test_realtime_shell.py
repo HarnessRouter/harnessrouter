@@ -31,12 +31,15 @@ The driver's own turn with the tool, on the Realtime Harness, is in test_realtim
 from __future__ import annotations
 
 import asyncio
+import io
 import json
 import os
 import pathlib
+import signal
 import sys
 import threading
 import time
+import types
 
 import pytest
 
@@ -132,39 +135,375 @@ def test_a_stop_ends_the_command_at_once(tmp_path):
     assert r["stopped"] is True and r["timed_out"] is False and time.monotonic() - started < 5
 
 
-def test_output_is_whole_with_no_head_or_tail_cut(tmp_path):
-    r = run("seq 1 30000; printf 'warn %s\\n' $(seq 1 2000) >&2", tmp_path)
-    assert r["stdout"] == "".join(f"{i}\n" for i in range(1, 30001))
-    assert r["stderr"] == "".join(f"warn {i}\n" for i in range(1, 2001))
-    assert r["cut"] == {} and "bytes cut" not in r["stdout"]
+def _numbers(last: int, word: str = "") -> str:
+    return "".join(f"{word}{i}\n" for i in range(1, last + 1))
+
+
+def _once(text: str) -> str:
+    """The answer (itself JSON) as the call's JSON has it."""
+    return json.dumps(text, ensure_ascii=False)[1:-1]
+
+
+def _wrapped(text: str) -> str:
+    """`text` as the conversation has it: in the answer's JSON, which is a string of the call's JSON."""
+    return _once(_once(text))
+
+
+def _parts(stream: str, gone: int, piece: int = 20000) -> tuple[str, str]:
+    """What stands before and after the one sentence that says `gone` bytes are missing."""
+    said = sh.NOT_HERE.format(n=gone, piece=piece, after=piece + 1)
+    assert stream.count(said) == 1 and stream.count("bytes of the output are not here") == 1
+    begin, end = stream.split(said)
+    return begin, end
+
+
+def test_output_one_answer_carries_is_whole(tmp_path):
+    r = run("seq 1 2000; printf 'warn %s\\n' $(seq 1 500) >&2; printf 'tab\\there \\303\\244 \\377'", tmp_path)
+    assert r["stdout"] == _numbers(2000) + "tab\there \u00e4 \ufffd" and r["stderr"] == _numbers(500, "warn ")
+    assert r["cut"] == {}
     doc = json.loads(sh.text(r))
-    assert doc["stdout"] == r["stdout"] and "output_note" not in doc and "bytes_not_carried" not in doc
+    assert doc["stdout"] == r["stdout"] and doc["stderr"] == r["stderr"] and "bytes_not_carried" not in doc
 
 
-def test_output_past_one_answer_is_said_with_its_count_and_how_to_read_it_all(tmp_path):
-    r = run("seq 1 200000", tmp_path)
-    total = sum(len(f"{i}\n") for i in range(1, 200001))
-    kept = r["stdout"]
-    assert kept.startswith("1\n2\n3\n") and "bytes cut" not in kept
-    assert "".join(f"{i}\n" for i in range(1, 200001)).startswith(kept)          # what it carries is as it came
-    assert r["cut"] == {"stdout": total - len(kept.encode())}
+def test_a_long_output_is_its_beginning_and_a_larger_end_with_what_is_missing_said_between(tmp_path):
+    r = run("seq 1 200000; echo 'Error: the last line'", tmp_path)
+    whole = _numbers(200000) + "Error: the last line\n"
+    begin, end = _parts(r["stdout"], r["cut"]["stdout"])
+    assert len(whole) > 1_000_000 and whole.startswith(begin) and whole.endswith(end) and end.endswith("Error: the last line\n")
+    assert len(begin) + r["cut"]["stdout"] + len(end) == len(whole)          # the count is exact
+    assert len(end) > 1.9 * len(begin) > 0
     answer = sh.text(r)
-    doc = json.loads(answer)
-    assert len(answer) <= 256_000 and doc["bytes_not_carried"] == {"stdout": total - len(kept.encode())}
-    assert f"{total - len(kept.encode()):,} bytes more than one answer carries" in doc["output_note"]
-    assert "out.txt" in doc["output_note"] and "stdout" in doc["output_note"]
-    # the two streams share one answer: what stderr prints after stdout filled it is counted, not dropped unsaid
-    r = run("seq 1 200000; echo late >&2", tmp_path)
-    assert r["cut"]["stderr"] == len("late\n") and r["stderr"] == ""
-    assert "stdout" in json.loads(sh.text(r))["output_note"] and "stderr 5" in json.loads(sh.text(r))["output_note"]
-    # a command that prints without end costs one answer, until its time
+    assert sh.ANSWER_CHARS - 10 < len(_once(answer)) < sh.ANSWER_CHARS + 700        # full, with the sentence and the other fields
+    assert json.loads(answer)["bytes_not_carried"] == r["cut"]
+    assert "out.txt" in r["stdout"] and "head -c" in r["stdout"]
+
+
+@pytest.mark.parametrize("first", ["stdout", "stderr"])
+def test_one_long_stream_never_pushes_the_other_out(tmp_path, first):
+    a, b = (">&1", ">&2") if first == "stdout" else (">&2", ">&1")
+    other = {"stdout": "stderr", "stderr": "stdout"}[first]
+    r = run(f"seq 1 200000 {a}; seq 1 1000 {b}", tmp_path)
+    assert r[other] == _numbers(1000) and list(r["cut"]) == [first]
+    begin, end = _parts(r[first], r["cut"][first])
+    assert sh.ANSWER_CHARS - 4 <= len(_wrapped(begin + end + r[other])) <= sh.ANSWER_CHARS     # the room one does not need is the other's
+    r = run("seq 1 200000; seq 1 200000 >&2; echo 'Error: it broke' >&2", tmp_path)       # both long: half each
+    for k in ("stdout", "stderr"):
+        assert sh.ANSWER_CHARS // 2 - 6 <= len(_wrapped("".join(_parts(r[k], r["cut"][k])))) <= sh.ANSWER_CHARS // 2
+    assert r["stderr"].endswith("200000\nError: it broke\n")
+
+
+@pytest.mark.parametrize("piece", ["\u00e4", "\u4e2d\u6587", "\U0001f600", "a\u4e2d\U0001f600\"\\\n\x01"],
+                         ids=["two-bytes", "chinese", "four-bytes", "mixed"])
+@pytest.mark.parametrize("step", [7, 4096, 65536])
+def test_no_character_is_split(piece, step):
+    data = ("x" + piece * 60_000).encode()
+    kept = sh._Kept()
+    for i in range(0, len(data), step):
+        kept.add(data[i:i + step])
+    out, gone = kept.text(sh.ANSWER_CHARS)
+    begin, end = _parts(out, gone)
+    assert "\ufffd" not in out and data.startswith(begin.encode()) and data.endswith(end.encode())
+    assert len(begin.encode()) + gone + len(end.encode()) == len(data)
+    size = len(_wrapped(begin + end))
+    assert sh.ANSWER_CHARS - 14 <= size <= sh.ANSWER_CHARS
+
+
+@pytest.mark.parametrize("more", [0, 1])
+def test_the_last_character_that_fits_and_the_first_that_does_not(more):
+    kept = sh._Kept()
+    kept.add(b"x" * (sh.ANSWER_CHARS + more))
+    out, gone = kept.text(sh.ANSWER_CHARS)
+    assert gone == more and (("not here" in out) == bool(more))
+
+
+def test_bytes_that_are_no_characters_are_counted_as_they_are():
+    kept = sh._Kept()
+    kept.add(b"\xff" * 100_000)
+    out, gone = kept.text(sh.ANSWER_CHARS)
+    begin, end = _parts(out, gone)
+    assert gone == 100_000 - sh.ANSWER_CHARS and set(begin + end) == {"\ufffd"}
+
+
+def test_a_command_that_prints_without_end_costs_a_fixed_amount(tmp_path):
     r = run("yes", tmp_path, timeout_s=1)
-    assert r["timed_out"] and len(json.dumps(r["stdout"])) <= sh.ANSWER_CHARS + 2 and r["cut"]["stdout"] > 0
+    assert r["timed_out"] and len(_once(sh.text(r))) < sh.ANSWER_CHARS + 700 and r["cut"]["stdout"] > 0
+    kept = sh._Kept()
+    for _ in range(400):
+        kept.add(b"y\n" * 32768)
+        assert len(kept.head) <= sh.STREAM_BYTES and len(kept.tail) <= 2 * sh.STREAM_BYTES
+    assert kept.total == 400 * 65536
+
+
+# ── what the call has left ──
+
+@pytest.mark.parametrize("piece", ["x", "\n", "\"", "\x00", "\u4e2d", "\U0001f600", "a\u4e2d\U0001f600\"\\\n\x01"],
+                         ids=["ascii", "lines", "quotes", "control", "chinese", "four-bytes", "mixed"])
+@pytest.mark.parametrize("tokens", [None, 60_000, 9_000, 2_000, 0])
+def test_an_answer_is_never_more_than_the_call_has_left_as_the_conversation_has_it(piece, tokens):
+    """In bytes of the final text, of which a token is at least one, and in characters never more than one answer carries."""
+    kept = sh._Kept(room=sh._Room(tokens))
+    kept.add((piece * 40_000).encode())
+    out, gone = kept.text(sh.ANSWER_CHARS)
+    left = sh.ANSWER_CHARS * 4 if tokens is None else max(tokens, sh.LEAST_TOKENS)
+    begin, end = _parts(out, gone, int(min(sh.ANSWER_CHARS, left) * sh.PIECE))
+    text = _wrapped(begin + end)
+    assert gone > 0 and end and len(text) <= sh.ANSWER_CHARS and len(text.encode()) <= left
+    if len(piece) == 1:         # and no less than it could be (a mix is measured by the scarcer of the two, for each)
+        assert len(text) > sh.ANSWER_CHARS - 40 or len(text.encode()) > left - 40
+
+
+def test_with_room_enough_an_answer_is_what_it_is_when_nobody_says(tmp_path):
+    for command in ("seq 1 3000", "seq 1 200000"):
+        assert run(command, tmp_path, tokens=64_000)["stdout"] == run(command, tmp_path)["stdout"]
+
+
+def test_a_nearly_full_call_still_has_the_exit_code_and_the_last_error(tmp_path):
+    r = run("seq 1 200000; echo 'Error: it broke' >&2; exit 3", tmp_path, tokens=0)
+    assert r["exit_code"] == 3 and r["stderr"] == "Error: it broke\n" and r["stdout"].endswith("200000\n")
+    assert len(_once(sh.text(r)).encode()) < sh.LEAST_TOKENS + 700
+
+
+@pytest.mark.parametrize("given", [-1, True, False, "5000", 1.0, None, [], 10 ** 9])
+def test_anything_but_a_whole_number_a_window_can_have_is_as_if_it_were_not_said(given):
+    assert sh.answer_tokens(given) is None
+
+
+def test_zero_and_a_whole_window_are_numbers():
+    assert sh.answer_tokens(0) == 0 and sh.answer_tokens(922_000) == 922_000
+
+
+def test_the_gateway_has_the_same_windows():
+    src = pathlib.Path(__file__).parents[2].joinpath("gateway", "call_shell.py").read_text()
+    line = next(ln for ln in src.splitlines() if ln.startswith("WINDOWS = "))
+    assert eval(line.split("=", 1)[1]) == sh.WINDOWS      # noqa: S307  # our own source
+
+
+@pytest.mark.parametrize("ends", ["well", "stopped"])
+def test_a_typed_turns_command_takes_its_share_of_the_room_and_gives_it_back(tmp_path, ends):
+    class Room:
+        took, back = [], []
+
+        def take(self, window):
+            self.took.append(window)
+            return 7, 3000
+
+        def give_back(self, key):
+            self.back.append(key)
+    inner = Inner()
+    inner.room = Room()
+    t = shell(tmp_path, inner, window=128_000)
+
+    async def go():
+        if ends == "well":
+            return await t.call("run_command", {"command": "seq 1 200000"})
+        task = asyncio.create_task(t.call("run_command", {"command": "sleep 30"}))
+        await asyncio.sleep(0.3)
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+    out = asyncio.run(go())
+    assert inner.room.took[-1] == 128_000 and inner.room.back[-1] == 7 and len(inner.room.back) == len(inner.room.took)
+    if ends == "well":
+        assert len(_once(out["output"]).encode()) < 3000 + 700
+
+
+SECRET = "Zq7-kR2v\u4e2d9xLw\"Tn4"
+
+
+def _no_part_of(secret: str, shown: str, least: int = 4) -> bool:
+    return not any(secret[i:i + least] in shown for i in range(len(secret) - least + 1))
+
+
+@pytest.mark.parametrize("shift", range(0, 24, 3))
+@pytest.mark.parametrize("edge", ["beginning", "end"])
+def test_a_hidden_value_across_the_edge_of_the_gap_leaves_no_part_of_itself(edge, shift):
+    head = int(sh.ANSWER_CHARS * sh.HEAD_SHARE)
+    at = head - shift if edge == "beginning" else 200_000 - (sh.ANSWER_CHARS - head) - len(SECRET) + shift
+    text = "." * at + SECRET + "." * (200_000 - at - len(SECRET))
+    kept = sh._Kept([SECRET])
+    kept.add(text.encode())
+    out, gone = kept.text(sh.ANSWER_CHARS)
+    begin, end = _parts(out, gone)
+    assert _no_part_of(SECRET, out) and set((begin + end).replace(sh.HIDDEN, "")) == {"."}
+    assert len(json.dumps(begin + end)) - 2 <= sh.ANSWER_CHARS
+    shown = begin.count(".") + end.count(".") + (begin + end).count(sh.HIDDEN) * len(SECRET.encode())
+    assert shown + gone == len(text.encode())                 # what is missing is counted as it was printed
+
+
+@pytest.mark.parametrize("pad", range(0, 21, 4))
+def test_hidden_values_that_bring_the_cut_to_the_kept_bytes_own_edge_leave_no_part_either(pad):
+    """Long values shown as one short word each: the answer reaches as far as what is kept, where one is seen only in part."""
+    secret = SECRET + "k7Q" * 300
+    kept = sh._Kept([secret])
+    kept.add(("." * pad + secret * 400 + "." * pad).encode())
+    out, gone = kept.text(sh.ANSWER_CHARS)
+    begin, end = _parts(out, gone)
+    assert _no_part_of(secret, begin + end) and begin.count(sh.HIDDEN) > 50 and end.count(sh.HIDDEN) > 50
+    assert gone == 2 * pad + 400 * len(secret.encode()) - (begin + end).count(".") - (
+        begin + end).count(sh.HIDDEN) * len(secret.encode())
+
+
+def test_a_short_output_with_a_hidden_value_is_whole_but_for_it(tmp_path):
+    r = run("printf 'a abcdefgh-1 b abcdefgh c\\n'", tmp_path, hide=["abcdefgh", "abcdefgh-1"])
+    assert r["stdout"] == "a [redacted] b [redacted] c\n" and r["cut"] == {}
+
+
+def test_a_typed_turns_command_shows_no_withheld_value(tmp_path):
+    env = {"PATH": os.environ["PATH"], "THE_REF": "ref-value-123", "SHORT": "yes", "HR_INPUT_CODE": "482913"}
+    (tmp_path / "f").write_text("ref-value-123 yes 482913")
+    tools = sh.ShellTools(types.SimpleNamespace(tools={}), cwd=str(tmp_path), env=env, offered=True,
+                          withhold=["THE_REF", "SHORT", "HR_INPUT_CODE"])
+    got = asyncio.run(tools.call(sh.TOOL, {"command": "cat f"}))
+    assert json.loads(got["output"])["stdout"] == "[redacted] yes [redacted]"
 
 
 def test_a_command_the_session_cannot_start_raises_for_the_caller_to_say(tmp_path):
     with pytest.raises(OSError):
         run("true", tmp_path / "missing")
+
+
+# ── what is left of a command's group ───────────────────────────────────────────────────────────
+GROUP = 500
+
+
+def _stat(pid: int, name: bytes = b"sleep", state: bytes = b"S", pgid: int = GROUP) -> bytes:
+    return b"%d (%s) %s 1 %d 500 0 -1" % (pid, name, state, pgid)
+
+
+def _opened(said: bytes, mode: str = "r"):
+    return io.BytesIO(said) if "b" in mode else io.TextIOWrapper(io.BytesIO(said), encoding="utf-8")
+
+
+@pytest.fixture
+def box(monkeypatch):
+    """The box as _kill_group sees it, on any platform: `procs`, what each /proc/<pid>/stat reads as (or raises), or None
+    where there is no /proc; `killed`, the groups sent SIGKILL; `now`, a clock that moves only while the helper sleeps;
+    and `after_kill`, called after each signal. No real process is read or signalled."""
+    b = types.SimpleNamespace(procs={}, killed=[], now=0.0, after_kill=lambda: None)
+
+    def listdir(path):
+        if isinstance(b.procs, Exception):
+            raise b.procs
+        return ["self", "meminfo", *map(str, b.procs)]
+
+    def read(path, mode="r"):
+        said = b.procs[int(path.split("/")[2])]
+        if isinstance(said, Exception):
+            raise said
+        return _opened(said, mode)
+
+    def signalled(pgid, sig):
+        assert sig == signal.SIGKILL
+        b.killed.append(pgid)
+        b.after_kill()
+
+    def sleep(seconds):
+        b.now += seconds
+    monkeypatch.setattr(sh, "os", types.SimpleNamespace(
+        path=types.SimpleNamespace(isdir=lambda path: b.procs is not None), listdir=listdir))
+    monkeypatch.setattr(sh, "open", read, raising=False)
+    monkeypatch.setattr(sh, "time", types.SimpleNamespace(monotonic=lambda: b.now, sleep=sleep))
+    monkeypatch.setattr(sh, "_signal_group", signalled)
+    return b
+
+
+@pytest.mark.parametrize("name", [b"sleep", b"a) Z 1 1 (b", b"\xff\xfe"], ids=["plain", "like-a-stat", "not-utf-8"])
+def test_a_member_still_running_is_killed_until_it_is_gone(box, name):
+    """The command chooses its processes' names, so no name may hide one."""
+    box.procs = {7: ProcessLookupError(), 8: b"", 9: _stat(9, name)}      # after one that went and one that says nothing
+
+    def third_time():
+        if len(box.killed) == 3:
+            del box.procs[9]
+    box.after_kill = third_time
+    sh._kill_group(GROUP)
+    assert box.killed == [GROUP] * 3 and 0 < box.now < sh.DRAIN_S
+
+
+@pytest.mark.parametrize("procs", [
+    None, OSError(), {}, {9: _stat(9, state=b"Z")}, {9: _stat(9, pgid=501), 10: _stat(10, pgid=5000)},
+    {9: FileNotFoundError()}, {9: ProcessLookupError()}, {9: PermissionError()}, {9: b"9 (sleep"}, {9: b"9 (sleep) S 1 x"},
+], ids=["no-proc", "unreadable-proc", "empty", "zombie", "other-groups", "gone", "went-while-read", "denied", "cut", "no-number"])
+def test_a_group_with_nothing_seen_running_is_killed_once_with_no_wait(box, procs):
+    box.procs = procs
+    sh._kill_group(GROUP)
+    assert box.killed == [GROUP] and box.now == 0
+
+
+def test_a_member_that_never_goes_is_given_up_on_in_time(box):
+    box.procs = {9: _stat(9)}
+    sh._kill_group(GROUP)
+    assert len(box.killed) > 1 and sh.DRAIN_S <= box.now < sh.DRAIN_S + 0.1
+
+
+class _OS:
+    """`os` for the shell module alone, with a /proc of the test's own: none, or one that lists `pids()`."""
+
+    def __init__(self, pids=None):
+        self.path = types.SimpleNamespace(isdir=lambda path: pids is not None)
+        self.listdir = lambda path: [str(p) for p in pids()]
+
+    def __getattr__(self, name):
+        return getattr(os, name)
+
+
+@pytest.fixture
+def left(tmp_path):
+    """Reads the id of the process a command left in bg.pid, and ends that process after the test, whatever it found."""
+    def pid() -> int:
+        return int((tmp_path / "bg.pid").read_text() or 0)
+    yield pid
+    if (tmp_path / "bg.pid").exists() and pid() and _alive(pid()):
+        os.kill(pid(), signal.SIGKILL)
+
+
+@pytest.mark.parametrize("procfs", ["simulated", pytest.param("real", marks=pytest.mark.skipif(
+    not os.path.isdir("/proc/self"), reason="reads the box's own /proc; CI runs this"))])
+def test_what_outlives_the_first_kill_is_killed_again(tmp_path, monkeypatch, left, procfs):
+    real, kills = sh._signal_group, []
+
+    def first_kill_lost(pgid, sig):
+        if sig == signal.SIGKILL:
+            kills.append(pgid)
+            if len(kills) == 1:
+                return
+        real(pgid, sig)
+    monkeypatch.setattr(sh, "_signal_group", first_kill_lost)
+    if procfs == "simulated":
+        monkeypatch.setattr(sh, "os", _OS(lambda: [left()] if _alive(left()) else []))
+        monkeypatch.setattr(sh, "open", lambda path, mode="r": _opened(_stat(left(), pgid=kills[0]), mode), raising=False)
+    assert run("sleep 30 & echo $! > bg.pid", tmp_path)["exit_code"] == 0
+    deadline = time.monotonic() + 3
+    while time.monotonic() < deadline and _alive(left()):
+        time.sleep(0.05)
+    assert not _alive(left())
+
+
+@pytest.mark.parametrize("pids", [None, lambda: []], ids=["no-proc", "nothing-left"])
+def test_a_command_that_ended_has_its_group_killed_once(tmp_path, monkeypatch, pids):
+    """Not again on the way out: with no waitid the leader is reaped by then, and its id may be another group's."""
+    real, sent = sh._signal_group, []
+    monkeypatch.setattr(sh, "_signal_group", lambda pgid, sig: (sent.append(sig), real(pgid, sig)))
+    monkeypatch.setattr(sh, "os", _OS(pids))
+    assert run("echo done", tmp_path)["stdout"] == "done\n"
+    assert sent == [signal.SIGKILL]
+
+
+def test_an_exception_leaves_nothing_running(tmp_path, monkeypatch, left):
+    leader = []
+
+    def fails(proc):
+        if (tmp_path / "bg.pid").exists() and left():
+            leader.append(proc)
+            raise RuntimeError("on the way")
+        return False
+    monkeypatch.setattr(sh, "_leader_gone", fails)
+    with pytest.raises(RuntimeError, match="on the way"):
+        run("sleep 30 & echo $! > bg.pid; wait", tmp_path)
+    assert leader[0].returncode == -signal.SIGKILL
+    deadline = time.monotonic() + 3
+    while time.monotonic() < deadline and _alive(left()):
+        time.sleep(0.05)
+    assert not _alive(left())
 
 
 # ── the model's arguments ───────────────────────────────────────────────────────────────────────

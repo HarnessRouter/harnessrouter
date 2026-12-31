@@ -67,7 +67,7 @@ import call_skills           # a Realtime setup's skills in a voice call: the li
 import call_shell            # run_command in a voice call: one shell command in the sandbox of the call's task
 from mcp_control import MCPRegistry
 from mcp_dispatch import dispatch as dispatch_public_mcp
-import mcp_harnesses         # the public MCP endpoint's read-only harness tools
+import mcp_harnesses         # the public MCP endpoint's harness tools
 from public_artifacts import public_artifact_headers
 import browser_plane         # the browser surface: a cloud browser over CDP behind the browser plug
 import sql_plane             # the read-only SQL data plane (gate, row cap, introspection)
@@ -25241,40 +25241,39 @@ async def _browser_plug_call(rid, hid: str, sid: str, org: str, workspace: str, 
 
     if not browser_plane.configured():
         return await refused("not configured", "The browser service is not set up on this deployment. Tell the person.")
-    try:
-        rec = await browser_plane.registry.get(sid)
-    except Exception as e:  # noqa: BLE001
-        await _plug_call_record(hid, sid, org, workspace, plug, tool, spec["risk"], started, "error",
-                                f"registry: {type(e).__name__}: {e}", secrets=_browser_secrets())
-        return _jsonrpc_result(rid, _tool_text("The browser service could not be reached. Try again.", True))
-    s = None
-    if rec is None:
-        async with _browser_open_lock(sid):
-            rec = await browser_plane.registry.get(sid)     # the call that waited finds the browser the first one opened
-            if rec is None:
-                # The first call opens the browser: the estimate is written on the row for the record
-                # (a self-hosted instance keeps no task cost cap; the vendor's own credit is the ceiling).
-                estimate = browser_plane.session_estimate_usd()
-                try:
-                    s = await browser_plane.open_session(sid, hid, org, workspace, allow, deny, estimate)
-                except browser_plane.BrowserRefused as e:
-                    return await refused(e.code, str(e))
-                except Exception as e:  # noqa: BLE001
-                    await _plug_call_record(hid, sid, org, workspace, plug, tool, spec["risk"], started, "error",
-                                            f"open: {type(e).__name__}: {e}", secrets=_browser_secrets())
-                    return _jsonrpc_result(rid, _tool_text(f"The browser could not be started ({type(e).__name__}). Try again.", True))
-                if s.opened:
-                    await _plug_call_record(hid, sid, org, workspace, plug, "open", "session", started, "ok",
-                                            detail={"estimate_usd": estimate, "session_minutes": browser_plane.SESSION_CAP_MIN,
-                                                    "vendor": browser_plane.VENDOR, "vendor_session": s.vendor_id})
-                    _browser_notice(sid, "opened", hid=hid, org=org, vendor=browser_plane.VENDOR)
-    if s is None:
+    # The registry record is visible before the local CDP connection is ready. Serialize
+    # attachment too, so parallel calls share the same page and action lock on this replica.
+    async with _browser_open_lock(sid):
         try:
-            s = await browser_plane.attach(rec)             # this process's attachment to the recorded browser
+            rec = await browser_plane.registry.get(sid)
         except Exception as e:  # noqa: BLE001
             await _plug_call_record(hid, sid, org, workspace, plug, tool, spec["risk"], started, "error",
-                                    f"attach: {type(e).__name__}: {e}", secrets=_browser_secrets(rec))
-            return _jsonrpc_result(rid, _tool_text(f"The browser could not be reached ({type(e).__name__}). Try again.", True))
+                                    f"registry: {type(e).__name__}: {e}", secrets=_browser_secrets())
+            return _jsonrpc_result(rid, _tool_text("The browser service could not be reached. Try again.", True))
+        if rec is None:
+            # The first call opens the browser: the estimate is written on the row for the record
+            # (a self-hosted instance keeps no task cost cap; the vendor's own credit is the ceiling).
+            estimate = browser_plane.session_estimate_usd()
+            try:
+                s = await browser_plane.open_session(sid, hid, org, workspace, allow, deny, estimate)
+            except browser_plane.BrowserRefused as e:
+                return await refused(e.code, str(e))
+            except Exception as e:  # noqa: BLE001
+                await _plug_call_record(hid, sid, org, workspace, plug, tool, spec["risk"], started, "error",
+                                        f"open: {type(e).__name__}: {e}", secrets=_browser_secrets())
+                return _jsonrpc_result(rid, _tool_text(f"The browser could not be started ({type(e).__name__}). Try again.", True))
+            if s.opened:
+                await _plug_call_record(hid, sid, org, workspace, plug, "open", "session", started, "ok",
+                                        detail={"estimate_usd": estimate, "session_minutes": browser_plane.SESSION_CAP_MIN,
+                                                "vendor": browser_plane.VENDOR, "vendor_session": s.vendor_id})
+                _browser_notice(sid, "opened", hid=hid, org=org, vendor=browser_plane.VENDOR)
+        else:
+            try:
+                s = await browser_plane.attach(rec)             # this process's attachment to the recorded browser
+            except Exception as e:  # noqa: BLE001
+                await _plug_call_record(hid, sid, org, workspace, plug, tool, spec["risk"], started, "error",
+                                        f"attach: {type(e).__name__}: {e}", secrets=_browser_secrets(rec))
+                return _jsonrpc_result(rid, _tool_text(f"The browser could not be reached ({type(e).__name__}). Try again.", True))
     if (s.allow, s.deny) != (allow, deny):
         s.allow, s.deny, s.host_cache = list(allow), list(deny), {}      # the workspace changed its lists
         await browser_plane.registry.bump(sid, allow=list(allow), deny=list(deny))
@@ -30725,9 +30724,15 @@ async def _harness_idem_claim(org: str, sha: str, hid: str, req: str) -> dict | 
     raise HTTPException(503, "the first request with this Idempotency-Key is still creating its harness; retry")
 
 
+async def _harness_writer(request: Request) -> dict:
+    """Only public_mcp sets hr_principal, after authenticating the request. REST resolves its caller here."""
+    caller = getattr(getattr(request, "state", None), "hr_principal", None)
+    return caller if caller is not None else await _pub_principal(request)
+
+
 @app.post("/v1/harnesses")
 async def create_harness_public(body: HarnessBody, request: Request) -> dict:
-    p = await _principal(request)
+    p = await _harness_writer(request)
     return await _harness_create_as(p, body, idem_key=request.headers.get("idempotency-key", "").strip(),
                                     ws=_plug_workspace(request, p) if p.get("org") else "")
 
@@ -32501,9 +32506,6 @@ async def _mcp_harness_models(p: dict, hid: str) -> dict:
     return await _harness_models_answer(p["org"], hid, await _harness_in_reach(p, hid))
 
 
-mcp_harnesses.register(_PUBLIC_MCP, listed=_harnesses_seen_by, one=_mcp_harness_get, models=_mcp_harness_models)
-
-
 @app.get("/v1/harnesses/{hid}/skills/{skill_id}/files")
 async def get_harness_skill_files_public(hid: str, skill_id: str, request: Request) -> dict:
     """Full files of one skill (public, Bearer), resolving the server-side blob offload — large
@@ -32581,10 +32583,9 @@ async def update_harness_public(hid: str, body: HarnessBody, request: Request,
     """Replace a harness's configuration (Harnesses §5.2). If-Match, optional: the ETag a read of the
     harness answered. A harness that changed since is refused 412 and nothing is written. The answer
     carries the version written. Without If-Match it replaces as it always has."""
-    _caller = await _pub_principal(request)
-    org = _caller["org"]
-    v = await _harness_in_reach(_caller, hid)
-    _p = await _principal(request)
+    _p = await _harness_writer(request)
+    org = _p["org"]
+    v = await _harness_in_reach(_p, hid)
     if _p.get("calibration") and str(body.calibrates or "") != str(v.get("calibrates") or ""):
         raise uhp_error(403, "forbidden", "A calibration credential cannot grant calibration.", "calibrates")
     v = await _mcp_migrate(org, hid, v)
@@ -32617,10 +32618,15 @@ async def update_harness_public(hid: str, body: HarnessBody, request: Request,
 
 @app.delete("/v1/harnesses/{hid}")
 async def delete_harness_public(hid: str, request: Request) -> dict:
-    _caller = await _pub_principal(request)
+    _caller = await _harness_writer(request)
     org = _caller["org"]
     v = await _harness_in_reach(_caller, hid, deleted_ok=True)
     return {"id": hid, "deleted": True, **await _harness_delete(org, hid, v, _caller)}
+
+
+mcp_harnesses.register(_PUBLIC_MCP, listed=_harnesses_seen_by, one=_mcp_harness_get, models=_mcp_harness_models,
+                       body_model=HarnessBody, create=create_harness_public, update=update_harness_public,
+                       delete=delete_harness_public)
 
 
 # ── voice calls on a Realtime setup ─────────────────────────────────────────────────────────────────
@@ -34080,7 +34086,7 @@ def _call_shell_state(call: str) -> dict:
     return st
 
 
-async def _call_shell_run(hid: str, call: str, arguments) -> tuple[str, bool]:
+async def _call_shell_run(hid: str, call: str, arguments, answer_tokens: int | None = None) -> tuple[str, bool]:
     """One run_command of a live call: (what the model reads, whether it is an error). Run only while the call is live
     (never while it is being placed, never after it ended), one at a time for the call, at most call_shell.Pace's
     count, in the task's own workspace, restored first as a turn's is when this replica has not yet."""
@@ -34128,6 +34134,8 @@ async def _call_shell_run(hid: str, call: str, arguments) -> tuple[str, bool]:
         env, secret = await _harness_env(hv, org, {})
         body: dict = {"command": command, "timeout_seconds": seconds,
                       "env": {k: v for k, v in env.items() if k not in set(secret)}}
+        if answer_tokens is not None:
+            body["answer_tokens"] = answer_tokens       # the answer is kept to what the conversation has left
         if environment:
             # what a typed turn's runner request names (_resp_execute): the layer at /env/<slug>, read-only
             body["environment"] = {"id": environment["id"], "slug": environment["slug"],
@@ -34187,7 +34195,7 @@ async def call_shell_mcp(request: Request):
     name = str(params.get("name") or "")
     if name != call_shell.TOOL:
         return _jsonrpc_result(rid, _tool_text(f"No tool named {name!r} on this server.", True))
-    text, failed = await _call_shell_run(hid, sid, params.get("arguments") or {})
+    text, failed = await _call_shell_run(hid, sid, params.get("arguments") or {}, call_shell.answer_tokens(params))
     return _jsonrpc_result(rid, _tool_text(text, failed))
 
 

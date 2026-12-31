@@ -19,6 +19,8 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { LOCAL_MEMBER, LOCAL_ORG, SELF_HOSTED } from '@/lib/edition';
 import { relayContentSecurityPolicy } from '@/lib/public-artifact-response';
 import { oddSegment } from '@/lib/relay-path';
+import { AUTH_DISABLED } from '@/lib/selfhost-auth';
+import { consoleOpenTo } from '@/lib/selfhost-open';
 
 // A header value is bytes, not text: `Headers.set` throws a TypeError the moment a filename
 // carries a Chinese character or an emoji, and the download dies with it. RFC 6266 is the way
@@ -46,7 +48,8 @@ function gwHeaders(req: NextRequest): Record<string, string> {
   const h: Record<string, string> = {};
   const auth = req.headers.get('authorization');
   if (auth) h['authorization'] = auth;
-  if (INTERNAL_KEY && (auth || SELF_HOSTED)) h['x-harness-internal'] = INTERNAL_KEY;
+  // Behind the middleware, which lets /data/ through only for a signed-in person; with sign-in off it asks here as well.
+  if (INTERNAL_KEY && (SELF_HOSTED ? !AUTH_DISABLED || consoleOpenTo(req) === 'yes' : auth)) h['x-harness-internal'] = INTERNAL_KEY;
   if (SELF_HOSTED) {
     h['x-harness-org'] = LOCAL_ORG;
     h['x-harness-member'] = LOCAL_MEMBER;

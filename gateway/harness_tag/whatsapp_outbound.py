@@ -121,12 +121,26 @@ def _inline(line: str) -> str:
     line = _CODE.sub(lambda m: keep(m.group(0)), line)                 # inline code is kept as it is
     line = _IMAGE.sub(lambda m: keep(_link(m.group(1), m.group(2))), line)
     line = _LINK.sub(lambda m: keep(_link(m.group(1), m.group(2))), line)
+    line = delivery.keep_addresses(line, keep)
     line = _BOLD.sub(lambda m: keep(f"*{_italic(m.group(2))}*"), line)  # bold is *x* on WhatsApp
     line = _italic(line)                                               # so *x* (italic) becomes _x_
     line = _STRIKE.sub(lambda m: f"~{m.group(1)}~", line)
     for i in range(len(kept) - 1, -1, -1):                             # a kept part can hold an earlier one
         line = line.replace(_HOLD.format(i), kept[i])
     return line
+
+
+def _unbold(title: str) -> str:
+    """A heading's words without their bold marks (all of it becomes bold), addresses as they are."""
+    kept: list[str] = []
+
+    def keep(s: str) -> str:
+        kept.append(s)
+        return _HOLD.format(len(kept) - 1)
+    title = _BOLD.sub(lambda m: m.group(2), delivery.keep_addresses(title, keep))
+    for i, s in enumerate(kept):
+        title = title.replace(_HOLD.format(i), s)
+    return title.strip()
 
 
 def _row(line: str) -> str:
@@ -150,7 +164,7 @@ def to_whatsapp(md: str) -> str:
             continue
         heading = _HEADING.match(line)
         if heading:
-            title = _BOLD.sub(lambda m: m.group(2), heading.group(1)).strip()
+            title = _unbold(heading.group(1))
             out.append(f"*{_inline(title).strip('*')}*" if title else "")
             continue
         if _TABLE_RULE.match(line):
