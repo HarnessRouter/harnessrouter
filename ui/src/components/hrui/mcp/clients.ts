@@ -8,12 +8,14 @@ export const KEY_ENV = 'HARNESSROUTER_API_KEY';
 /** What a command or config says where the person's key goes, until a key is made on the page. */
 export const KEY_HOLE = '<your key>';
 
+/** `cursor`: the app is now called Grok Build. Both names are given, since a copy not updated yet is still Cursor;
+ *  the two read the same file. */
 export type Client = 'claude-code' | 'codex' | 'cursor' | 'other';
 export const CLIENTS: readonly Client[] = ['claude-code', 'codex', 'cursor', 'other'];
-export const CLIENT_NAMES: Record<Client, string> = { 'claude-code': 'Claude Code', codex: 'Codex', cursor: 'Cursor', other: 'Other' };
+export const CLIENT_NAMES: Record<Client, string> = { 'claude-code': 'Claude Code', codex: 'Codex', cursor: 'Grok Build (Cursor)', other: 'Other' };
 /** Each client's own mark, from the console's logo files. Other has none; the page draws a plain glyph. */
 export const CLIENT_LOGOS: Record<Client, string> = {
-  'claude-code': '/logos/claude.png', codex: '/logos/codex.png', cursor: '/logos/cursor.svg', other: '',
+  'claude-code': '/logos/claude.png', codex: '/logos/codex.png', cursor: '/logos/grok.png', other: '',
 };
 
 /** The address, on the origin the console is open at: the console passes it on to the gateway. */

@@ -1,5 +1,5 @@
 'use client';
-// MCP (the account menu): one address that an MCP client (Claude Code, Codex, Cursor or any other) uses to work with this
+// MCP (the account menu): one address that an MCP client (Claude Code, Codex, Grok Build or any other) uses to work with this
 // whole instance, with a tab of steps for each client. It is drawn as the hosted console draws one harness's own MCP page:
 // a tab per client with its mark, numbered steps, each command or config in the copy block with Copy under it.
 //
@@ -42,10 +42,10 @@ function stepsFor(c: Client, url: string, key: string): Step[] {
       { title: 'Try it', text: <>Restart Codex, then ask it which tools <b>{SERVER}</b> has.</> },
     ];
     case 'cursor': return [
-      { title: 'Open the MCP settings', text: <>In Cursor, open <b>Settings › Tools &amp; MCP</b> and add a custom server. It opens <code>~/.cursor/mcp.json</code>.</> },
+      { title: 'Open the MCP settings', text: <>In Grok Build, open <b>Customize</b> in the sidebar and choose <b>New MCP Server</b>. In a version still named Cursor, open <b>Settings › Tools &amp; MCP</b> and add a custom server. Both open <code>~/.cursor/mcp.json</code>.</> },
       { title: 'Add the server', text: <>Add this to <code>mcp.json</code>. If the file already lists servers, add only the <code>{SERVER}</code> part.</>, key: true,
         code: { label: 'config', text: cursorConfig(url, key) } },
-      use('Cursor'),
+      use('it'),
     ];
     case 'other': return [
       { title: 'Add the address', text: 'Add this address as a remote MCP server (Streamable HTTP).', code: { label: 'address', text: url } },
@@ -126,7 +126,7 @@ export function McpPage() {
         <div className="list-top">
           <div>
             <h1>MCP</h1>
-            <p className="sub">Work with HarnessRouter from Claude Code, Codex, Cursor or any other MCP client. One address covers the whole instance.</p>
+            <p className="sub">Work with HarnessRouter from Claude Code, Codex, Grok Build (Cursor) or any other MCP client. One address covers the whole instance.</p>
           </div>
         </div>
 

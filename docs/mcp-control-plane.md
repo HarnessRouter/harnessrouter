@@ -11,7 +11,7 @@ open with `initialize` on `2025-06-18`.
 
 ## Connecting
 
-In the console, **MCP** in the account menu shows the address and the steps for Claude Code, Codex, Cursor and any other
+In the console, **MCP** in the account menu shows the address and the steps for Claude Code, Codex, Grok Build (formerly Cursor) and any other
 client, and can make a key for them.
 
 A connected client can do everything its key can do over the REST API, writes included: run tasks that spend credit,
