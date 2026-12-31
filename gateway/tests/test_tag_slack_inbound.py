@@ -290,13 +290,14 @@ def test_word_commands_in_a_dm(w):
     assert said(w)[-1]["markdown_text"] == slack_inbound.NEW_TEXT
 
 
-def test_stop_by_word_with_a_mention_stops_the_threads_work(w):
+@pytest.mark.parametrize("bot", ["<@U0BOT00001>", "<@U0BOT00001|ops>"])
+def test_stop_by_word_with_a_mention_stops_the_threads_work(w, bot):
     w.make()
     allow(w, "group", PUB)
     post(w, mention(PUB, ANA, "<@U0BOT00001> help", ts=T(21)))
     running = run(core.get_task(w.started[0]["id"]))
     assert running["status"] == core.TASK_RUNNING
-    post(w, mention(PUB, BEN, "<@U0BOT00001> stop", ts=T(22), thread_ts=T(21)))
+    post(w, mention(PUB, BEN, f"{bot} stop", ts=T(22), thread_ts=T(21)))
     assert w.cancelled == [running["id"]] and said(w)[-1]["markdown_text"] == slack_inbound.STOPPING
 
 
@@ -317,3 +318,26 @@ def test_the_app_removed_stops_the_work_running(w):
     post(w, msg(DM, ANA, "go", ts=T(11)))
     post(w, {"type": "app_uninstalled"})
     assert run(core.get_account(w.aid))["status"] == "error" and w.cancelled == [w.started[0]["id"]]
+
+
+def test_a_mention_requires_a_full_user_id_boundary(w):
+    def parse(text: str):
+        return sl.parse_event({
+            "type": "event_callback", "team_id": TEAM, "api_app_id": "A0APP00001", "event_id": "EvM",
+            "event": {"type": "message", "channel": PUB, "channel_type": "channel",
+                      "user": ANA, "ts": T(1), "text": text},
+        }, BOT)
+
+    assert not parse(f"hello <@{BOT}2>").mentioned
+    assert parse(f"hello <@{BOT}>").mentioned
+    assert parse(f"hello <@{BOT}|ops>").mentioned
+
+    w.make()
+    allow(w, "group", PUB)
+    post(w, msg(PUB, ANA, f"hello <@{BOT}2>", ts=T(41)))
+    assert not w.started
+    post(w, msg(PUB, ANA, f"hello <@{BOT}|ops>", ts=T(42)))
+    assert len(w.started) == 1
+    run(core.finish_turn(w.started[0]["id"], core.TASK_DONE))
+    post(w, msg(PUB, ANA, f"hello <@{BOT}>", ts=T(43)))
+    assert len(w.started) == 2

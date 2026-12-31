@@ -16,6 +16,7 @@ kept: those three already make a resend do nothing.
 from __future__ import annotations
 
 import logging
+import re
 import time
 from collections import Counter
 
@@ -217,7 +218,8 @@ async def thread_key_of(account: dict, ev: sl.Event) -> str:
 
 def _command(account: dict, ev: sl.Event) -> str:
     """The word command a message is, or ''."""
-    words = sl.readable(ev.text.replace(f"<@{_bot_user(account)}>", " ")).strip().lower().split()
+    mention = rf"<@{re.escape(_bot_user(account))}(?:\|[^>]*)?>"            # <@U1>, or <@U1|name>
+    words = sl.readable(re.sub(mention, " ", ev.text)).strip().lower().split()
     return words[0] if len(words) == 1 and words[0] in COMMANDS else ""
 
 
