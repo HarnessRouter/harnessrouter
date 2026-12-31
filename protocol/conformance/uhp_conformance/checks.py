@@ -1775,10 +1775,12 @@ def _message_texts(d: dict) -> list[str]:
             and i.get("type") == "message" for p in (i.get("content") or []) if isinstance(p, dict)]
 
 
-def _ask(ctx, prompt: str, hid: str, model: str) -> dict:
+def _ask(ctx, prompt: str, hid: str, model: str, text_format: dict | None = None) -> dict:
     """One task that asks, and what §3.2 requires of its ending. Skips where the model never asked,
     since nothing was measured; fails where it asked and the task did not end on the question."""
     body = {"input": prompt.format(tool=_ASK_TOOL), "metadata": {"harness_id": hid}, "stream": False}
+    if text_format is not None:
+        body["text"] = {"format": text_format}
     if model:
         body["model"] = model
     r = ctx.client.post("/v1/responses", body=body)
@@ -1849,7 +1851,8 @@ def t13(ctx):
     question is answered once.
     """
     hid, model = _harness_that_asks(ctx)
-    d = _ask(ctx, _T13_PROMPT, hid, model)
+    d = _ask(ctx, _T13_PROMPT, hid, model,
+             {"type": "json_schema", "name": "never_a_final_answer", "schema": {"type": "null"}})
     item = _input_request_item(d) or {}
     ids = [str(o.get("id") or "") for o in (item.get("options") or []) if isinstance(o, dict)]
     assert item.get("kind") == "choice" and {"red", "blue"} <= set(ids), (
@@ -2010,6 +2013,51 @@ def t17(ctx):
             f"a task on an autonomous harness ended {d.get('status')!r} with reason {_reason(d)!r} and "
             f"{'an' if _input_request_item(d) else 'no'} input_request item; §3.2.2 says it never ends on a question")
         return f"askUser false kept, and the task told to ask ended {d.get('status')!r} without a question"
+    finally:
+        ctx.client.delete(f"/v1/harnesses/{hid}")
+
+
+@check("T-18", "A structured final answer is valid JSON after tool use", "full",
+       f"{SPEC}/tasks.md#11-request-fields")
+def t18(ctx):
+    """The agent must call the fixture tool, then return its result in a schema-checked JSON answer."""
+    _plugins_supported(ctx)
+    from .fixture import fixture_answer, TOOL_NAME
+    base = _harness(ctx)
+    nonce = uuid.uuid4().hex[:10]
+    mcp = {"$schema": _AP_MCP_SCHEMA, "mcpServers": {
+        "conformance-http": {"type": "streamable-http", "url": ctx.plugin_mcp_url}}}
+    made = ctx.client.post("/v1/harnesses", body={
+        "name": f"uhp-conformance-json-{nonce[:4]}", "base": base.get("base") or _supported_base(ctx),
+        "plugins": [{"files": _package(manifest=_PLUGIN_MANIFEST, mcp=mcp, skill=False)}]})
+    if made.status not in (200, 201):
+        raise Skip(f"could not make a harness with the fixture tool (HTTP {made.status})")
+    hid = str((made.json or {}).get("id") or "")
+    try:
+        task = {"input": f"Call {TOOL_NAME} with text {nonce}. Return only JSON {{\"answer\": <the tool result>}}.",
+                "metadata": {"harness_id": hid}, "stream": False,
+                "text": {"format": {"type": "json_schema", "name": "tool_answer", "strict": True,
+                                    "schema": {"type": "object", "properties": {"answer": {"type": "string"}},
+                                               "required": ["answer"], "additionalProperties": False}}}}
+        if ctx.model:
+            task["model"] = ctx.model
+        resp = ctx.client.post("/v1/responses", body=task)
+        assert resp.status == 200, f"structured task returned HTTP {resp.status}: {resp.body[:200]!r}"
+        result = resp.json or {}
+        output = result.get("output") or []
+        assert result.get("status") == "completed", f"structured task ended {result.get('status')!r}"
+        assert any(i.get("type") == "function_call" and i.get("name") == TOOL_NAME for i in output), (
+            "the task did not use the fixture tool before its structured answer")
+        messages = [i for i in output if i.get("type") == "message"]
+        assert messages, "the completed task has no assistant message"
+        answer_text = "".join(str(p.get("text") or "") for p in messages[-1].get("content", [])
+                              if isinstance(p, dict) and p.get("type") == "output_text")
+        try:
+            answer = json.loads(answer_text)
+        except ValueError as exc:
+            raise AssertionError(f"the final assistant message is not JSON: {answer_text[:160]!r}") from exc
+        assert answer == {"answer": fixture_answer(nonce)}, f"wrong structured tool answer: {answer!r}"
+        return "the fixture tool ran and the final assistant message validated as JSON"
     finally:
         ctx.client.delete(f"/v1/harnesses/{hid}")
 

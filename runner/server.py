@@ -5366,7 +5366,7 @@ def _build_claude(provider: str, auth: Auth, model: str, prompt: str, max_turns:
                   cwd: str, env: dict, resume_session_id: str | None = None,
                   mcp_config: str | None = None, disallowed_tools: list[str] | None = None,
                   partial: bool = False, plugin_dirs: list[str] | None = None,
-                  own_memory_off: bool = False) -> list[str]:
+                  own_memory_off: bool = False, output_schema: dict | None = None) -> list[str]:
     p = provider or "anthropic"
     if p not in CLAUDE_PROVIDERS:
         raise HTTPException(400, f"unknown claude provider '{p}' (one of {sorted(CLAUDE_PROVIDERS)})")
@@ -5482,6 +5482,10 @@ def _build_claude(provider: str, auth: Auth, model: str, prompt: str, max_turns:
            "--verbose", "--dangerously-skip-permissions",
            "--setting-sources", "user", "--strict-mcp-config", "--add-dir", cwd,
            "--max-turns", str(int(max_turns) + 1 if max_turns else max_turns)]
+    if output_schema is not None:
+        # Claude Code's --json-schema constrains only the final answer and remains active on a
+        # resumed session. The gateway validates the result too, so every base has the same contract.
+        cmd += ["--json-schema", json.dumps(output_schema, separators=(",", ":"))]
     if partial:   # token-level streaming: emit content_block_delta events (see _claude_passthrough)
         cmd.append("--include-partial-messages")
     if mcp_config:   # owner-attached MCP servers (.harness/mcp.json) — adds their tools this turn
@@ -24474,6 +24478,7 @@ class TurnReq(BaseModel):
     auth: Auth | None = None
     resume_session_id: str | None = None   # claude session id of a prior turn → conversational resume
     files: list[dict] | None = None        # caller-attached input files: [{filename, content_b64}]
+    output_schema: dict | None = None  # Responses API text.format.schema, when Claude supports it natively
     mcp_servers: list[dict] | None = None  # enabled MCP servers: [{name, url, transport?, auth?, headers?}]
     skills: list[dict] | None = None       # enabled skills: [{name, files:[{path, content|content_b64}]}]
     plugins: list[dict] | None = None      # enabled Claude Code plugins: [{name, files:[{path, content|content_b64}]}]
@@ -25141,7 +25146,8 @@ def _start_turn(req: TurnReq, identifier: str = "") -> dict:
             cmd = _build_claude(req.provider, auth, model, req.prompt, req.max_turns, cwd, env,
                                 resume_session_id=req.resume_session_id, mcp_config=mcp_config,
                                 disallowed_tools=claude_tools_off, partial=bool(req.partial_messages),
-                                plugin_dirs=plugin_dirs, own_memory_off=platform_memory)
+                                plugin_dirs=plugin_dirs, own_memory_off=platform_memory,
+                                output_schema=req.output_schema)
     resume_lost = _resume_lost(backend, cmd, req.resume_session_id, cwd)
     _isolate_session(cwd)   # everything the runner just wrote into the session is the session's now
     turn_id = "turn" + uuid.uuid4().hex

@@ -127,6 +127,7 @@ to fix the harness, the second to send the task with another model.
 | `harness_error` | failed response | The harness ran and could not complete the work. |
 | `harness_unavailable` | 503 | No capacity to run this harness right now. |
 | `provider_error` | failed response | The upstream model provider refused or failed. |
+| `final_answer_schema_mismatch` | failed response | The final assistant message failed JSON Schema validation after the one permitted repair. `error.detail.first_error` is the first validator error from the last attempt. |
 | `timeout` | failed response | The task exceeded its wall-clock budget. |
 | `cancelled` | cancelled response | The client cancelled it. |
 | `preview_unavailable` | 501 | This server does not render previews. |

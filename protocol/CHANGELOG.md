@@ -2,6 +2,14 @@
 
 All notable changes to the Unified Harness Protocol.
 
+## 2026-12-31, addition to UHP 2026-10-19: structured final answers
+
+`Tasks §1.1` defines `text.format.type: "json_schema"`. Servers validate the schema before work,
+validate the final assistant message after tool use, and make one repair attempt in the same session.
+An `input_request` turn skips final answer validation. A second mismatch fails with
+`final_answer_schema_mismatch`. On a stream, each attempt is a separate message item and the last
+assistant message in the terminal response is final.
+
 ## 2026-12-24, clarification: a form that asks for a secret
 
 [Tasks §3.2.1](versions/2026-10-19/tasks.md#321-question-sets-and-richer-questions). A `form` with a `secret`

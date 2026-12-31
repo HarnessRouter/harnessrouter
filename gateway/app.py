@@ -29,6 +29,7 @@ import time
 import uuid
 import weakref
 import zipfile
+import jsonschema
 
 import base64
 import contextlib
@@ -14278,7 +14279,8 @@ async def _resp_execute(translator: _RespTranslator, *, org: str, member: str, s
                         trace_ctx: dict | None = None,
                         extra_env: dict | None = None,
                         extra_secret: list[str] | None = None,
-                        task_memory: str = "", task_person: dict | None = None, speaker: str = "") -> tuple[str, list[dict], dict]:
+                        task_memory: str = "", task_person: dict | None = None, speaker: str = "",
+                        output_schema: dict | None = None) -> tuple[str, list[dict], dict]:
     """Hydrate → run turn over the connection chain → translate events to `emit` → collect produced
     files → checkpoint + persist trace. Returns (status, produced_files, rec).
     model_req: the caller-selected model (honored over the connection default when provided)."""
@@ -14555,6 +14557,7 @@ async def _resp_execute(translator: _RespTranslator, *, org: str, member: str, s
                 "reasoning_route": (reasoning.route_of(str((_with_provider_base(conn) or {}).get("base_url") or ""))
                                     or None) if effort else None,
                 "auth": sandbox_auth, "resume_session_id": resume, "files": files_in,
+                "output_schema": output_schema if backend == "claude" else None,
                 "mcp_servers": mcp_servers, "skills": skills, "plugins": plugin_pkgs, "agent_doc": agent_doc,
                 "skills_suppressed": skills_suppressed, "tools_disabled": turn_tools_off,
                 # The project layer, read-only at /env/<slug> (runner/environments.py): id, slug, entry.
@@ -15603,6 +15606,7 @@ class CreateResponseBody(BaseModel):
     max_step: int | None = None         # per-request agent step budget (claude --max-turns)
     timeout_seconds: int | None = None  # per-request wall-clock cap for the turn
     reasoning: dict | None = None       # {"effort": level}: how much the model thinks this turn (the Responses API's field)
+    text: object = None                 # Responses API text.format; json_schema is validated by the gateway
     # Who the task is for, as the integrator names them (the Responses API's field): opaque, kept as given. An agent
     # that keeps each person's memory apart keeps this person's here (memory_plane.end_user_node).
     user: str | None = Field(default=None, max_length=256)
@@ -15621,6 +15625,96 @@ def _ignored_request_fields(body: "CreateResponseBody") -> list[str]:
     client did not send the field, so it is not named."""
     # `branch` is never in this list: it is acted on, or the request is refused (create_response).
     return [f for f in _UNAPPLIED_REQUEST_FIELDS if getattr(body, f, None) is not None]
+
+
+def _response_schema(body: "CreateResponseBody") -> dict | None:
+    """Validate the Responses API JSON Schema format before session allocation. Other formats
+    retain their existing behavior; only json_schema opts into the UHP validation contract."""
+    text = body.text
+    if text is None:
+        return None
+    if not isinstance(text, dict):
+        raise uhp_error(400, "invalid_input", "text must be an object.", "text")
+    fmt = text.get("format")
+    if fmt is None:
+        return None
+    if not isinstance(fmt, dict) or fmt.get("type") != "json_schema":
+        raise uhp_error(400, "invalid_input", "text.format.type must be 'json_schema'.", "text.format.type")
+    schema = fmt.get("schema")
+    if not isinstance(schema, dict):
+        raise uhp_error(400, "invalid_input", "text.format.schema must be a JSON Schema object.",
+                        "text.format.schema")
+    name = fmt.get("name")
+    if not isinstance(name, str) or not name.strip():
+        raise uhp_error(400, "invalid_input", "text.format.name must be a non-empty string.",
+                        "text.format.name")
+    if "strict" in fmt and not isinstance(fmt["strict"], bool):
+        raise uhp_error(400, "invalid_input", "text.format.strict must be a boolean.",
+                        "text.format.strict")
+    try:
+        jsonschema.validators.validator_for(schema).check_schema(schema)
+    except jsonschema.SchemaError as exc:
+        raise uhp_error(400, "invalid_input", "text.format.schema is not a valid JSON Schema.",
+                        "text.format.schema", detail={"first_error": str(exc.message)}) from exc
+    return schema
+
+
+def _final_answer_schema_error(tr: "_RespTranslator", schema: dict) -> dict | None:
+    """Return the first schema error for the last assistant message, or None when it is valid."""
+    item = next((o for o in reversed(tr.output) if isinstance(o, dict) and o.get("type") == "message"), None)
+    value_text = "".join(str(c.get("text") or "") for c in (item or {}).get("content", [])
+                        if isinstance(c, dict) and c.get("type") == "output_text")
+    try:
+        value = json.loads(value_text)
+    except (TypeError, ValueError) as exc:
+        return {"path": "", "message": f"Final answer is not valid JSON: {exc}"}
+    validator = jsonschema.validators.validator_for(schema)(schema)
+    error = next(iter(validator.iter_errors(value)), None)
+    if error is None:
+        return None
+    path = ".".join(str(p) for p in error.absolute_path)
+    return {"path": path, "message": error.message}
+
+
+def _should_validate_final_schema(status: str, tr: "_RespTranslator", schema: dict | None) -> bool:
+    return schema is not None and status == "completed" and not tr.input_request
+
+
+async def _run_schema_repair(tr: "_RespTranslator", schema: dict | None, name: str, run_once):
+    """Validate a completed final answer and permit exactly one continuation for repair."""
+    status, produced, rec = await run_once(None, None)
+    if not _should_validate_final_schema(status, tr, schema):
+        return status, produced, rec
+    for attempt in (1, 2):
+        problem = _final_answer_schema_error(tr, schema)
+        last_message = next((o for o in reversed(tr.output)
+                             if isinstance(o, dict) and o.get("type") == "message"), None)
+        if problem is None:
+            if last_message is not None:
+                last_message["metadata"] = {"harnessrouter_schema_validation":
+                                             {"valid": True, "attempt": attempt}}
+            return status, produced, rec
+        if last_message is not None:
+            last_message["metadata"] = {"harnessrouter_schema_validation":
+                                         {"valid": False, "attempt": attempt}}
+        if attempt == 2:
+            message = "The final answer did not match the requested JSON Schema after one repair attempt."
+            rec["status"] = "failed"
+            rec["error_message"] = message
+            rec["error"] = {"type": "harness_error", "code": "final_answer_schema_mismatch",
+                            "message": message, "param": "text.format.schema",
+                            "detail": {"first_error": problem}}
+            return "failed", [], rec
+        retry_note = (
+            f"Your final answer failed the requested JSON Schema named {name!r}. "
+            f"The first validation error is at {problem['path']!r}: {problem['message']}\n"
+            "This is the one allowed repair attempt. Continue this session and provide a corrected "
+            "final answer that satisfies this schema:\n" +
+            json.dumps(schema, ensure_ascii=False, separators=(",", ":")))
+        status, produced, rec = await run_once(retry_note, rec.get("cli_session_id"))
+        if not _should_validate_final_schema(status, tr, schema):
+            return status, produced, rec
+    return status, produced, rec
 
 
 def _trace_context(traceparent: str | None, tracestate: str | None) -> dict:
@@ -15789,6 +15883,7 @@ async def create_response(body: CreateResponseBody, request: Request):
     org, member = principal.get("org", ""), principal.get("member", "")
     if not org:
         raise HTTPException(400, "no org resolved for this principal")
+    output_schema = _response_schema(body)
     # A request that asks for a branch and can't have one is refused, never run some other way
     # (Sessions §1.1). Ignoring it used to be the rule, and with a session hint the task then ran
     # as a new turn of the very session the client asked to leave alone, which no later answer
@@ -16309,6 +16404,26 @@ async def create_response(body: CreateResponseBody, request: Request):
             await persist("running")
         except Exception:  # noqa: BLE001
             pass
+        async def run_response(emit):
+            """Run the task, then validate and, once, repair its final answer when requested."""
+            fmt = (body.text or {}).get("format") or {}
+            name = str(fmt.get("name") or "response")
+
+            async def run_once(retry_note, retry_resume):
+                return await _resp_execute(
+                    tr, org=org, member=member, sid=sid, backend=backend, chain=chain,
+                    prompt=retry_note if retry_note is not None else prompt,
+                    files_in=files_in, resume=retry_resume or resume, emit=emit, model_req=model_req,
+                    user_text=("Repair final answer to match the requested JSON Schema."
+                               if retry_note is not None else user_text),
+                    harness_id=harness_id, max_step=max_step, timeout_s=timeout_s,
+                    effort=effort, hdr_vals=hdr_vals, partial_messages=want_partial,
+                    codex_appserver=want_appserver, hv=hv, probe=probe, environment=environment,
+                    trace_ctx=trace_ctx, extra_env=extra_env, extra_secret=extra_secret,
+                    task_memory=task_memory, task_person=task_person, speaker=speaker,
+                    output_schema=output_schema)
+
+            return await _run_schema_repair(tr, output_schema, name, run_once)
     except Exception:
         if idem_key and idem_sha_v is not None:
             try:
@@ -16341,14 +16456,7 @@ async def create_response(body: CreateResponseBody, request: Request):
                 async with _turn_slot(org, sid):
                     for ev in tr.start():
                         await bus_emit_bg(ev)
-                    status, produced, rec = await _resp_execute(
-                        tr, org=org, member=member, sid=sid, backend=backend, chain=chain,
-                        prompt=prompt, files_in=files_in, resume=resume, emit=bus_emit_bg,
-                        model_req=model_req, user_text=user_text, harness_id=harness_id,
-                        max_step=max_step, timeout_s=timeout_s, effort=effort, hdr_vals=hdr_vals,
-                        partial_messages=want_partial, codex_appserver=want_appserver, hv=hv, probe=probe, environment=environment,
-                        trace_ctx=trace_ctx, extra_env=extra_env, extra_secret=extra_secret, task_memory=task_memory,
-                        task_person=task_person, speaker=speaker)
+                    status, produced, rec = await run_response(bus_emit_bg)
                     end["status"] = status
                     # A failed turn says why in the transcript, not only in the response record: fail()
                     # carries the message as an error event, which the console prints under the answer.
@@ -16400,13 +16508,7 @@ async def create_response(body: CreateResponseBody, request: Request):
                     async with _turn_slot(org, sid):
                         for ev in tr.start():
                             await emit(ev)
-                        status, produced, rec = await _resp_execute(
-                            tr, org=org, member=member, sid=sid, backend=backend, chain=chain,
-                            prompt=prompt, files_in=files_in, resume=resume, emit=emit, model_req=model_req,
-                            user_text=user_text, harness_id=harness_id, max_step=max_step,
-                            timeout_s=timeout_s, effort=effort, hdr_vals=hdr_vals, partial_messages=want_partial, codex_appserver=want_appserver, hv=hv, probe=probe, environment=environment,
-                            trace_ctx=trace_ctx, extra_env=extra_env, extra_secret=extra_secret, task_memory=task_memory,
-                        task_person=task_person, speaker=speaker)
+                        status, produced, rec = await run_response(emit)
                         end["status"] = status
                         # A failed turn says why in the transcript, not only in the response record: fail()
                         # carries the message as an error event, which the console prints under the answer.
@@ -16465,13 +16567,7 @@ async def create_response(body: CreateResponseBody, request: Request):
         async with _turn_slot(org, sid):
             for ev in tr.start():
                 await bus_emit(ev)
-            status, produced, rec = await _resp_execute(
-                tr, org=org, member=member, sid=sid, backend=backend, chain=chain,
-                prompt=prompt, files_in=files_in, resume=resume, emit=bus_emit, model_req=model_req,
-                user_text=user_text, harness_id=harness_id, max_step=max_step,
-                timeout_s=timeout_s, effort=effort, hdr_vals=hdr_vals, partial_messages=want_partial, codex_appserver=want_appserver, hv=hv, probe=probe, environment=environment,
-                trace_ctx=trace_ctx, extra_env=extra_env, extra_secret=extra_secret, task_memory=task_memory,
-                        task_person=task_person, speaker=speaker)
+            status, produced, rec = await run_response(bus_emit)
             # A failed turn says why in the transcript, not only in the response record: fail()
             # carries the message as an error event, which the console prints under the answer.
             for ev in (_fail_events(tr, rec) if status == "failed" else tr.complete(status, produced)):

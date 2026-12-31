@@ -75,6 +75,12 @@ the text and tool-call deltas below.
 Text deltas are fragments, not lines or tokens. A client MUST concatenate them in `sequence_number`
 order and MUST NOT assume any particular chunking.
 
+When a `text.format.type: "json_schema"` answer fails validation, a server may have already streamed
+that attempt. It MUST leave those events intact and stream a repair as a new assistant message item.
+The terminal response is authoritative: its last assistant message is the final answer. If the
+repair also fails, the terminal event is `response.failed` with
+`error.code: "final_answer_schema_mismatch"`.
+
 ### 2.4 Reasoning
 
 | Event | Payload |
