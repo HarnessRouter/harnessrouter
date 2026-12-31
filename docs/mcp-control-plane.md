@@ -148,6 +148,33 @@ Unexpected handler failures use JSON-RPC error `-32603`.
 
 `harness_list` is not paged, as its route is not.
 
+## Tasks, sessions and files
+
+`gateway/mcp_tasks.py` defines these tools. Each calls its REST route with the current request, so the key, the
+workspace and every refusal are the route's own.
+
+| Tool | REST route |
+|---|---|
+| `task_run`, `task_continue`, `task_answer` | `POST /v1/responses` with `background: true` |
+| `task_get`, `task_cancel` | `GET /v1/responses/{id}`, `POST /v1/responses/{id}/cancel` |
+| `task_events` | `GET /v1/traces/{session}/events` |
+| `session_list`, `session_get`, `session_turns` | `GET /v1/sessions`, `/v1/sessions/{id}`, `/v1/sessions/{id}/turns` |
+| `session_rename`, `session_delete` | `PATCH` and `DELETE /v1/sessions/{id}` |
+| `file_upload` | `POST /v1/files` |
+| `session_files`, `session_file_read` | `GET /v1/sessions/{id}/files`, `/v1/sessions/{id}/files/{path}` |
+
+Where a tool differs from its route:
+
+- A task runs in the background and its call answers at once. `task_get` waits for the end for up to 30 seconds;
+  `task_events` reads what the agent did so far, from a cursor.
+- An `Idempotency-Key` header is not passed on. A client sends its configured headers with every call, so a key there
+  would answer each new task with the first one's result.
+- Long answers are cut, and say so. A text file is read on from `next_offset`. A binary file up to 4 MiB comes back as a
+  link to `harnessrouter://sessions/{session}/files/{path}`, which `resources/read` serves under the caller's own key.
+- A request holds at most 1 MiB, so `file_upload` takes files up to about 700 KB. Larger ones go to `POST /v1/files`,
+  and `task_run` takes the id it answers.
+- The answer to a `secret` question passes through the MCP client. The tool says so, and that the console avoids it.
+
 ## MCP server secrets
 
 | Tool | REST route | What it does |
@@ -200,7 +227,7 @@ against registered tool names and input schemas without executing the calls.
 
 ## Current scope
 
-The tools above are the first to arrive. Still to come: tasks, sessions and files (#916), the other
+The tools above are the first to arrive. Still to come: the other
 capabilities (#917) and writing memories (#918). The Skills extension (#919) is served, and its catalog is empty until
 the first built-in skills ship with the tools they describe; workspace skills are not exposed. The stdio shim, progress
 notifications for long-running tasks and the OpenAPI coverage check are follow-up work.
