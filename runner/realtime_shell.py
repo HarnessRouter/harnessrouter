@@ -76,9 +76,9 @@ ANSWER_CHARS = 24_000
 HEAD_SHARE = 1 / 3
 STREAM_BYTES = 4 * ANSWER_CHARS      # kept of a stream's beginning and of its end: a character is at most four bytes
 # Of a call that says how much its conversation has left (`answer_tokens`, from the voice service by way of the
-# gateway), the answer also takes no more than that. A token stands for at least one byte of text, so the bytes of the
-# answer are never fewer than its tokens, whatever the model's tokenizer; LEAST is there always, for the exit code and
-# the last error. A number no window has is no number.
+# gateway), the answer also takes no more than that. For a tokenizer that builds on bytes a token stands for at least
+# one, so the answer's bytes are never fewer than its tokens; for any other, the reserve of the window is the margin.
+# LEAST_TOKENS is there always, for the exit code and the last error. A number no window has is no number.
 LEAST_TOKENS = 2000
 MOST_TOKENS = 1_050_000
 PIECE = 5 / 6               # of the room, what the sentence below tells the model to read at a time
