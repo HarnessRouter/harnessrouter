@@ -767,6 +767,19 @@ def test_a_link_whose_url_has_parentheses_keeps_all_of_it():
     assert tg.to_html(f"([Mercury]({url}))") == f'(<a href="{url}">Mercury</a>)'
 
 
+@pytest.mark.parametrize("md, out", [
+    ("In https://github.com/o/r/blob/main/src/__init__.py.", "In https://github.com/o/r/blob/main/src/__init__.py."),
+    ("https://e.com/_next_/x?a=1&b=_2_", "https://e.com/_next_/x?a=1&amp;b=_2_"),
+    ("**https://e.com/__tests__/a**, __b__", "<b>https://e.com/__tests__/a</b>, <b>b</b>"),
+    ("https://e.com/__a__ and https://e.com/__b__.", "https://e.com/__a__ and https://e.com/__b__."),
+    ("_see https://e.com/a_", "<i>see https://e.com/a</i>"), ("(__https://e.com/a__)", "(<b>https://e.com/a</b>)"),
+    ("~~https://e.com/~me/__a__/b~~", "<s>https://e.com/~me/__a__/b</s>"),
+    ("https://e.com/a,**b** https://e.com/a。__b__", "https://e.com/a,<b>b</b> https://e.com/a。<b>b</b>")])
+def test_an_address_in_plain_text_keeps_its_underscores(md, out):
+    # …/src/__init__.py came out as …/src/<b>init</b>.py: the link opened a page that does not exist
+    assert tg.to_html(md) == out
+
+
 def test_an_answer_that_cannot_be_sent_leaves_the_progress_message_saying_so(w, monkeypatch):
     port = telegram_outbound.TelegramPort(w.make(), TOKEN)
     task = {"id": "ttask.x", "chat_id": GROUP, "thread_key": "msg:300", "trigger_message_id": "300",

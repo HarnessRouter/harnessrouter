@@ -297,7 +297,13 @@ def test_the_sweep_drops_a_hold_past_its_days_and_marks_it_undelivered(w, monkey
     ("**bold *both* bold** and *italic*", "*bold _both_ bold* and _italic_"), ("## ***Both***", "*_Both_*"),
     ("Used mcp__github__create_issue", "Used mcp__github__create_issue"), ("MY__ENV__VAR", "MY__ENV__VAR"),
     ("## mcp__github__create_issue", "*mcp__github__create_issue*"), ("(__bold__), a__b", "(*bold*), a__b"),
-    ("**bold**text", "*bold*text")])
+    ("**bold**text", "*bold*text"),
+    ("In https://e.com/src/__init__.py.", "In https://e.com/src/__init__.py."),
+    ("https://e.com/__a__ and https://e.com/__b__.", "https://e.com/__a__ and https://e.com/__b__."),
+    ("## See https://e.com/__tests__/a **now**", "*See https://e.com/__tests__/a now*"),
+    ("**https://e.com/__tests__/a**, __b__", "*https://e.com/__tests__/a*, *b*"), ("__https://e.com/a__", "*https://e.com/a*"),
+    ("| https://e.com/__a__/b | __c__ |", "https://e.com/__a__/b · *c*"),
+    ("https://e.com/a,**b** https://e.com/a。__b__", "https://e.com/a,*b* https://e.com/a。*b*")])
 def test_markdown_becomes_whatsapp_formatting(md, out):
     assert wo.to_whatsapp(md) == out
 
