@@ -40,6 +40,7 @@ DeepTutor (github.com/HKUDS/DeepTutor, Apache-2.0) is imported unmodified. This 
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 from datetime import datetime, timezone
 import importlib.util
 import json
@@ -405,31 +406,80 @@ def _convert_question(q: dict) -> dict[str, Any]:
     return out
 
 
-def deeptutor_ask_to_uhp(payload: dict[str, Any] | None) -> dict[str, Any]:
-    """Translate DeepTutor's AskUserTool payload into a UHP §3.2.1 input_request dict."""
-    if not isinstance(payload, dict):
-        req, _ = ask_user_mcp.validate_request({"prompt": "Please provide your input to continue."})
-        return req or {"kind": "free_text", "prompt": "Please provide your input to continue."}
-    raw_questions = payload.get("questions")
+def _uhp_request(payload: dict[str, Any]) -> tuple[dict[str, Any] | None, str]:
+    """DeepTutor's question payload as a UHP §3.2.1 input_request, or why it is none."""
     intro = str(payload.get("intro") or "").strip()
-    converted = [_convert_question(q) for q in raw_questions if isinstance(q, dict)] if isinstance(raw_questions, list) else []
-    converted = [q for q in converted if q.get("prompt")]
+    asked = payload.get("questions")
+    converted = [_convert_question(q) for q in asked if isinstance(q, dict)] if isinstance(asked, list) else []
     if not converted:
-        candidate: dict[str, Any] = {"kind": "free_text", "prompt": intro or "Please provide your input to continue."}
-    elif len(converted) == 1:
+        return None, "there is no question"
+    if len(converted) == 1:
         candidate = dict(converted[0])
         if intro and not candidate.get("description"):
             candidate["description"] = intro
     else:
-        candidate = {"questions": converted[:8]}
-        if intro:
-            candidate["title"] = intro
-    validated, _err = ask_user_mcp.validate_request(candidate)
-    if validated is not None:
-        return validated
-    fallback_prompt = intro or (converted[0]["prompt"] if converted else "Please provide your input to continue.")
-    req, _ = ask_user_mcp.validate_request({"kind": "free_text", "prompt": fallback_prompt})
-    return req or {"kind": "free_text", "prompt": fallback_prompt}
+        candidate = {"questions": converted, **({"title": intro} if intro else {})}
+    return ask_user_mcp.validate_request(candidate)
+
+
+def deeptutor_ask_to_uhp(payload: dict[str, Any] | None) -> dict[str, Any]:
+    """The request a paused turn reports. The question tool lets only a valid one through, so the plain question is for
+    a pause that came another way."""
+    if isinstance(payload, dict):
+        req, _why = _uhp_request(payload)
+        if req is not None:
+            return req
+    words = str((payload or {}).get("intro") or "").strip() if isinstance(payload, dict) else ""
+    req, _ = ask_user_mcp.validate_request({"kind": "free_text", "prompt": words or "Please provide your input to continue."})
+    return req
+
+
+def _question_tool():
+    """DeepTutor's own ask_user with this runner's words and its limits.
+
+    DeepTutor's says the tool is for a decision it is blocked on, so a model writes a quiz as text; and it keeps the first
+    four questions and eight options and drops the rest unsaid. Here a quiz is a use of it, and more than a request may
+    hold is an error the model reads and asks again from (ask_user_mcp.validate_request)."""
+    from deeptutor.core.tool_protocol import ToolResult
+    from deeptutor.tools.builtin import AskUserTool
+    from deeptutor.tools.prompting import ToolPromptHints
+
+    words = (
+        "Put questions in front of the person on a card and wait for the answers. Two uses. Teaching: every question the "
+        "learner is to answer (a quiz, a practice question, a check of what they understood) goes here, never into your "
+        "text. Deciding: something only the person can say and you cannot find out or reasonably choose; not to ask "
+        "whether to go on. All questions of one quiz go in one call."
+    )
+    listed = (
+        f"1 to {ask_user_mcp._MAX_QUESTIONS} questions. Leave `options` out where the person writes the answer. For a choice "
+        f"give 2 to {ask_user_mcp._MAX_OPTIONS} different options and set multi_select when several can be right; their own words "
+        "are offered beside them. In a quiz an option is a label only: no description, no recommendation and nothing "
+        "else on the card that gives the right answer away. For a decision, a description says what picking the option "
+        "means, and the one you recommend comes first."
+    )
+
+    class _AskTool(AskUserTool):
+        def get_definition(self):
+            own = super().get_definition()
+            params = [dataclasses.replace(q, description=listed) if q.name == "questions" else q for q in own.parameters]
+            return dataclasses.replace(own, description=words, parameters=params)
+
+        def get_prompt_hints(self, language: str = "en"):
+            return ToolPromptHints(short_description=words)
+
+        async def execute(self, **kwargs: Any) -> ToolResult:
+            asked = kwargs.get("questions")
+            if asked is None and kwargs.get("question"):
+                asked = [{"prompt": kwargs["question"], "options": kwargs.get("options")}]
+            if not isinstance(asked, list) or not asked or not all(isinstance(q, dict) for q in asked):
+                return ToolResult(content="Error: questions must be a list of questions.", success=False)
+            payload = {"intro": str(kwargs.get("intro") or "").strip(), "questions": asked}
+            _req, why = _uhp_request(payload)
+            if why:
+                return ToolResult(content=f"Error: {why}.", success=False)
+            return ToolResult(content="[waiting for the person's answer]", metadata={"ask_user": payload}, pause_for_user=payload)
+
+    return _AskTool()
 
 
 def asked_words(req: dict) -> str:
@@ -479,34 +529,55 @@ def _exec_env(environ: dict[str, str], withhold=()) -> dict[str, str]:
     return realtime_shell.env_for(environ, drop)
 
 
+# One page, however slowly it is sent: the library limits each read and the size, not the whole.
+PAGE_SECONDS = 60.0
+
+
 def _web_tools() -> dict[str, Any]:
     """DeepTutor's web_fetch and web_search on fixed settings. Its own read theirs from DEEPTUTOR_HOME, which lies in the
     task's folder, where the task's commands can write."""
     import deeptutor.services.search as search
-    from deeptutor.core.tool_protocol import ToolResult
+    from deeptutor.core.tool_protocol import ToolDefinition, ToolParameter, ToolResult
     from deeptutor.tools.builtin import WebFetchTool, WebSearchTool
-    from deeptutor.tools.web_fetch import DEFAULT_MAX_CHARS, fetch_url_as_markdown
+    from deeptutor.tools.web_fetch import DEFAULT_MAX_CHARS, MAX_RESPONSE_BYTES as WHOLE_PAGE, fetch_url_as_markdown
 
     # DuckDuckGo needs no key and no address of its own. Nothing else is tried after it. check() holds these names.
     search.search_fallback_candidates = lambda requested, catalog=None: []
     search._credentials_for = lambda *_a, **_k: ("", "")
 
     class _WebFetch(WebFetchTool):
+        def get_definition(self) -> ToolDefinition:
+            own = super().get_definition()
+            on = ToolParameter(name="start", type="integer", required=False,
+                               description="Where in the page's text to start, to read on in a long page. Default 0.")
+            return dataclasses.replace(own, parameters=[*own.parameters, on])
+
         async def execute(self, **kwargs: Any) -> ToolResult:
             url = str(kwargs.get("url") or "").strip()
             if not url:
                 return ToolResult(content="Error: url is required.", success=False)
             top = _int_opt(kwargs.get("max_chars"), minimum=1, default=DEFAULT_MAX_CHARS)
+            start = _int_opt(kwargs.get("start"), minimum=0, default=0)
             # public_web decides about every address at the moment of the connection, redirects included.
-            got = await fetch_url_as_markdown(
-                url, max_chars=top, backend="local", client_factory=public_web.client, host_validator=lambda _host: False
-            )
+            try:
+                async with asyncio.timeout(PAGE_SECONDS):
+                    got = await fetch_url_as_markdown(
+                        url, max_chars=WHOLE_PAGE, backend="local", client_factory=public_web.client, host_validator=lambda _host: False
+                    )
+            except TimeoutError:
+                return ToolResult(content=f"Error: the page did not finish within {PAGE_SECONDS:g} seconds.", success=False, metadata={"url": url})
             if not got.ok:
                 return ToolResult(content=got.error or "Fetch failed.", success=False, metadata={"url": url})
+            size = len(got.markdown)
+            if start and start >= size:
+                return ToolResult(content=f"Error: the page has {size} characters, so there is nothing at {start}.", success=False, metadata={"url": url})
+            part, end = got.markdown[start:start + top], min(start + top, size)
+            if end < size:
+                part += f"\n\n[Characters {start} to {end} of {size}. The page goes on: call web_fetch again with start={end} to read on.]"
             return ToolResult(
-                content=got.markdown,
+                content=part,
                 sources=[{"type": "web", "url": got.url, "title": got.title}],
-                metadata={"url": got.url, "title": got.title, "char_count": len(got.markdown), "truncated": got.truncated},
+                metadata={"url": got.url, "title": got.title, "char_count": len(part), "truncated": end < size},
             )
 
     class _WebSearch(WebSearchTool):
@@ -1416,6 +1487,8 @@ async def _turn(job: dict, emit, client=None, started: float | None = None, post
             if name not in disabled and name not in candidate_names:
                 candidate_names.append(name)
 
+        if ask_enabled:
+            driver_tools["ask_user"] = _question_tool()
         for name in candidate_names:
             tool = driver_tools.get(name) if name in driver_tools else builtin_factory.get(name)
             if tool is not None:
@@ -1525,7 +1598,7 @@ async def _turn(job: dict, emit, client=None, started: float | None = None, post
                 self.reasoning_budget_recovery = ReasoningBudgetRecovery.from_config(
                     None, base_max_tokens=self.loop_max_tokens
                 )
-                self._prompts = _without_answer_cards(self._load_prompt_pack())
+                self._prompts = _asking_here(self._load_prompt_pack(), ask_enabled)
                 self._prompt_assembler = self.prompt_assembler_class(prompts=self._prompts, language=self.language)
                 self._ui_prompts = self._prompts
                 self._runtime_snapshots = {}
@@ -1771,14 +1844,22 @@ def run_turn(job: dict, emit=_emit, client=None, started: float | None = None, p
 ANSWER_CARD = "[[answer:"
 
 
-def _without_answer_cards(prompts: dict[str, Any]) -> dict[str, Any]:
-    """DeepTutor's prompts without the paragraph that asks for its app's answer boxes."""
+QUIZ_LINE = (
+    "When you ask the learner questions they should answer (a quiz, a practice question, a check of what they understood), "
+    "ask them with ask_user, all of one quiz in one call, and don't write the questions in your text. Their answers come "
+    "back as the next message: grade each one, say why a wrong one is wrong, and go on teaching from there."
+)
+
+
+def _asking_here(prompts: dict[str, Any], ask_enabled: bool) -> dict[str, Any]:
+    """DeepTutor's prompts with the paragraph on its app's answer boxes replaced by how a quiz is asked here, or left out
+    on a turn that asks nothing."""
     loop = prompts.get("loop") if isinstance(prompts, dict) else None
     system = loop.get("system") if isinstance(loop, dict) else None
     if not isinstance(system, str) or ANSWER_CARD not in system:
         return prompts
-    kept = [part for part in system.split("\n\n") if ANSWER_CARD not in part]
-    return {**prompts, "loop": {**loop, "system": "\n\n".join(kept)}}
+    parts = [(QUIZ_LINE if ask_enabled else "") if ANSWER_CARD in part else part for part in system.split("\n\n")]
+    return {**prompts, "loop": {**loop, "system": "\n\n".join(p for p in parts if p)}}
 
 
 def _without_setup(context) -> None:
