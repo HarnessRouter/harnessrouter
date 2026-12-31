@@ -60,12 +60,13 @@ import uuid
 from typing import Any
 
 # Ensure sibling runner modules (round_loop, ask_user_mcp, realtime_shell, realtime_skills,
-# vimax_skills, vimax_tools) resolve when invoked from the isolated deeptutor-venv Python.
+# public_web, vimax_skills, vimax_tools) resolve when invoked from the isolated deeptutor-venv Python.
 _RUNNER_DIR = str(pathlib.Path(__file__).resolve().parent)
 if _RUNNER_DIR not in sys.path:
     sys.path.insert(0, _RUNNER_DIR)
 
 import ask_user_mcp
+import public_web
 import realtime_shell
 import realtime_skills
 import round_loop
@@ -478,6 +479,51 @@ def _exec_env(environ: dict[str, str], withhold=()) -> dict[str, str]:
     return realtime_shell.env_for(environ, drop)
 
 
+def _web_tools() -> dict[str, Any]:
+    """DeepTutor's web_fetch and web_search on fixed settings. Its own read theirs from DEEPTUTOR_HOME, which lies in the
+    task's folder, where the task's commands can write."""
+    import deeptutor.services.search as search
+    from deeptutor.core.tool_protocol import ToolResult
+    from deeptutor.tools.builtin import WebFetchTool, WebSearchTool
+    from deeptutor.tools.web_fetch import DEFAULT_MAX_CHARS, fetch_url_as_markdown
+
+    # DuckDuckGo needs no key and no address of its own. Nothing else is tried after it.
+    search.search_fallback_candidates = lambda requested, catalog=None: []
+    search._credentials_for = lambda *_a, **_k: ("", "")
+
+    class _WebFetch(WebFetchTool):
+        async def execute(self, **kwargs: Any) -> ToolResult:
+            url = str(kwargs.get("url") or "").strip()
+            if not url:
+                return ToolResult(content="Error: url is required.", success=False)
+            top = _int_opt(kwargs.get("max_chars"), minimum=1, default=DEFAULT_MAX_CHARS)
+            # public_web decides about every address at the moment of the connection, redirects included.
+            got = await fetch_url_as_markdown(
+                url, max_chars=top, backend="local", client_factory=public_web.client, host_validator=lambda _host: False
+            )
+            if not got.ok:
+                return ToolResult(content=got.error or "Fetch failed.", success=False, metadata={"url": url})
+            return ToolResult(
+                content=got.markdown,
+                sources=[{"type": "web", "url": got.url, "title": got.title}],
+                metadata={"url": got.url, "title": got.title, "char_count": len(got.markdown), "truncated": got.truncated},
+            )
+
+    class _WebSearch(WebSearchTool):
+        async def execute(self, **kwargs: Any) -> ToolResult:
+            result = await asyncio.to_thread(
+                search.web_search, query=str(kwargs.get("query") or ""), provider="duckduckgo", proxy=None
+            )
+            return ToolResult(
+                content=result.get("answer", ""),
+                success=not result.get("error_code"),
+                sources=[{"type": "web", "url": c.get("url", ""), "title": c.get("title", "")} for c in result.get("citations", [])],
+                metadata=result,
+            )
+
+    return {"web_fetch": _WebFetch(), "web_search": _WebSearch()}
+
+
 def _build_local_driver_tools(
     *,
     cwd: pathlib.Path,
@@ -704,6 +750,8 @@ def _build_local_driver_tools(
                             pass
 
         tools["exec"] = _SafeExecTool()
+
+    tools.update(_web_tools())
 
     class _PracticeReviewTool(BaseTool):
         def get_definition(self) -> ToolDefinition:

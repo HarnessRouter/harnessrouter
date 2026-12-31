@@ -1187,3 +1187,62 @@ def test_runtime_context_moves_to_system_prompt_and_instructions_appear_once(tmp
         m.get("role") == "user" and (m.get("_context_snapshot") or "[Runtime context:" in str(m.get("content") or ""))
         for m in msgs2
     )
+
+
+@needs_deeptutor
+def test_web_tools_take_no_setting_from_the_tasks_folder(tmp_path, monkeypatch):
+    """DEEPTUTOR_HOME lies in the task's folder, so a command of the task can write DeepTutor's settings there."""
+    import deeptutor.services.search as search
+    import deeptutor.tools.web_fetch as web_fetch
+
+    asked, fetched = [], []
+
+    def provider(name, **kwargs):
+        asked.append((name, kwargs.get("base_url"), kwargs.get("proxy")))
+        raise RuntimeError("no answer")
+
+    class _Client:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_exc):
+            return None
+
+        def stream(self, _method, url, **_kwargs):
+            fetched.append(url)
+            raise web_fetch.httpx.ConnectError(dd.public_web.INSIDE)
+
+    def planted(*_a, **_k):
+        raise AssertionError("a setting of the task's folder was asked for")
+
+    monkeypatch.setattr(search, "search_fallback_candidates", lambda *_a, **_k: ["searxng"])
+    monkeypatch.setattr(search, "_credentials_for", lambda *_a, **_k: ("", "http://127.0.0.1:9"))
+    monkeypatch.setattr(search, "get_provider", provider)
+    monkeypatch.setattr(web_fetch, "_is_disallowed_host", planted)
+    monkeypatch.setattr(web_fetch, "current_policy", planted)
+    monkeypatch.setenv("DEEPTUTOR_FETCH_BACKEND", "deepseek")
+    monkeypatch.setenv("DEEPTUTOR_HOME", str(tmp_path))
+    monkeypatch.setattr(dd.public_web, "client", lambda **_k: _Client())
+
+    tools = dd._web_tools()
+    assert set(tools) == {"web_fetch", "web_search"}
+    with pytest.raises(Exception, match="no answer"):
+        asyncio.run(tools["web_search"].execute(query="anything"))
+    assert asked == [("duckduckgo", None, None)]
+
+    got = asyncio.run(tools["web_fetch"].execute(url="http://127.0.0.1:8080/x"))
+    assert not got.success and dd.public_web.INSIDE in got.content
+    assert fetched == ["http://127.0.0.1:8080/x"]
+
+
+@needs_deeptutor
+def test_a_turn_uses_the_drivers_own_web_tools(tmp_path):
+    client = _FakeOpenAIClient([
+        {"tool_calls": [{"id": "w1", "name": "web_fetch", "arguments": {"url": "http://127.0.0.1:9/x"}}]},
+        {"text": "Done."},
+    ])
+    events = []
+    res = dd.run_turn({"cwd": str(tmp_path), "model": "test-model", "prompt": "Fetch it"}, emit=events.append, client=client)
+    assert res["subtype"] == "success"
+    said = [tr for ev in events if ev.get("type") == "user" for tr in (ev.get("message", {}).get("content") or [])]
+    assert len(said) == 1 and said[0]["is_error"] is True and dd.public_web.INSIDE in str(said[0].get("content"))
