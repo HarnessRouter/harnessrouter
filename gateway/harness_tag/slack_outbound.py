@@ -143,6 +143,9 @@ class SlackPort:
                     return
                 # Markdown Slack won't take: the plain part always goes
                 ts = await self._try(task, sl.post_message, task["chat_id"], part, thread_ts=thread, plain=True)
+                if ts is None:       # not sent either way: the progress message says so rather than going
+                    await self._close(task, turns.FAILED)
+                    return
             await self._remember(task, ts or "", part)
         await self._clear(task, elapsed_s)
 

@@ -420,10 +420,12 @@ call is never sent those values. The setup's plain variables stay.
 (60 when it names none) and never past the turn's own end; a call's at most 25 (20 when it names
 none), and a call that offers the tool gives the harness a 30-second tool timeout, so a command ends
 and says so before the harness stops waiting. Both streams come back whole, as they came, up to
-what one answer carries (240,000 characters of output together; the provider takes 256,000 in one
-item). A command that prints more still runs to its end, and the answer says how many bytes of each
-stream it does not carry (`bytes_not_carried`) and how to read them all: send the output to a file in
-the workspace and read the file in pieces. Whatever the command leaves running ends with it; one
+what one answer carries (24,000 characters of output together, so that one answer never fills a call's
+conversation). A command that prints more still runs to its end. Its answer has the beginning and a
+larger part of the end, where errors and results stand, and between them, where the gap is, how many
+bytes are not there (`bytes_not_carried` has the numbers too) and how to read them: send the output to
+a file in the workspace and read the file in pieces. A long stdout never takes stderr's place, nor the
+other way round. Whatever the command leaves running ends with it; one
 past its time gets SIGTERM, then SIGKILL two seconds later.
 At most 30 commands a minute and 200 a reply, or 200 a call.
 

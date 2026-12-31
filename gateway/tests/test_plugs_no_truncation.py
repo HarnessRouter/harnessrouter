@@ -86,6 +86,20 @@ def test_a_workflow_run_with_many_jobs_shows_them_all_or_says_there_are_more(mon
     assert len(rest["jobs"]) == 40 and rest["jobs"][-1]["name"] == "job140" and "notice" not in rest
 
 
+def test_a_commit_with_many_files_says_there_are_more_and_reads_on(monkeypatch):
+    def handle(r):
+        page = int(r.url.params.get("page", "1"))                                       # GitHub: 300 files at a time
+        names = [f"f{i}" for i in range(1, 451)][(page - 1) * 300:page * 300]
+        return httpx.Response(200, json={"sha": "abc", "commit": {"message": "m"}, "stats": {"total": 450},
+                                         "files": [{"filename": n, "status": "modified"} for n in names]},
+                              headers={"link": '<https://api.github.com/x?page=2>; rel="next"'} if page == 1 else {})
+    _vendor(monkeypatch, handle)
+    first = json.loads(_call("github", "get_commit", {"sha": "abc"}, GH))
+    assert len(first["files"]) == 300 and list(first)[0] == "notice" and "Read on with page=2" in first["notice"]
+    rest = json.loads(_call("github", "get_commit", {"sha": "abc", "page": 2}, GH))
+    assert [rest["files"][0]["filename"], rest["files"][-1]["filename"]] == ["f301", "f450"] and "notice" not in rest
+
+
 def test_a_github_job_log_and_refusal_come_back_whole(monkeypatch):
     log = "".join(f"step {i}: " + "o" * 100 + "\n" for i in range(2_000))               # past the old 60,000
     _vendor(monkeypatch, lambda r: httpx.Response(200, text=log))
@@ -123,8 +137,8 @@ def test_microsoft_saying_it_has_more_is_said_and_a_message_and_a_file_are_whole
 
 
 def test_vercel_reads_every_log_line_and_says_when_it_has_more_deployments(monkeypatch):
-    seen = _vendor(monkeypatch, lambda r: httpx.Response(200, json=[{"type": "stdout", "payload": {"text": f"l{i}"}}
-                                                                      for i in range(3_000)]))
+    seen = _vendor(monkeypatch, lambda r: httpx.Response(200, json={"id": "dpl_1", "projectId": "prj_1"} if "/v13/" in r.url.path else [
+        {"type": "stdout", "payload": {"text": f"l{i}"}} for i in range(3_000)]))
     out = _call("vercel", "get_deployment_logs", {"id": "dpl_1"}, VC)
     assert seen[-1].url.params["limit"] == "-1" and len(out.splitlines()) == 3_000     # Vercel's own "all of them"
     _vendor(monkeypatch, lambda r: httpx.Response(200, json={

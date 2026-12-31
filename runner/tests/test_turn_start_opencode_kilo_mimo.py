@@ -402,8 +402,8 @@ def _mimo_cfg(tmp_path, tools_disabled=None, mcp_servers=None, model="gpt-5.5") 
 
 def test_every_mimo_turn_names_the_tools_it_may_use(tmp_path):
     """Every mimo turn names its tools, nothing switched off included: the fixed list, on every agent of mimo's that has
-    none of its own, under mimo's own key (`tool_allowlist`). mimo's own question and plan_exit are not on it, and
-    `actor` starts only the two subagent types the list is on."""
+    none of its own, under mimo's own key (`tool_allowlist`). mimo's own question, plan_exit and cron are not on it,
+    and `actor` starts only the two subagent types the list is on."""
     cfg = _mimo_cfg(tmp_path)
     assert set(cfg["agent"]) == {"build", "plan", "compose", "general", "explore", "checkpoint-writer", "dream",
                                  "distill"}
@@ -412,7 +412,7 @@ def test_every_mimo_turn_names_the_tools_it_may_use(tmp_path):
     for name in ("dream", "distill"):   # their own list, all of it allowed here
         assert cfg["agent"][name] == {"tool_allowlist": ["read", "write", "edit", "apply_patch", "view_image", "glob",
                                                          "grep", "memory", "bash", "exec"]}, name
-    assert not {"question", "plan_exit"} & set(rs._MIMO_TOOLS)
+    assert not {"question", "plan_exit", "cron"} & set(rs._MIMO_TOOLS) and "cron" in rs._MIMO_OWN_IDS
     assert cfg["permission"] == {"actor": {"*": "deny", "general": "allow", "explore": "allow"}}
     assert "mcp" not in cfg
 
@@ -1016,6 +1016,6 @@ def test_an_ordinary_mimo_turn_with_an_openai_model_reaches_its_tools_and_ours(b
     assert results and results[0]["calls"]["exec_command"].startswith("OK"), results
     assert out.read_text().strip() == "hi"
     assert "PELICAN-MCP" in results[0]["calls"]["ours"], results
-    gpt_tools = {"actor", "apply_patch", "cron", "history", "memory", "skill", "skill_search", "task", "view_image",
+    gpt_tools = {"actor", "apply_patch", "history", "memory", "skill", "skill_search", "task", "view_image",
                  "webfetch", "exec_command", f"{rs._ASK_SERVER_NAME}_ask_user", "ours_pelican_probe"}
     assert set(results[0]["tools"]) == gpt_tools, results[0]["tools"]

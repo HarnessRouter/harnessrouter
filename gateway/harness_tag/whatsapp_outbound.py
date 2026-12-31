@@ -101,6 +101,7 @@ _BOLD = re.compile(r"(\*|(?<!\w)_)\1(?=\S)(.+?)(?<=\S)\1\1(?!\1|(?<=_)\w)")
 _ITALIC_STAR = re.compile(r"(?<![\w*])\*(?=\S)([^*\n]+?)(?<=\S)\*(?![\w*])")
 _STRIKE = re.compile(r"~~(?=\S)(.+?)(?<=\S)~~")
 _HOLD = "\x00{}\x00"
+_LINE_MAX = 4096                                             # a longer line is sent unformatted
 
 
 def _link(text: str, url: str) -> str:
@@ -144,7 +145,7 @@ def to_whatsapp(md: str) -> str:
             fenced = not fenced
             out.append(line.strip())
             continue
-        if fenced:
+        if fenced or len(line) > _LINE_MAX:
             out.append(line)
             continue
         heading = _HEADING.match(line)
