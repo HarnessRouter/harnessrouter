@@ -9841,6 +9841,14 @@ def _ir_options(q: dict) -> list[dict]:
     return opts
 
 
+def _option_words(o: dict) -> str:
+    """An option as whoever reads it needs it: its label, and what it stands for when the asker wrote that apart. A quiz
+    whose options are "A" and "B" keeps the answers themselves in the descriptions, and "A" alone says nothing."""
+    label = str(o.get("label") or o.get("id") or "")
+    about = " ".join(_import_text(o.get("description") or "").split())
+    return f"{label}: {about}" if about and about != label else label
+
+
 def _input_request_text(ir: dict, ids: bool = True) -> str:
     """The question as prose, for the turn's last message: a client that renders only message
     items still shows what the person is asked (Tasks §3.1). A form lists every question. `ids`: each
@@ -9850,7 +9858,7 @@ def _input_request_text(ir: dict, ids: bool = True) -> str:
         if q.get("description"):
             lines.append(str(q["description"]))
         for o in _ir_options(q) if q.get("kind") in ("choice", "confirm") else []:
-            lines.append(f"- {o.get('label')}" + (f" ({o.get('id')})" if ids else ""))
+            lines.append(f"- {_option_words(o)}" + (f" ({o.get('id')})" if ids else ""))
         return lines
     if ir.get("kind") == "form":
         lines = [str(ir.get("title") or ir.get("prompt") or "")]
@@ -10007,7 +10015,7 @@ def _one_answer(rid_q: str, q: dict, value, field: str) -> dict:
         return {**base, "value": None, "shown": "", "own": False, "skipped": True}
     if kind in ("choice", "confirm"):
         opts = _ir_options(q)
-        labels = {str(o["id"]): str(o.get("label") or o["id"]) for o in opts}
+        labels = {str(o["id"]): _option_words(o) for o in opts}
         other = kind == "choice" and q.get("allow_other") is True
         many = kind == "choice" and q.get("multiple") is True
         picks = value if many and isinstance(value, list) else [value] if many and isinstance(value, str) else None

@@ -1271,3 +1271,99 @@ def test_no_turn_offers_deeptutors_own_setup_or_its_apps_answer_boxes(tmp_path, 
     for word in ("[[answer:", "answer card", "[Setup]", "embedding model", "first conversation",
                  "workspace_list", "workspace_present", "outputs/"):
         assert word not in sent, word
+
+
+def _asked(tmp_path, call, ask=True):
+    client = _FakeOpenAIClient([{"tool_calls": [{"id": "a1", "name": "ask_user", "arguments": call}]}, {"text": "Done."}])
+    job = {"prompt": "Quiz me on photosynthesis", "session_id": f"dt_{os.urandom(16).hex()}", "model": "gpt-4o", "cwd": str(tmp_path),
+           "tools_disabled": [], "input_requests": ask}
+    return asyncio.run(dd._run(job, lambda _e: None, client=client)), client
+
+
+@needs_deeptutor
+def test_a_quiz_is_asked_whole_and_the_model_is_told_to_ask_it_there(tmp_path):
+    questions = [{"prompt": f"Question {n}? " + "x" * 900} for n in range(1, 6)] + [
+        {"prompt": "Which one?", "options": [{"label": f"option {n} " + "y" * 130} for n in range(1, 11)]}]
+    res, client = _asked(tmp_path, {"intro": "Quiz", "questions": questions})
+    assert res["subtype"] == "incomplete" and res["reason"] == "input_required"
+    form = res["input_request"]
+    assert [q["prompt"] for q in form["questions"]] == [q["prompt"] for q in questions]
+    assert [o["label"] for o in form["questions"][5]["options"]] == [o["label"] for o in questions[5]["options"]]
+    assert ask_user_mcp.check_reported(form) == form
+    sent = json.dumps(client.calls[0]["messages"], ensure_ascii=False)
+    assert dd.QUIZ_LINE in sent and "[[answer:" not in sent
+    tool = next(t["function"] for t in client.calls[0]["tools"] if t["function"]["name"] == "ask_user")
+    assert "a quiz" in tool["description"] and "ONLY when you are blocked" not in json.dumps(client.calls[0])
+
+
+@needs_deeptutor
+def test_more_questions_than_a_request_holds_is_said_and_no_card_goes_out_short(tmp_path):
+    res, client = _asked(tmp_path, {"questions": [{"prompt": f"Question {n}?"} for n in range(9)]})
+    assert res["subtype"] == "success" and not res.get("input_request")
+    assert "questions must be a list of 1 to 8" in json.dumps(client.calls[1]["messages"])
+
+
+@needs_deeptutor
+def test_a_turn_that_asks_nothing_is_not_told_to(tmp_path):
+    _res, client = _asked(tmp_path, {"questions": [{"prompt": "One?"}]}, ask=False)
+    assert dd.QUIZ_LINE not in json.dumps(client.calls[0]["messages"], ensure_ascii=False)
+
+
+@needs_deeptutor
+def test_a_long_page_is_read_on_from_where_it_stopped(monkeypatch):
+    import deeptutor.tools.web_fetch as wf
+
+    page = "".join(f"{n:09d}\n" for n in range(12_000))
+
+    async def fetched(url, **_kw):
+        return wf.FetchOutcome(ok=True, markdown=page, url=url, title="Long")
+
+    monkeypatch.setattr(wf, "fetch_url_as_markdown", fetched)
+    tool, got, start = dd._web_tools()["web_fetch"], "", 0
+    assert "start" in [q.name for q in tool.get_definition().parameters]
+    for size in (50_000, 50_000, 20_000):
+        res = asyncio.run(tool.execute(url="https://example.org/", start=start))
+        assert res.success and res.metadata["char_count"] >= size
+        got += res.content[:size]
+        start += size
+        assert (f"start={start} to read on" in res.content) is (start < len(page))
+    assert got == page
+    assert not asyncio.run(tool.execute(url="https://example.org/", start=len(page))).success
+
+
+@needs_deeptutor
+def test_a_page_that_never_ends_is_let_go(monkeypatch):
+    import deeptutor.tools.web_fetch as wf
+
+    async def slow(_url, **_kw):
+        await asyncio.sleep(30)
+
+    monkeypatch.setattr(wf, "fetch_url_as_markdown", slow)
+    monkeypatch.setattr(dd, "PAGE_SECONDS", 0.05)
+    res = asyncio.run(dd._web_tools()["web_fetch"].execute(url="https://example.org/"))
+    assert not res.success and "did not finish" in res.content
+
+
+@needs_deeptutor
+def test_the_real_reader_hands_back_a_whole_long_page_and_says_when_it_stopped(monkeypatch):
+    import httpx
+
+    page = "".join(f"{n:09d}\n" for n in range(12_000))
+    monkeypatch.setattr(dd.public_web, "client", lambda *_a, **k: httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda _r: httpx.Response(200, headers={"content-type": "text/plain"}, text=page))))
+    tool = dd._web_tools()["web_fetch"]
+    res = asyncio.run(tool.execute(url="https://example.org/", max_chars=119_000))
+    assert res.success and res.content.startswith(page[:119_000]) and res.metadata["truncated"] is True
+    end = asyncio.run(tool.execute(url="https://example.org/", start=119_000))
+    assert end.content == page[119_000:].strip() and end.metadata["truncated"] is False
+    page = "0123456789" * 500_000
+    last = asyncio.run(tool.execute(url="https://example.org/", start=4_190_000))
+    assert "end of what was fetched, not of the page" in last.content and last.metadata["truncated"] is True
+
+
+def test_a_command_sees_only_the_runners_names_it_has_a_use_for():
+    given = {n: "x" for n in ("HR_IMAGE_BASE_URL", "HR_IMAGE_MODEL", dd._KEY_ENV, dd._BASE_ENV, "HR_DRIVER_JOB", "HR_TURN_ID", "HR_RUNNER_BUILD",
+                              "HR_IMAGE_KEY", "HR_ADDED_LATER", "DEEPTUTOR_HOME", "HR_INPUT_INREQ_1", "HR_ENV_ROOT", "HR_ENV_MOUNT")}
+    seen = dd._exec_env({**given, "PATH": "/usr/bin", "STAMP_NONCE": "n", "MY_SECRET": "s"}, ["MY_SECRET"])
+    assert {n for n in seen if n.startswith(("HR_", "DEEPTUTOR"))} == {"HR_INPUT_INREQ_1", "HR_ENV_ROOT", "HR_ENV_MOUNT"}
+    assert seen["PATH"] and seen["STAMP_NONCE"] == "n" and "MY_SECRET" not in seen
