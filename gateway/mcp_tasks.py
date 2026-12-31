@@ -487,15 +487,19 @@ _CALLS = {
 _WHOLE = {n: {k for k, p in s["properties"].items() if p.get("type") == "integer"} for n, _, _, s in _TOOLS}
 
 
-def _checked(name: str, arguments: dict) -> dict:
-    """The arguments with each whole number as an int: JSON Schema takes 5.0 for an integer, and slicing does not. Text
-    that is not Unicode (half of a surrogate pair, which JSON can write) is refused here by its field's name: nothing
+def check_text(arguments: dict) -> None:
+    """Text that is not Unicode (half of a surrogate pair, which JSON can write) is refused by its field's name: nothing
     after this can store or send it."""
     for k, v in arguments.items():
         try:
             json.dumps(v, ensure_ascii=False).encode()
         except UnicodeEncodeError:
             raise BadArgument(f"`{k}` has a character that is not valid Unicode.") from None
+
+
+def _checked(name: str, arguments: dict) -> dict:
+    """The arguments with each whole number as an int: JSON Schema takes 5.0 for an integer, and slicing does not."""
+    check_text(arguments)
     whole = _WHOLE[name]
     return {k: int(v) if k in whole else v for k, v in arguments.items()}
 
@@ -504,7 +508,9 @@ async def run(seam: Seam, name: str, arguments: dict) -> CallToolResult:
     """One call of a tool of this module. Its arguments were checked against its inputSchema by the registry."""
     try:
         out = await _CALLS[name](seam, _checked(name, arguments))
-        return out if "content" in out and "isError" in out else text_result(_json(out))
+        if "content" in out and "isError" in out:
+            return out
+        return {**text_result(_json(out)), "structuredContent": out}
     except Refused as e:
         return text_result(e.message or "The call was refused.", True)
     except BadArgument as e:
