@@ -42,8 +42,8 @@ function modelClient({ model, base, token }) {
       }, { signal });
       const { message, finish_reason: finish } = completion.choices[0];
       if (message.content) yield { type: "text", text: message.content };
-      if (finish === "tool_calls") {
-        for (const call of message.tool_calls ?? []) {
+      if (message.tool_calls?.length) {
+        for (const call of message.tool_calls) {
           if (call.type !== "function") throw new Error("Unsupported tool call");
           let args;
           try {

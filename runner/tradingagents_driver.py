@@ -187,14 +187,19 @@ async def _turn(job, token):
                                           relay_token=token, history=history, emit=_emit)
     except (asyncio.CancelledError, asyncio.TimeoutError) as exc:
         reason = "cancelled" if isinstance(exc, asyncio.CancelledError) else "timeout"
-        return {"type": "result", "session_id": sid, "subtype": "incomplete",
-                "reason": reason, "result": "", "is_error": False, "usage": {}}
+        messages = history
+        result = {"type": "result", "subtype": "incomplete", "reason": reason,
+                  "result": "", "is_error": False, "usage": {}}
     finally:
         if os.name == "posix":
             loop.remove_signal_handler(signal.SIGTERM)
-    if result["subtype"] == "success" or result.get("reason") == "input_required":
+    reason = result.get("reason")
+    answered = result["subtype"] == "success" or reason == "capped"
+    if answered or reason == "input_required":
         backend.save_history(job["cwd"], sid, messages)
-    if result["subtype"] == "success" and result["result"]:
+    elif reason in ("cancelled", "timeout") and not history:
+        backend.save_history(job["cwd"], sid, [{"role": "user", "text": job["prompt"]}])
+    if answered and result["result"]:
         _emit({"type": "assistant", "message": {"content": [{"type": "text", "text": result["result"]}]}})
     return {**result, "session_id": sid}
 

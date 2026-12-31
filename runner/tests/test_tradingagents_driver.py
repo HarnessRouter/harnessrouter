@@ -86,7 +86,8 @@ class Endpoint(BaseHTTPRequestHandler):
                      "function": {"name": name, "arguments": json.dumps(args)}}
                     for i, (name, args) in enumerate(step)]
             body = {"choices": [{"index": 0, "message": message,
-                                 "finish_reason": "tool_calls" if "tool_calls" in message else "stop"}],
+                                 "finish_reason": getattr(self.server, "tool_finish", "tool_calls")
+                                 if "tool_calls" in message else "stop"}],
                     "usage": {"prompt_tokens": 7, "completion_tokens": 2, "total_tokens": 9}}
         else:
             self.send_error(404)
@@ -126,6 +127,49 @@ def turn(endpoint, tmp_path, prompt, history=(), **kwargs):
         relay_token="placeholder", history=history, emit=events.append))
     assert "placeholder" not in json.dumps([events, messages, result])
     return result, messages
+
+
+def test_tool_calls_with_stop_finish(endpoint, tmp_path):
+    endpoint.tool_finish = "stop"
+    endpoint.steps = [[("mcp__market__lookup", {})], "Done."]
+    result, _ = turn(endpoint, tmp_path, "Look up DEMO")
+    assert endpoint.calls == ["lookup"]
+    assert result["result"] == "Done."
+
+
+def test_capped_answer_is_visible_and_resumable(endpoint, tmp_path, monkeypatch):
+    events = []
+    monkeypatch.setattr(driver, "_emit", events.append)
+    job = {"cwd": str(tmp_path), "model": "first", "prompt": "Research DEMO",
+           "bundle": os.environ["HR_TRADINGAGENTS_BUNDLE"], "relay_base": endpoint.url + "/v1"}
+    endpoint.steps = [[("write_file", {"path": "notes.md", "content": str(i)})] for i in range(30)]
+    endpoint.steps.append("Partial report.")
+    result = asyncio.run(driver._turn(job, "placeholder"))
+    assert result["subtype"] == "incomplete" and result["reason"] == "capped"
+    assert events[-1]["type"] == "assistant"
+    assert events[-1]["message"]["content"] == [{"type": "text", "text": "Partial report."}]
+    endpoint.steps = ["Done."]
+    job.update(prompt="Continue", resume_session_id=result["session_id"])
+    resumed = asyncio.run(driver._turn(job, "placeholder"))
+    assert resumed["subtype"] == "success"
+    assert endpoint.requests[-1]["messages"][-2]["content"] == "Partial report."
+
+
+@pytest.mark.parametrize("error,reason", [(asyncio.CancelledError, "cancelled"), (asyncio.TimeoutError, "timeout")])
+def test_interrupted_first_turn_is_resumable(tmp_path, monkeypatch, error, reason):
+    async def interrupt(*args, **kwargs):
+        raise error()
+
+    monkeypatch.setattr(driver, "run_turn", interrupt)
+    job = {"cwd": str(tmp_path), "model": "first", "prompt": "Research DEMO", "bundle": "", "relay_base": ""}
+    result = asyncio.run(driver._turn(job, "placeholder"))
+    assert result["subtype"] == "incomplete" and result["reason"] == reason
+    sid = result["session_id"]
+    original = [{"role": "user", "text": "Research DEMO"}]
+    assert driver.backend.load_history(tmp_path, sid) == original
+    job.update(prompt="Continue", resume_session_id=sid)
+    asyncio.run(driver._turn(job, "placeholder"))
+    assert driver.backend.load_history(tmp_path, sid) == original
 
 
 def test_interrupted_save_keeps_previous_messages(tmp_path, monkeypatch):
