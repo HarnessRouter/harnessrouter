@@ -39,7 +39,8 @@ What a command is given and what bounds it:
     past its time is sent SIGTERM, then SIGKILL TERM_GRACE_S later
   - the time it asks for, at most the caller's ceiling: MAX_TIMEOUT_S and what is left of a typed turn; on a call, the
     gateway's ceiling, under the harness's own tool timeout
-  - its output whole, both streams as they came, up to what one answer carries (ANSWER_CHARS). Of a longer output the
+  - its output whole, both streams as they came, up to what one answer carries (ANSWER_CHARS, and no more than a call
+    says its conversation has left). Of a longer output the
     answer carries the beginning and a larger part of the end, and between them, where the gap is, how many bytes are not
     there and how to read them (NOT_HERE), so nothing is left out in silence. The command runs to its end all the same,
     and one that prints without end costs a fixed amount of memory and no more
@@ -65,8 +66,8 @@ TOOL = "run_command"
 DEFAULT_TIMEOUT_S = 60
 MAX_TIMEOUT_S = 300
 COMMAND_CHARS = 8000
-# What one answer carries of a command's two streams together, in characters as the answer writes them (JSON, where a
-# newline is two and a control character six). The answer goes into the call's conversation, and a conversation that no
+# What one answer carries of a command's two streams together, in characters as the conversation has them: the answer is
+# JSON, and goes into it as a string of JSON once more (a newline is three, a quote four). The answer goes into the call's conversation, and a conversation that no
 # longer fits the model's window ends the call: 240,000 characters were 62,000 tokens of English or code, 135,000 of
 # Chinese and 164,000 of base64 (o200k_base). This many are a tenth of that.
 ANSWER_CHARS = 24_000
@@ -74,9 +75,16 @@ ANSWER_CHARS = 24_000
 # errors and results stand.
 HEAD_SHARE = 1 / 3
 STREAM_BYTES = 4 * ANSWER_CHARS      # kept of a stream's beginning and of its end: a character is at most four bytes
-NOT_HERE = ("\n[... {n:,} bytes of the output are not here: one answer carries {most:,} characters in all. To read them, "
-            "run the command again with its output sent to a file in the workspace (`... > out.txt 2>&1`) and read the file "
-            "in pieces (`tail -c +1 out.txt | head -c 20000`, then from +20001, and so on) ...]\n")
+# Of a call that says how much its conversation has left (`answer_tokens`, from the voice service by way of the
+# gateway), the answer also takes no more than that. For a tokenizer that builds on bytes a token stands for at least
+# one, so the answer's bytes are never fewer than its tokens; for any other, the reserve of the window is the margin.
+# LEAST_TOKENS is there always, for the exit code and the last error. A number no window has is no number.
+LEAST_TOKENS = 2000
+MOST_TOKENS = 1_050_000
+PIECE = 5 / 6               # of the room, what the sentence below tells the model to read at a time
+NOT_HERE = ("\n[... {n:,} bytes of the output are not here: this answer carries no more. To read them, run the command "
+            "again with its output sent to a file in the workspace (`... > out.txt 2>&1`) and read the file in pieces "
+            "(`tail -c +1 out.txt | head -c {piece}`, then from +{after}, and so on) ...]\n")
 HIDDEN = "[redacted]"        # what stands for a value the answer may not show
 TERM_GRACE_S = 2.0          # SIGTERM, then this long, then SIGKILL
 DRAIN_S = 0.5               # after the command ends, how long its output is still read (a process outside its group may hold it)
@@ -151,27 +159,50 @@ def parse(arguments, *, ceiling: float, default: float = DEFAULT_TIMEOUT_S) -> t
     return command, max(1.0, min(seconds, float(ceiling)))
 
 
-def _size(c: str) -> int:
-    """How many characters `c` takes in the answer's JSON (a byte that is no character is one: U+FFFD)."""
-    if c >= " ":
-        return 2 if c in '"\\' else 1
-    return 2 if c in "\n\r\t\b\f" else 6
+# The windows of the models that read a command's answer, in tokens of input, as their makers' pages give them (OpenAI,
+# Google, Azure; read 2026-12-30). gateway/call_shell.py has the same. A model that is not here has no number.
+WINDOWS = {"gpt-realtime-2.1": 128_000, "gemini-3.8-live": 131_072, "gpt-6.1-sol": 922_000}
 
 
-def _units(text: str, hide) -> list[tuple[str, int, int]]:
-    """`text` as (what is shown, how many characters of the answer's JSON that takes, how many bytes it was): a character
-    each, and each value of `hide`, whole, as one HIDDEN, so that no cut ever leaves a part of one."""
+def answer_tokens(v) -> int | None:
+    """The room a call says its conversation has left, or None for anything but a whole number a window can have."""
+    return v if type(v) is int and 0 <= v <= MOST_TOKENS else None
+
+
+class _Room:
+    """What one answer carries: ANSWER_CHARS characters, and no more bytes than `tokens` when the call says its room. One
+    measure holds both: a character counts as one, or as its bytes' share of the tokens where that is more."""
+
+    def __init__(self, tokens: int | None = None):
+        self.per_byte = 0.0 if tokens is None else ANSWER_CHARS / max(tokens, LEAST_TOKENS)
+        self._sizes: dict[str, float] = {}
+        piece = ANSWER_CHARS if tokens is None else min(ANSWER_CHARS, max(tokens, LEAST_TOKENS))
+        self.piece = int(piece * PIECE)
+
+    def size(self, c: str) -> float:
+        """How much of the room `c` takes, as the conversation has it (a byte that is no character is U+FFFD)."""
+        n = self._sizes.get(c)
+        if n is None:
+            said = c.encode("utf-8", "surrogateescape").decode("utf-8", "replace")
+            for _ in range(2):
+                said = json.dumps(said, ensure_ascii=False)[1:-1]
+            n = self._sizes[c] = max(len(said), len(said.encode("utf-8")) * self.per_byte)
+        return n
+
+
+def _units(text: str, hide, size) -> list[tuple[str, float, int]]:
+    """`text` as (what is shown, how much of the answer's room that takes, how many bytes it was): a character each, and each value of `hide`, whole, as one HIDDEN, so that no cut ever leaves a part of one."""
     out, at = [], 0
     found = re.finditer("|".join(re.escape(v) for v in hide), text) if hide else ()
     for m in found:
-        out += [(c, _size(c), len(c.encode("utf-8", "surrogateescape"))) for c in text[at:m.start()]]
-        out.append((HIDDEN, len(HIDDEN), len(m.group().encode("utf-8", "surrogateescape"))))
+        out += [(c, size(c), len(c.encode("utf-8", "surrogateescape"))) for c in text[at:m.start()]]
+        out.append((HIDDEN, size(HIDDEN), len(m.group().encode("utf-8", "surrogateescape"))))
         at = m.end()
-    return out + [(c, _size(c), len(c.encode("utf-8", "surrogateescape"))) for c in text[at:]]
+    return out + [(c, size(c), len(c.encode("utf-8", "surrogateescape"))) for c in text[at:]]
 
 
-def _taken(units, room: int, most: int) -> tuple[list[str], int]:
-    """(what is shown of `units`, from the first on, while `room` characters of the answer and `most` bytes of the stream
+def _taken(units, room: float, most: int) -> tuple[list[str], int]:
+    """(what is shown of `units`, from the first on, while `room` of the answer and `most` bytes of the stream
     hold it; the bytes it was)."""
     shown, was = [], 0
     for text, size, n in units:
@@ -191,7 +222,8 @@ def _said(shown) -> str:
 class _Kept:
     """One stream while the command prints: its first STREAM_BYTES bytes, its last, and how many came in all."""
 
-    def __init__(self, hide=()):
+    def __init__(self, hide=(), room: _Room | None = None):
+        self.room = room or _Room()
         # longest first, so a value that contains another is hidden whole
         self.hide = sorted({str(v) for v in hide if v}, key=len, reverse=True)
         self.head = bytearray()
@@ -208,17 +240,17 @@ class _Kept:
     def _parts(self) -> tuple[list, list]:
         """The stream's beginning and its end as _units. A byte that is no character stands for itself (surrogateescape),
         so every part counts its own bytes."""
-        first = _units(bytes(self.head).decode("utf-8", "surrogateescape"), self.hide)
+        first = _units(bytes(self.head).decode("utf-8", "surrogateescape"), self.hide, self.room.size)
         if self.total <= len(self.head):
             return first, first
-        return first, _units(bytes(self.tail).decode("utf-8", "surrogateescape"), self.hide)
+        return first, _units(bytes(self.tail).decode("utf-8", "surrogateescape"), self.hide, self.room.size)
 
-    def size(self) -> int:
-        """How many characters the whole stream takes in the answer; ANSWER_CHARS + 1 for one no answer carries whole."""
+    def size(self) -> float:
+        """How much of the room the whole stream takes; ANSWER_CHARS + 1 for one no answer carries whole."""
         return ANSWER_CHARS + 1 if self.total > len(self.head) else sum(u[1] for u in self._parts()[0])
 
-    def text(self, room: int) -> tuple[str, int]:
-        """(the stream as `room` characters of the answer carry it, how many of its bytes are not there): whole where it
+    def text(self, room: float) -> tuple[str, int]:
+        """(the stream as `room` of the answer carries it, how many of its bytes are not there): whole where it
         fits, else its beginning, the sentence that says what is missing, and its end, whole characters only."""
         first, last = self._parts()
         if self.total <= len(self.head) and sum(u[1] for u in first) <= room:
@@ -231,11 +263,11 @@ class _Kept:
         end, e = _taken(reversed(last), room - int(room * HEAD_SHARE),
                         self.total - b if whole else min(len(self.tail) - edge, self.total - b))
         gone = self.total - b - e
-        return _said(begin) + NOT_HERE.format(n=gone, most=ANSWER_CHARS) + _said(reversed(end)), gone
+        return _said(begin) + NOT_HERE.format(n=gone, piece=self.room.piece, after=self.room.piece + 1) + _said(reversed(end)), gone
 
 
-def _shares(out: int, err: int) -> tuple[int, int]:
-    """The answer's room for stdout and stderr, which take `out` and `err` characters whole: half each, and what one does
+def _shares(out: float, err: float) -> tuple[float, float]:
+    """The answer's room for stdout and stderr, which take `out` and `err` of it whole: half each, and what one does
     not need goes to the other, so a long stdout never pushes the errors out."""
     half = ANSWER_CHARS // 2
     return max(half, ANSWER_CHARS - err), max(half, ANSWER_CHARS - out)
@@ -324,13 +356,14 @@ def _kill_group(pgid: int) -> None:
 
 
 def run(command: str, *, cwd: str, env: dict, timeout_s: float, stop: threading.Event | None = None,
-        wrap=None, hide=()) -> dict:
+        wrap=None, hide=(), tokens: int | None = None) -> dict:
     """Run one command and say how it went: {exit_code, duration_ms, stdout, stderr, timed_out, stopped, cut}, where
     `cut` names, per stream, the bytes the answer does not carry (ANSWER_CHARS), said in the stream where they are missing.
 
     `wrap(argv) -> argv` makes the command line the caller's process runs as the session (the runner's _in_session),
     never a shell of its own. `stop` ends the command early (the turn was stopped). `hide`: the values the streams never
-    show, not in part either: they are taken out before a long stream is shortened. Raises OSError when the command
+    show, not in part either: they are taken out before a long stream is shortened. `tokens`: what the
+    conversation has left for the answer (answer_tokens), None when nobody said. Raises OSError when the command
     could not be started at all."""
     started = time.monotonic()
     argv = confine([shell(), "-c", command])
@@ -338,7 +371,8 @@ def run(command: str, *, cwd: str, env: dict, timeout_s: float, stop: threading.
         argv = wrap(argv)
     proc = subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                             stderr=subprocess.PIPE, start_new_session=True, close_fds=True)
-    out, err = _Kept(hide), _Kept(hide)
+    room = _Room(tokens)
+    out, err = _Kept(hide, room), _Kept(hide, room)
     streams = {proc.stdout.fileno(): out, proc.stderr.fileno(): err}
     open_fds = set(streams)
     deadline = started + max(float(timeout_s), 0.0)
@@ -459,7 +493,7 @@ class ShellTools:
     the seconds the turn has before it ends itself, or None: a command never outlives its turn."""
 
     def __init__(self, inner, *, cwd: str, env: dict, offered: bool, why: str = "", disabled: list | None = None,
-                 left=None, pace: Pace | None = None, withhold=()):
+                 left=None, pace: Pace | None = None, withhold=(), window: int = 0):
         self._inner = inner
         self.cwd, self.env = cwd, env_for(env, withhold)
         self.hide = values_of(env, withhold)
@@ -470,6 +504,7 @@ class ShellTools:
         self.unavailable: list[dict] = [] if offered or self.disabled or not why else [{"name": TOOL, "reason": why}]
         self._left = left
         self.pace = pace or Pace()
+        self.window = window            # of the model that reads the answers; 0 when it is not known
 
     def __getattr__(self, name: str):
         return getattr(self._inner, name)
@@ -507,12 +542,18 @@ class ShellTools:
             return {"error": "refused", "detail": why}
         command, seconds = got
         stop = threading.Event()
+        # the voice service's count of what the conversation has left; one without it (before 0.4.25) has no such thing
+        room = getattr(self._inner, "room", None)
+        share, tokens = room.take(self.window) if room is not None else (None, None)
         try:
             result = await asyncio.to_thread(run, command, cwd=self.cwd, env=self.env, timeout_s=seconds, stop=stop,
-                                             hide=self.hide)
+                                             hide=self.hide, tokens=answer_tokens(tokens))
         except asyncio.CancelledError:
             stop.set()                         # the turn was stopped: the command's group is ended by its own thread
             raise
         except OSError as e:
             return {"error": "tool_error", "detail": f"the command could not be started ({type(e).__name__})"}
+        finally:
+            if room is not None:
+                room.give_back(share)
         return {"status": "done", "output": text(result, seconds)}

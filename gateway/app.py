@@ -34222,7 +34222,7 @@ def _call_shell_state(call: str) -> dict:
     return st
 
 
-async def _call_shell_run(hid: str, call: str, arguments) -> tuple[str, bool]:
+async def _call_shell_run(hid: str, call: str, arguments, answer_tokens: int | None = None) -> tuple[str, bool]:
     """One run_command of a live call: (what the model reads, whether it is an error). Run only while the call is live
     (never while it is being placed, never after it ended), one at a time for the call, at most call_shell.Pace's
     count, in the task's own workspace, restored first as a turn's is when this replica has not yet."""
@@ -34270,6 +34270,8 @@ async def _call_shell_run(hid: str, call: str, arguments) -> tuple[str, bool]:
         env, secret = await _harness_env(hv, org, {})
         body: dict = {"command": command, "timeout_seconds": seconds,
                       "env": {k: v for k, v in env.items() if k not in set(secret)}}
+        if answer_tokens is not None:
+            body["answer_tokens"] = answer_tokens       # the answer is kept to what the conversation has left
         if environment:
             # what a typed turn's runner request names (_resp_execute): the layer at /env/<slug>, read-only
             body["environment"] = {"id": environment["id"], "slug": environment["slug"],
@@ -34329,7 +34331,7 @@ async def call_shell_mcp(request: Request):
     name = str(params.get("name") or "")
     if name != call_shell.TOOL:
         return _jsonrpc_result(rid, _tool_text(f"No tool named {name!r} on this server.", True))
-    text, failed = await _call_shell_run(hid, sid, params.get("arguments") or {})
+    text, failed = await _call_shell_run(hid, sid, params.get("arguments") or {}, call_shell.answer_tokens(params))
     return _jsonrpc_result(rid, _tool_text(text, failed))
 
 

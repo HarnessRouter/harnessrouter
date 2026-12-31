@@ -360,10 +360,10 @@ moved. 27 alerts close:
 
 | Lock | Moved |
 |---|---|
-| cline | cross-spawn 7.0.6 → 7.1.2, ws 8.22.2 → 8.23.1, node-forge 1.4.3 → 1.4.4, @opentelemetry/core 2.6.1 → 2.12.0, @ai-sdk/provider-utils 5.0.0 → 5.0.1 |
-| pi | cross-spawn 7.0.6 → 7.1.2, minimatch 11.0.3 → 11.0.10, ws 8.22.2 → 8.23.1 |
+| cline | cross-spawn 7.0.6 → 7.1.2, ws 8.22.2 → 8.23.4, node-forge 1.4.3 → 1.4.4, @opentelemetry/core 2.6.1 → 2.12.0, @ai-sdk/provider-utils 5.0.0 → 5.0.1 |
+| pi | cross-spawn 7.0.6 → 7.1.2, minimatch 11.0.3 → 11.0.10, ws 8.22.2 → 8.23.4 |
 | pi-mcp-adapter | cross-spawn 7.0.6 → 7.1.2 |
-| minimax | ws 8.22.2 → 8.23.1 |
+| minimax | ws 8.22.2 → 8.23.4 |
 | console | next 15.5.28 → 15.5.29 (with @next/env and @next/swc-*); dev only: cross-spawn 7.0.6 → 7.1.2, uuid 8.3.2 → 11.1.1 under jest-junit, minimatch 10.2.6 → 11.0.10 under typescript-eslint (8.66.0 → 8.74.0; on minimatch 11 since 8.73.0) |
 
 - @opentelemetry/core: the six copies the 0.214.0 OTLP exporters pin at 2.6.1 now use the 2.12.0 the tree already

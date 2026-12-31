@@ -93,6 +93,21 @@ def parse(arguments, ceiling: float = MAX_TIMEOUT_S) -> tuple[str, float] | str:
     return command, max(1.0, min(seconds, float(ceiling), float(MAX_TIMEOUT_S)))
 
 
+# The windows of the models that read a command's answer, in tokens of input, as their makers' pages give them (OpenAI,
+# Google, Azure; read 2026-12-30). runner/realtime_shell.py has the same. A model that is not here has no number.
+WINDOWS = {"gpt-realtime-2.1": 128_000, "gemini-3.8-live": 131_072, "gpt-6.1-sol": 922_000}
+# The `_meta` key the voice service says it with, on each command of a call whose server entry has `answer_window_tokens`
+ANSWER_TOKENS_META = "ai.harnessrouter/answer_tokens"
+
+
+def answer_tokens(params: dict) -> int | None:
+    """What the call's conversation has left for this command's answer, as the voice service says it with the command:
+    a whole number from 0 to the largest window, or None for anything else."""
+    meta = params.get("_meta")
+    v = meta.get(ANSWER_TOKENS_META) if isinstance(meta, dict) else None
+    return v if type(v) is int and 0 <= v <= max(WINDOWS.values()) else None
+
+
 def disabled(names: list | None) -> bool:
     """Whether the setup disables the tool: by its own name, the one the setup's tool list shows."""
     return TOOL in {str(t).strip() for t in names or []}
