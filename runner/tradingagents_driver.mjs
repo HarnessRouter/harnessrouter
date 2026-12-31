@@ -40,9 +40,13 @@ function nativeTools(providers, disabled = [], clock = () => new Date()) {
 
   const names = data.map(tool => tool.name);
   const catalog = builtinCatalog();
+  const missingAgents = [];
   const agents = blocked.has("run_agent") ? [] : catalog.agents.flatMap(agent => {
     const match = matchTools(agent.tools, names);
-    if (match.missing.length) return [];
+    if (match.missing.length) {
+      missingAgents.push(agent.name);
+      return [];
+    }
     return [{ ...agent, tools: match.tools, prompt: withSkills(agent, catalog.skills) }];
   });
 
@@ -51,6 +55,7 @@ function nativeTools(providers, disabled = [], clock = () => new Date()) {
     compute: computeTools().filter(tool => !blocked.has(tool.name)),
     agents,
     unavailable,
+    missingAgents,
     system: mainPrompt({ app: APP_NAME, missing: [...missing], keyAdds: false }),
   };
 }
@@ -83,11 +88,23 @@ function modelClient({ model, base, token }) {
       const tools = request.tools.map(({ name, description, inputSchema }) => ({
         type: "function", function: { name, description, parameters: inputSchema },
       }));
-      const completion = await client.chat.completions.create({
-        model, messages: messagesFor(request),
-        ...(tools.length && { tools, tool_choice: request.toolChoice ?? "auto" }),
-      }, { signal });
+      let completion;
+      try {
+        completion = await client.chat.completions.create({
+          model, messages: messagesFor(request),
+          ...(tools.length && { tools, tool_choice: request.toolChoice ?? "auto" }),
+        }, { signal });
+      } catch (error) {
+        const kind = error.code === "context_length_exceeded" ? "context"
+          : error.code === "content_filter" ? "content_filter" : "provider";
+        yield { type: "error", error: { kind, message: "Model request failed.", retryable: false } };
+        return;
+      }
       const { message, finish_reason: finish } = completion.choices[0];
+      if (message.refusal) {
+        yield { type: "finish", reason: "content-filter" };
+        return;
+      }
       if (message.content) yield { type: "text", text: message.content };
       if (message.tool_calls?.length) {
         for (const call of message.tool_calls) {
@@ -123,8 +140,11 @@ async function turn(read, signal) {
     polymarket: polymarketProvider(new PolymarketClient()),
   };
   if (job.tauricKey) providers.tauric = tauricProvider(new TauricClient({ apiKey: job.tauricKey }));
-  const { data, compute, agents, unavailable, system: prompt } = nativeTools(providers, job.disabled);
-  if (unavailable.length) send({ type: "unavailable", names: unavailable });
+  const { data, compute, agents, unavailable, missingAgents, system: prompt } = nativeTools(providers, job.disabled);
+  const missing = [];
+  if (unavailable.length) missing.push("Unavailable TradingAgents tools: " + unavailable.join(", "));
+  if (missingAgents.length) missing.push("Unavailable specialists: " + missingAgents.join(", "));
+  if (missing.length) send({ type: "notice", text: missing.join(". ") });
   const core = [...compute];
   if (!job.disabled.includes("evidence")) core.push(evidenceTool([...data, ...compute]));
   const rows = [];
@@ -133,7 +153,25 @@ async function turn(read, signal) {
   const id = randomUUID();
   const calendar = calendarContext(new Date());
   const usage = { inputTokens: 0, outputTokens: 0 };
-  function count(event) {
+  // The Python bridge already reports workspace and MCP calls.
+  const bridged = new Set(job.tools.map(tool => tool.name));
+  const active = new Map();
+  function emit(run, event) {
+    if (event.type === "notice") {
+      send({ type: "notice", text: event.text });
+    } else if (event.type === "tool.called" && !bridged.has(event.name)) {
+      const call = randomUUID();
+      active.set(run + ":" + event.call, call);
+      send({ type: "tool_use", id: call, name: event.name, input: event.args });
+    } else if (event.type === "tool.completed" || event.type === "tool.failed") {
+      const key = run + ":" + event.call;
+      const call = active.get(key);
+      if (!call) return;
+      active.delete(key);
+      const failed = event.type === "tool.failed";
+      send({ type: "tool_result", tool_use_id: call, is_error: failed,
+        content: failed ? "Tool call failed." : event.summary });
+    }
     if (event.type !== "model.step.completed") return;
     for (const part of [event.usage, event.setAside]) {
       if (!part) continue;
@@ -145,7 +183,7 @@ async function turn(read, signal) {
     session: job.session, turn: id, main: id, client, data, core, evidence, agents,
     skills: [], calendar, model: {}, limits: DEFAULT_LIMITS, clock: () => new Date(),
     spentTokens: () => usage.inputTokens + usage.outputTokens,
-    emit: (_run, _parent, event) => count(event),
+    emit: (run, _parent, event) => emit(run, event),
   });
   const registry = new ToolRegistry();
   let asked = false;
@@ -180,14 +218,16 @@ async function turn(read, signal) {
     job.instructions,
   ].filter(Boolean).join("\n\n");
   try {
-    const { status, answer, messages } = await runAgent({
-      name: "main", system, tools: registry.list().map(t => t.name), caps: DEFAULT_LIMITS.question,
+    const caps = { ...DEFAULT_LIMITS.question };
+    if (job.maxTurns > 0) caps.steps = job.maxTurns;
+    const { status, answer, messages, error } = await runAgent({
+      name: "main", system, tools: registry.list().map(t => t.name), caps, contextWindow: 200_000,
     }, job.prompt, {
-      registry, client, signal, emit: count,
+      registry, client, signal, emit: event => emit(id, event),
       evidence: (step, abort) => evidence.scope(id, id, step, abort),
     }, job.history);
     const { records } = restoreEvidence(rows, new Set([id]));
-    send({ type: "result", status, answer, usage, messages, records });
+    send({ type: "result", status, answer, usage, messages, records, errorKind: error?.kind });
   } finally {
     evidence.closeTurn(id);
     await runtime.close();

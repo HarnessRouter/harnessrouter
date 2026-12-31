@@ -20,7 +20,7 @@ _MAX_HISTORY = 16 * 1024 * 1024
 
 def build(provider, auth, model, prompt, cwd, env, *, relay, driver_cmd, resume_session_id=None,
           mcp_servers=None, tools_disabled=None, timeout_seconds=None, agent_doc="", skills=None,
-          input_requests=False, shell=None, autonomous=False):
+          input_requests=False, shell=None, autonomous=False, max_turns=None):
     from fastapi import HTTPException
 
     if (provider or "openai-api") not in PROVIDERS or not auth.api_key or not auth.base_url or not model:
@@ -38,7 +38,7 @@ def build(provider, auth, model, prompt, cwd, env, *, relay, driver_cmd, resume_
         "resume_session_id": resume_session_id or "", "timeout_seconds": timeout_seconds,
         "agent_doc": agent_doc or "", "skills": skills or [], "shell": shell or {},
         "input_requests": bool(input_requests) and not autonomous, "autonomous": bool(autonomous),
-        "tools_disabled": tools_disabled or [],
+        "tools_disabled": tools_disabled or [], "max_turns": max_turns,
         "mcp_servers": [_job_server(s) for s in mcp_servers or []
                         if isinstance(s, dict) and (s.get("url") or s.get("command"))],
     }

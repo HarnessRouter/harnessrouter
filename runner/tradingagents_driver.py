@@ -11,6 +11,7 @@ import signal
 import time
 import uuid
 from dataclasses import dataclass
+from urllib.parse import urlsplit
 
 import ask_user_mcp
 import tradingagents_backend as backend
@@ -93,9 +94,12 @@ async def _exchange(proc, tools, request, emit):
         if not line:
             raise RuntimeError("TradingAgents exited without a result")
         msg = json.loads(line)
-        if msg["type"] == "unavailable":
-            emit({"type": "system", "subtype": "notice",
-                  "text": "Unavailable TradingAgents tools: " + ", ".join(msg["names"])})
+        if msg["type"] == "notice":
+            emit({"type": "system", "subtype": "notice", "text": msg["text"]})
+            continue
+        if msg["type"] in ("tool_use", "tool_result"):
+            role = "assistant" if msg["type"] == "tool_use" else "user"
+            emit({"type": role, "message": {"content": [msg]}})
             continue
         if msg["type"] == "result":
             return msg
@@ -112,7 +116,27 @@ async def _exchange(proc, tools, request, emit):
         await _send(proc, reply)
 
 
-async def _stop(proc):
+def _node_env(relay_base):
+    env = {k: os.environ[k] for k in ("PATH", "SYSTEMROOT", "LANG") if k in os.environ}
+    for key in ("http_proxy", "https_proxy"):
+        value = os.environ.get(key) or os.environ.get(key.upper())
+        if value:
+            env[key.upper()] = value
+    if "HTTP_PROXY" in env or "HTTPS_PROXY" in env:
+        bypass = os.environ.get("no_proxy") or os.environ.get("NO_PROXY", "")
+        host = urlsplit(relay_base).hostname
+        env["NO_PROXY"] = ",".join(filter(None, (bypass, host, "localhost", "127.0.0.1", "[::1]")))
+        env["NODE_USE_ENV_PROXY"] = "1"
+    return env
+
+
+async def _stop(proc, *, abort=False):
+    if abort and os.name == "posix" and proc.returncode is None:
+        # Closing stdin alone cannot interrupt an in-flight model request.
+        try:
+            proc.terminate()
+        except ProcessLookupError:
+            pass
     proc.stdin.close()
     if proc.returncode is None:
         try:
@@ -147,16 +171,19 @@ async def run_turn(job, *, bundle, relay_base, relay_token, history=(), emit, re
         request = {"disabled": sorted(tools.disabled), "session": job.get("session_id") or uuid.uuid4().hex,
                    "evidence": {"next": len(prior) + 1, "records": prior},
                    "tauricKey": job.get("tauric_key"), "model": job["model"], "base": relay_base, "token": relay_token,
+                   "maxTurns": job.get("max_turns"),
                    "instructions": tools.skills["instructions"], "prompt": job["prompt"], "history": history,
                    "tools": [tool.describe() for tool in tools._specs.values()]}
         proc = await asyncio.create_subprocess_exec(
             node, str(pathlib.Path(bundle).resolve(strict=True)), cwd=cwd,
-            env={k: os.environ[k] for k in ("PATH", "SYSTEMROOT", "LANG") if k in os.environ},
+            env=_node_env(relay_base),
             stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, limit=16 * 1024 * 1024)
+        abort = True
         try:
             msg = await asyncio.wait_for(_exchange(proc, tools, request, emit), timeout=left())
+            abort = False
         finally:
-            await _stop(proc)
+            await _stop(proc, abort=abort)
     finally:
         vimax_tools.close_stdio()
 
@@ -173,9 +200,13 @@ async def run_turn(job, *, bundle, relay_base, relay_token, history=(), emit, re
     elif msg["status"] == "completed":
         out["subtype"] = "success"
     elif msg["status"] in ("capped", "cancelled"):
-        out.update(subtype="incomplete", reason=msg["status"])
+        out.update(subtype="incomplete", reason="max_steps" if msg["status"] == "capped" else "cancelled")
     else:
-        out.update(subtype="error", is_error=True, reason="provider_error", result="TradingAgents turn failed.")
+        detail = {
+            "content_filter": "The model declined to answer this request.",
+            "context": "The conversation exceeded the model's context window.",
+        }.get(msg.get("errorKind"), "The model provider could not complete the request.")
+        out.update(subtype="error", is_error=True, reason="provider_error", result=detail)
     return out, msg["messages"]
 
 
@@ -204,11 +235,12 @@ async def _turn(job, token):
         if os.name == "posix":
             loop.remove_signal_handler(signal.SIGTERM)
     reason = result.get("reason")
-    answered = result["subtype"] == "success" or reason == "capped"
+    answered = result["subtype"] == "success" or reason == "max_steps"
     if answered or reason == "input_required":
         backend.save_history(job["cwd"], sid, messages, records)
-    elif reason in ("cancelled", "timeout") and not history:
-        backend.save_history(job["cwd"], sid, [{"role": "user", "text": job["prompt"]}])
+    elif reason in ("cancelled", "timeout"):
+        pending = [*history, {"role": "user", "text": job["prompt"]}]
+        backend.save_history(job["cwd"], sid, pending, records)
     if answered and result["result"]:
         _emit({"type": "assistant", "message": {"content": [{"type": "text", "text": result["result"]}]}})
     return {**result, "session_id": sid}

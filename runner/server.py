@@ -21480,7 +21480,7 @@ def _kill_capped(proc: subprocess.Popen, rec: dict) -> None:
 _GENERIC_STEP_BUDGET = {"codex", "dsh", "pi", "omp", "qwen", "gemini", "cline",
                         "opencode", "mimo", "kilo", "qoder",
                         # ViMax's loop has a ceiling of its own (50 rounds of tool calls) and takes no budget
-                        "vimax", "tradingagents",
+                        "vimax",
                         # Dassi plans its own steps and takes no budget
                         "dassi"}
 
@@ -24990,7 +24990,7 @@ def _start_turn(req: TurnReq, identifier: str = "") -> dict:
                                          context=req.realtime_context)
         elif backend == "tradingagents":
             cmd = tradingagents_backend.build(
-                req.provider, auth, model, req.prompt, cwd, env,
+                req.provider, auth, model, req.prompt, cwd, env, max_turns=req.max_turns,
                 relay=lambda base, key: _hermes_relay_route(base, key, chat_cache=True),
                 driver_cmd=_driver_cmd, resume_session_id=req.resume_session_id,
                 mcp_servers=req.mcp_servers, tools_disabled=req.tools_disabled,

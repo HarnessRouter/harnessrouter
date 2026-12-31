@@ -138,11 +138,57 @@ def test_native_catalog_and_policy(endpoint, tmp_path):
     assert not names.intersection({"statements", "quote", "calc", "run_agent"})
 
 
+def test_node_fetch_uses_proxy_except_for_relay(endpoint, monkeypatch):
+    paths = []
+
+    def get(handler):
+        paths.append(handler.path)
+        handler.send_response(403 if handler.command == "CONNECT" else 204)
+        handler.end_headers()
+
+    monkeypatch.setattr(Endpoint, "do_GET", get, raising=False)
+    monkeypatch.setattr(Endpoint, "do_CONNECT", get, raising=False)
+    monkeypatch.setenv("https_proxy", endpoint.url)
+    monkeypatch.setenv("http_proxy", endpoint.url)
+    monkeypatch.setenv("no_proxy", "internal.invalid")
+    env = driver._node_env(endpoint.url)
+    assert "internal.invalid" in env["NO_PROXY"]
+    subprocess.run(["node", "-e", """
+        (async () => {
+          await fetch("https://market.invalid/quote").catch(() => {});
+          await fetch(process.argv[1] + "/relay");
+        })();
+    """, endpoint.url], env=env, check=True, timeout=10)
+    assert paths == ["market.invalid:443", "/relay"]
+
+
+@pytest.mark.parametrize("code,expected", [
+    ("context_length_exceeded", "context window"),
+    ("content_filter", "declined"),
+    ("bad_request", "provider"),
+])
+def test_provider_failure_is_safe(endpoint, tmp_path, monkeypatch, code, expected):
+    def reject(handler):
+        handler.send_response(400)
+        handler.send_header("Content-Type", "application/json")
+        handler.end_headers()
+        handler.wfile.write(json.dumps({"error": {"message": "sensitive details", "code": code}}).encode())
+
+    monkeypatch.setattr(Endpoint, "do_POST", reject)
+    events, _ = _launch(endpoint, tmp_path, "Research", "first")
+    assert events[-1]["is_error"] and expected in events[-1]["result"]
+    assert "sensitive details" not in json.dumps(events)
+
+
 def test_native_evidence_survives_resume(endpoint, tmp_path):
     endpoint.steps = [[("calc", {"expression": "17 * 3"})], "Computed."]
     first, _ = _launch(endpoint, tmp_path, "Calculate", "first")
     assert first[-1]["subtype"] == "success"
-    assert any("statements" in event.get("text", "") for event in first)
+    assert any("statements" in e.get("text", "") and "equity" in e["text"] for e in first)
+    use, result = [e["message"]["content"][0] for e in first if "message" in e][:2]
+    assert use["type"] == "tool_use" and use["name"] == "calc"
+    assert result["type"] == "tool_result" and result["tool_use_id"] == use["id"]
+    assert not result["is_error"]
     endpoint.steps = [[("evidence", {"id": "e1"})], "Recalled."]
     second, _ = _launch(endpoint, tmp_path, "Show the result", "second", first[-1]["session_id"])
     assert second[-1]["subtype"] == "success"
@@ -155,6 +201,11 @@ def test_question_stops_native_sibling(endpoint, tmp_path):
                        ("calc", {"expression": "17 * 3"})]]
     events, _ = _launch(endpoint, tmp_path, "Research", "first")
     assert events[-1]["reason"] == "input_required"
+    blocks = [e["message"]["content"][0] for e in events if "message" in e]
+    uses = [b for b in blocks if b["type"] == "tool_use"]
+    assert len(uses) == 2
+    calc = next(b for b in uses if b["name"] == "calc")
+    assert any(b.get("tool_use_id") == calc["id"] and b["is_error"] for b in blocks)
     _, records = driver.backend.load_session(tmp_path, events[0]["session_id"])
     assert not any(record["tool"] == "calc" for record in records)
 
@@ -196,15 +247,19 @@ def test_tool_calls_with_stop_finish(endpoint, tmp_path):
     assert result["result"] == "Done."
 
 
-def test_capped_answer_is_visible_and_resumable(endpoint, tmp_path, monkeypatch):
+@pytest.mark.parametrize("limit", [2, 31])
+def test_capped_answer_is_visible_and_resumable(endpoint, tmp_path, monkeypatch, limit):
     events = []
     monkeypatch.setattr(driver, "_emit", events.append)
     job = {"cwd": str(tmp_path), "model": "first", "prompt": "Research DEMO",
            "bundle": os.environ["HR_TRADINGAGENTS_BUNDLE"], "relay_base": endpoint.url + "/v1"}
-    endpoint.steps = [[("write_file", {"path": "notes.md", "content": str(i)})] for i in range(30)]
+    job["max_turns"] = limit
+    endpoint.steps = [[("write_file", {"path": "notes.md", "content": str(i)})] for i in range(limit)]
     endpoint.steps.append("Partial report.")
     result = asyncio.run(driver._turn(job, "placeholder"))
-    assert result["subtype"] == "incomplete" and result["reason"] == "capped"
+    assert result["subtype"] == "incomplete" and result["reason"] == "max_steps"
+    assert len(endpoint.requests) == limit + 1
+    assert any(e.get("subtype") == "notice" and "Unavailable" not in e["text"] for e in events)
     assert events[-1]["type"] == "assistant"
     assert events[-1]["message"]["content"] == [{"type": "text", "text": "Partial report."}]
     endpoint.steps = ["Done."]
@@ -215,7 +270,7 @@ def test_capped_answer_is_visible_and_resumable(endpoint, tmp_path, monkeypatch)
 
 
 @pytest.mark.parametrize("error,reason", [(asyncio.CancelledError, "cancelled"), (asyncio.TimeoutError, "timeout")])
-def test_interrupted_first_turn_is_resumable(tmp_path, monkeypatch, error, reason):
+def test_interrupted_turns_preserve_both_prompts(tmp_path, monkeypatch, error, reason):
     async def interrupt(*args, **kwargs):
         raise error()
 
@@ -228,7 +283,7 @@ def test_interrupted_first_turn_is_resumable(tmp_path, monkeypatch, error, reaso
     assert driver.backend.load_history(tmp_path, sid) == original
     job.update(prompt="Continue", resume_session_id=sid)
     asyncio.run(driver._turn(job, "placeholder"))
-    assert driver.backend.load_history(tmp_path, sid) == original
+    assert driver.backend.load_history(tmp_path, sid) == original + [{"role": "user", "text": "Continue"}]
 
 
 def test_session_omits_local_only_evidence_payload(tmp_path):
@@ -240,6 +295,18 @@ def test_session_omits_local_only_evidence_payload(tmp_path):
     assert driver.backend.load_session(tmp_path, "abc") == (
         messages, [{"id": "e1", "local_only": True, "preview": "Summary"}, shared])
     assert "payload" in local
+
+
+def test_abort_signals_the_driver_before_waiting(monkeypatch):
+    from unittest.mock import AsyncMock, Mock
+
+    proc = Mock(returncode=None)
+    proc.communicate = AsyncMock(side_effect=[asyncio.TimeoutError(), (b"", b"")])
+    monkeypatch.setattr(driver, "os", Mock(name="os"))
+    driver.os.name = "posix"
+    asyncio.run(driver._stop(proc, abort=True))
+    assert [call[0] for call in proc.mock_calls] == [
+        "terminate", "stdin.close", "communicate", "kill", "communicate"]
 
 
 def test_interrupted_save_keeps_previous_messages(tmp_path, monkeypatch):
@@ -349,7 +416,7 @@ def test_registered_driver_uses_the_turn_relay(endpoint, tmp_path):
 
     spec = rs.BACKENDS["tradingagents"]
     assert spec["normalize"] is rs._claude_passthrough
-    assert "tradingagents" in rs._ASK_BUILTIN and "tradingagents" in rs._GENERIC_STEP_BUDGET
+    assert "tradingagents" in rs._ASK_BUILTIN and "tradingagents" not in rs._GENERIC_STEP_BUDGET
     assert rs._compose_agent_doc(str(tmp_path), "tradingagents", "Instructions", []) == ""
     endpoint.steps = ["Done."]
     endpoint.expected_token = "connection-key"
