@@ -18362,7 +18362,10 @@ async def write_session_file(sid: str, path: str, body: WorkspaceWrite, request:
 
     if body.content_b64 is not None:
         try:
-            data = base64.b64decode(body.content_b64)
+            # Line breaks are taken out, as from an input_file's file_data (_b64_or_none). Anything else outside
+            # the alphabet is refused: left to itself the decoder passes over it, and what is written is not
+            # what was sent.
+            data = base64.b64decode("".join(body.content_b64.split()), validate=True)
         except Exception:  # noqa: BLE001
             raise uhp_error(400, "invalid_request", "content_b64 is not valid base64.") from None
     elif body.content is not None:
