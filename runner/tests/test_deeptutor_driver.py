@@ -1337,3 +1337,27 @@ def test_a_page_that_never_ends_is_let_go(monkeypatch):
     monkeypatch.setattr(dd, "PAGE_SECONDS", 0.05)
     res = asyncio.run(dd._web_tools()["web_fetch"].execute(url="https://example.org/"))
     assert not res.success and "did not finish" in res.content
+
+
+def test_the_real_reader_hands_back_a_whole_long_page_and_says_when_it_stopped(monkeypatch):
+    import httpx
+
+    page = "".join(f"{n:09d}\n" for n in range(12_000))
+    monkeypatch.setattr(dd.public_web, "client", lambda *_a, **k: httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda _r: httpx.Response(200, headers={"content-type": "text/plain"}, text=page))))
+    tool = dd._web_tools()["web_fetch"]
+    res = asyncio.run(tool.execute(url="https://example.org/", max_chars=119_000))
+    assert res.success and res.content.startswith(page[:119_000]) and res.metadata["truncated"] is True
+    end = asyncio.run(tool.execute(url="https://example.org/", start=119_000))
+    assert end.content == page[119_000:].strip() and end.metadata["truncated"] is False
+    page = "0123456789" * 500_000
+    last = asyncio.run(tool.execute(url="https://example.org/", start=4_190_000))
+    assert "end of what was fetched, not of the page" in last.content and last.metadata["truncated"] is True
+
+
+def test_a_command_sees_only_the_runners_names_it_has_a_use_for():
+    given = {n: "x" for n in ("HR_IMAGE_BASE_URL", "HR_IMAGE_MODEL", dd._KEY_ENV, dd._BASE_ENV, "HR_DRIVER_JOB", "HR_TURN_ID", "HR_RUNNER_BUILD",
+                              "HR_IMAGE_KEY", "HR_ADDED_LATER", "DEEPTUTOR_HOME", "HR_INPUT_INREQ_1", "HR_ENV_ROOT", "HR_ENV_MOUNT")}
+    seen = dd._exec_env({**given, "PATH": "/usr/bin", "STAMP_NONCE": "n", "MY_SECRET": "s"}, ["MY_SECRET"])
+    assert {n for n in seen if n.startswith(("HR_", "DEEPTUTOR"))} == {"HR_INPUT_INREQ_1", "HR_ENV_ROOT", "HR_ENV_MOUNT"}
+    assert seen["PATH"] and seen["STAMP_NONCE"] == "n" and "MY_SECRET" not in seen

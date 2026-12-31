@@ -40,6 +40,7 @@ DeepTutor (github.com/HKUDS/DeepTutor, Apache-2.0) is imported unmodified. This 
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import dataclasses
 from datetime import datetime, timezone
 import importlib.util
@@ -88,6 +89,8 @@ STOPPED_NOTE = "[This turn was stopped before it finished.]"
 _KEY_ENV = "HR_DEEPTUTOR_RELAY_KEY"
 _BASE_ENV = "HR_DEEPTUTOR_RELAY_BASE"
 _EXEC_WITHHOLD = (_KEY_ENV, _BASE_ENV, "HR_DRIVER_JOB", "HR_IMAGE_KEY", "HR_CALIBRATION_TOKEN")
+# HR_INPUT_*: a secret the person gave this turn for its commands. HR_ENV_*: where the setup's environment is installed.
+_EXEC_KEEPS = ("HR_INPUT_", "HR_ENV_")
 _EXEC_LANGUAGES = ("python", "c", "cpp", "shell")
 _MAX_SOURCE_CHARS = 256_000
 
@@ -524,11 +527,14 @@ def _iso_utc(ts: float) -> str:
 
 
 def _exec_env(environ: dict[str, str], withhold=()) -> dict[str, str]:
-    """Scrubbed environment for `exec` via realtime_shell: no relay, minted, or secret vars."""
-    drop = [*_EXEC_WITHHOLD, *(str(n) for n in (withhold or ()) if n)]
+    """Scrubbed environment for `exec` via realtime_shell: no relay, minted, or secret vars, and of this runner's own
+    names only the ones a command has a use for. What is not listed is left out, so a name added later is too."""
+    own = [n for n in environ if n.startswith(("HR_", "DEEPTUTOR_")) and not n.startswith(_EXEC_KEEPS)]
+    drop = [*_EXEC_WITHHOLD, *own, *(str(n) for n in (withhold or ()) if n)]
     return realtime_shell.env_for(environ, drop)
 
 
+_PAGE_CUT: contextvars.ContextVar[list[bool]] = contextvars.ContextVar("page_cut")
 # One page, however slowly it is sent: the library limits each read and the size, not the whole.
 PAGE_SECONDS = 60.0
 
@@ -537,6 +543,7 @@ def _web_tools() -> dict[str, Any]:
     """DeepTutor's web_fetch and web_search on fixed settings. Its own read theirs from DEEPTUTOR_HOME, which lies in the
     task's folder, where the task's commands can write."""
     import deeptutor.services.search as search
+    import deeptutor.tools.web_fetch as page_reader
     from deeptutor.core.tool_protocol import ToolDefinition, ToolParameter, ToolResult
     from deeptutor.tools.builtin import WebFetchTool, WebSearchTool
     from deeptutor.tools.web_fetch import DEFAULT_MAX_CHARS, MAX_RESPONSE_BYTES as WHOLE_PAGE, fetch_url_as_markdown
@@ -544,6 +551,30 @@ def _web_tools() -> dict[str, Any]:
     # DuckDuckGo needs no key and no address of its own. Nothing else is tried after it. check() holds these names.
     search.search_fallback_candidates = lambda requested, catalog=None: []
     search._credentials_for = lambda *_a, **_k: ("", "")
+
+    # The library stops at WHOLE_PAGE bytes without saying so. The reader's own count tells the end of a page from that.
+    read_whole = page_reader._bounded_read
+
+    async def counted_read(response, limit: int) -> str:
+        seen = 0
+
+        class _Counted:
+            headers = response.headers
+
+            async def aiter_bytes(self):
+                nonlocal seen
+                async for chunk in response.aiter_bytes():
+                    seen += len(chunk)
+                    yield chunk
+
+        text = await read_whole(_Counted(), limit)
+        if seen >= limit:
+            _PAGE_CUT.get([]).append(True)
+        return text
+
+    if not getattr(read_whole, "counts", False):
+        counted_read.counts = True
+        page_reader._bounded_read = counted_read
 
     class _WebFetch(WebFetchTool):
         def get_definition(self) -> ToolDefinition:
@@ -559,6 +590,8 @@ def _web_tools() -> dict[str, Any]:
             top = _int_opt(kwargs.get("max_chars"), minimum=1, default=DEFAULT_MAX_CHARS)
             start = _int_opt(kwargs.get("start"), minimum=0, default=0)
             # public_web decides about every address at the moment of the connection, redirects included.
+            cut: list[bool] = []
+            _PAGE_CUT.set(cut)
             try:
                 async with asyncio.timeout(PAGE_SECONDS):
                     got = await fetch_url_as_markdown(
@@ -574,10 +607,12 @@ def _web_tools() -> dict[str, Any]:
             part, end = got.markdown[start:start + top], min(start + top, size)
             if end < size:
                 part += f"\n\n[Characters {start} to {end} of {size}. The page goes on: call web_fetch again with start={end} to read on.]"
+            elif cut:
+                part += f"\n\n[This is the end of what was fetched, not of the page: it is longer than {WHOLE_PAGE // (1024 * 1024)} MB.]"
             return ToolResult(
                 content=part,
                 sources=[{"type": "web", "url": got.url, "title": got.title}],
-                metadata={"url": got.url, "title": got.title, "char_count": len(part), "truncated": end < size},
+                metadata={"url": got.url, "title": got.title, "char_count": len(part), "truncated": end < size or bool(cut)},
             )
 
     class _WebSearch(WebSearchTool):
