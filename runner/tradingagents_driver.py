@@ -167,15 +167,19 @@ async def run_turn(job, *, bundle, relay_base, relay_token, history=(), emit, re
             emit({"type": "system", "subtype": "skills_unavailable", "skills": tools.skills["skills_unavailable"]})
         for item in tools.skills["tools_unavailable"]:
             emit({"type": "system", "subtype": "notice", "tools_unavailable": [item], "text": item["reason"]})
+        if job.get("data_key_plain"):
+            emit({"type": "system", "subtype": "notice",
+                  "text": "TAURIC_API_KEY was not used. Set it as a secret in the environment to turn on its data tools."})
         prior = records or []
         request = {"disabled": sorted(tools.disabled), "session": job.get("session_id") or uuid.uuid4().hex,
                    "evidence": {"next": len(prior) + 1, "records": prior},
-                   "tauricKey": job.get("tauric_key"), "model": job["model"], "base": relay_base, "token": relay_token,
+                   "dataBase": job.get("data_base") or "", "model": job["model"], "base": relay_base, "token": relay_token,
                    "maxTurns": job.get("max_turns"),
                    "instructions": tools.skills["instructions"], "prompt": job["prompt"], "history": history,
                    "tools": [tool.describe() for tool in tools._specs.values()]}
         proc = await asyncio.create_subprocess_exec(
-            node, str(pathlib.Path(bundle).resolve(strict=True)), cwd=cwd,
+            # a command of the agent's runs as the same user: a signal must not open Node's debugger to it
+            node, "--disable-sigusr1", str(pathlib.Path(bundle).resolve(strict=True)), cwd=cwd,
             env=_node_env(relay_base),
             stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, limit=16 * 1024 * 1024)
         abort = True
@@ -249,9 +253,6 @@ async def _turn(job, token):
 def main():
     try:
         job = json.loads(os.environ.pop("HR_DRIVER_JOB"))
-        key = os.environ.pop("TAURIC_API_KEY", "")
-        if "TAURIC_API_KEY" in job.get("shell", {}).get("withhold", []):
-            job["tauric_key"] = key.strip()
         token = os.environ.pop("HR_TRADINGAGENTS_TOKEN")
         result = asyncio.run(_turn(job, token))
     except Exception as exc:

@@ -7,6 +7,7 @@ import pathlib
 import re
 import sys
 import tempfile
+from urllib.parse import unquote
 
 from vimax_backend import _job_server
 
@@ -16,11 +17,28 @@ BUNDLE = os.environ.get("HR_TRADINGAGENTS_BUNDLE", "/data/agent-tools/tradingage
 DRIVER = str(pathlib.Path(__file__).with_name("tradingagents_driver.py"))
 _SESSION = re.compile(r"[A-Za-z0-9_-]{1,80}")
 _MAX_HISTORY = 16 * 1024 * 1024
+# The market data service a person can add a key for. The key stays in the runner: the driver and its Node process
+# run as the same user as the agent's commands.
+DATA_KEY = "TAURIC_API_KEY"
+DATA_BASE = "https://api.tauric.ai"
+_SEGMENT = re.compile(r"[A-Za-z0-9._~:!$&'()*+,;=@%-]+")
+
+
+def data_request(method, path):
+    """The requests the data client makes: reads, and one POST that reads many quotes."""
+    first, *parts = path.split("/")
+    if first or len(parts) < 2 or parts[0] != "v1":
+        return False
+    for part in parts:
+        plain = unquote(part)
+        if not _SEGMENT.fullmatch(part) or plain in (".", "..") or "/" in plain or "\\" in plain:
+            return False
+    return method == "GET" or (method == "POST" and path == "/v1/quotes")
 
 
 def build(provider, auth, model, prompt, cwd, env, *, relay, driver_cmd, resume_session_id=None,
           mcp_servers=None, tools_disabled=None, timeout_seconds=None, agent_doc="", skills=None,
-          input_requests=False, shell=None, autonomous=False, max_turns=None):
+          input_requests=False, shell=None, autonomous=False, max_turns=None, data_relay=None):
     from fastapi import HTTPException
 
     if (provider or "openai-api") not in PROVIDERS or not auth.api_key or not auth.base_url or not model:
@@ -33,7 +51,11 @@ def build(provider, auth, model, prompt, cwd, env, *, relay, driver_cmd, resume_
     base, token = relay(auth.base_url, auth.api_key)
     # The runner locates this turn's usage and served model by the placeholder in env.
     env["HR_TRADINGAGENTS_TOKEN"] = token
+    data_key = (env.pop(DATA_KEY, "") or "").strip()
+    secret = DATA_KEY in ((shell or {}).get("withhold") or [])
     job = {
+        "data_base": data_relay(DATA_BASE, data_key, data_request) if data_key and secret else "",
+        "data_key_plain": bool(data_key) and not secret,
         "cwd": str(cwd), "model": model, "prompt": prompt, "bundle": BUNDLE, "relay_base": base,
         "resume_session_id": resume_session_id or "", "timeout_seconds": timeout_seconds,
         "agent_doc": agent_doc or "", "skills": skills or [], "shell": shell or {},

@@ -52,6 +52,16 @@ class Endpoint(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
+    def do_GET(self):
+        self.server.data.append((self.path, self.headers.get("Authorization")))
+        if self.path == "/v1/away":
+            self.send_response(302)
+            self.send_header("Location", "http://localhost:1/elsewhere")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        self.send_error(404)
+
     def do_POST(self):
         data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         if self.path == "/mcp":
@@ -75,6 +85,8 @@ class Endpoint(BaseHTTPRequestHandler):
         elif self.path == "/v1/chat/completions" and self.headers.get("Authorization") == (
                 "Bearer " + getattr(self.server, "expected_token", "placeholder")):
             self.server.requests.append(data)
+            if self.server.during:
+                self.server.during()
             if not self.server.steps:
                 self.send_error(400)
                 return
@@ -90,6 +102,7 @@ class Endpoint(BaseHTTPRequestHandler):
                                  if "tool_calls" in message else "stop"}],
                     "usage": {"prompt_tokens": 7, "completion_tokens": 2, "total_tokens": 9}}
         else:
+            self.server.data.append((self.path, self.headers.get("Authorization")))
             self.send_error(404)
             return
         raw = json.dumps(body).encode()
@@ -106,7 +119,7 @@ def endpoint():
     if not bundle:
         pytest.skip("Set HR_TRADINGAGENTS_BUNDLE to the built driver")
     with HTTPServer(("127.0.0.1", 0), Endpoint) as server:
-        server.calls, server.requests, server.steps = [], [], []
+        server.calls, server.requests, server.steps, server.data, server.during = [], [], [], [], None
         server.url = f"http://127.0.0.1:{server.server_port}"
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
@@ -246,18 +259,110 @@ def test_question_stops_native_sibling(endpoint, tmp_path):
     assert not any(record["tool"] == "calc" for record in records)
 
 
+DATA_KEY = "fixture-only-data-key"
+
+
+def _data_relay(base, key, allowed):
+    import server as rs
+    return rs._api_through_relay(base, key, allowed)
+
+
 @pytest.mark.parametrize("secret", [False, True])
-def test_tauric_requires_secret_reference(endpoint, tmp_path, monkeypatch, secret):
-    key = "fixture-only-data-key"
-    monkeypatch.setenv("TAURIC_API_KEY", key)
+def test_tauric_requires_secret_reference(endpoint, tmp_path, secret):
     endpoint.steps = ["Ready."]
-    events, _ = _launch(endpoint, tmp_path, "Research", "first",
-                        shell={"withhold": ["TAURIC_API_KEY"] if secret else []})
+    events, env = _launch(endpoint, tmp_path, "Research", "first", data_relay=_data_relay, extra={"TAURIC_API_KEY": DATA_KEY},
+                          shell={"withhold": ["TAURIC_API_KEY"] if secret else []})
     names = {tool["function"]["name"] for tool in endpoint.requests[0]["tools"]}
     assert ("statements" in names) == secret
     assert ("run_agent" in names) == secret
-    assert key not in json.dumps([events, endpoint.requests])
-    assert key not in driver.backend.history_path(tmp_path, events[0]["session_id"]).read_text()
+    # neither the driver's environment nor its job has the key, in either case
+    assert DATA_KEY not in json.dumps([env, events, endpoint.requests])
+    assert DATA_KEY not in driver.backend.history_path(tmp_path, events[0]["session_id"]).read_text()
+    assert any("Set it as a secret" in e.get("text", "") for e in events) == (not secret)
+
+
+def test_the_data_key_is_added_by_the_runner_and_never_reaches_node(endpoint, tmp_path, monkeypatch):
+    monkeypatch.setattr(driver.backend, "DATA_BASE", endpoint.url)
+    sent = []
+    real = driver._send
+
+    async def send(proc, message):
+        sent.append(message)
+        await real(proc, message)
+
+    monkeypatch.setattr(driver, "_send", send)
+    base = _data_relay(endpoint.url, DATA_KEY, driver.backend.data_request)
+    endpoint.steps = [[("quote", {"symbols": ["GOOGL"]})], "Done."]
+    result, _ = turn(endpoint, tmp_path, "Quote GOOGL", data_base=base, model="first")
+    assert result["subtype"] == "success"
+    asked = [row for row in endpoint.data if "GOOGL" in row[0] or row[0] == "/v1/quotes"]
+    assert asked, (endpoint.data, [t["function"]["name"] for t in endpoint.requests[0]["tools"]])
+    assert {auth for _, auth in asked} == {f"Bearer {DATA_KEY}"}
+    assert sent and DATA_KEY not in json.dumps([sent, endpoint.requests])
+
+
+def test_the_data_relay_takes_only_the_clients_own_requests(endpoint):
+    import urllib.error
+    import urllib.request
+
+    import server as rs
+
+    held = []
+    mark = rs._TURN_ROUTE_TOKENS.set(held)
+    try:
+        base = _data_relay(endpoint.url, DATA_KEY, driver.backend.data_request)
+    finally:
+        rs._TURN_ROUTE_TOKENS.reset(mark)
+
+    def ask(path, method="GET"):
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        try:
+            with opener.open(urllib.request.Request(base + path, method=method), timeout=5) as resp:
+                return resp.status
+        except urllib.error.HTTPError as exc:
+            return exc.code
+
+    ask("/v1/series?query=cpi")
+    assert endpoint.data == [("/v1/series?query=cpi", f"Bearer {DATA_KEY}")]
+    for path, method in (("/v2/account", "GET"), ("/v1/../v2/account", "GET"), ("/v1/%2e%2e/account", "GET"),
+                         ("/v1/a%2f..%2fb", "GET"), ("/v1//account", "GET"), ("/v1/series", "DELETE"),
+                         ("/v1/series", "POST"), ("/mcp", "GET"), ("", "GET")):
+        assert ask(path, method) == 404, (path, method)
+    assert ask("/v1/away") == 502                    # a redirect to another host is not followed
+    assert len(endpoint.data) == 2 and len(held) == 1
+    rs._relay_forget(held)
+    assert ask("/v1/series") == 401
+
+
+@pytest.mark.skipif(os.name != "posix", reason="a POSIX signal")
+def test_a_signal_does_not_open_nodes_debugger(endpoint, tmp_path, monkeypatch):
+    import signal
+    import socket
+    import time
+
+    started = []
+    real = asyncio.create_subprocess_exec
+
+    async def start(*args, **kwargs):
+        proc = await real(*args, **kwargs)
+        started.append(proc)
+        return proc
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", start)
+    opened = []
+
+    def while_the_model_answers():
+        os.kill(started[0].pid, signal.SIGUSR1)
+        time.sleep(1)
+        with socket.socket() as probe:
+            opened.append(probe.connect_ex(("127.0.0.1", 9229)) == 0)
+
+    with socket.socket() as probe:
+        assert probe.connect_ex(("127.0.0.1", 9229)) != 0, "another program holds the debugger's port"
+    endpoint.during = while_the_model_answers
+    endpoint.steps = ["Done."]
+    result, _ = turn(endpoint, tmp_path, "Research")
+    assert result["subtype"] == "success" and opened == [False]
 
 
 def test_native_specialist_uses_relay(endpoint, tmp_path):
@@ -379,7 +484,7 @@ def test_rejects_invalid_jobs_before_creating_a_route(tmp_path, monkeypatch):
         assert error.value.status_code == status
 
 
-def _launch(endpoint, cwd, prompt, model, sid=None, *, relay=None, driver_cmd=None, shell=None):
+def _launch(endpoint, cwd, prompt, model, sid=None, *, relay=None, driver_cmd=None, shell=None, data_relay=None, extra=None):
     from types import SimpleNamespace
 
     import tradingagents_backend as backend
@@ -388,12 +493,12 @@ def _launch(endpoint, cwd, prompt, model, sid=None, *, relay=None, driver_cmd=No
         env["HR_DRIVER_JOB"] = json.dumps(job)
         return [python, script]
 
-    env = {}
+    env = dict(extra or {})
     auth = SimpleNamespace(api_key="connection-key", base_url=endpoint.url + "/v1")
     cmd = backend.build(
         "openai-api", auth, model, prompt, str(cwd), env, driver_cmd=driver_cmd or command,
         relay=relay or (lambda base, key: (base, "placeholder")), resume_session_id=sid,
-        input_requests=True, agent_doc="Use the supplied data.", timeout_seconds=15, shell=shell,
+        input_requests=True, agent_doc="Use the supplied data.", timeout_seconds=15, shell=shell, data_relay=data_relay,
         mcp_servers=[{"name": "market", "url": endpoint.url + "/mcp", "disabledTools": ["disabled"],
                       "headers": {"Authorization": "private-header"}}])
     assert cmd == [sys.executable, backend.DRIVER]

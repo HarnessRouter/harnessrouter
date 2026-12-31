@@ -148,7 +148,8 @@ async function turn(read, signal) {
     yahoo: yahooProvider(),
     polymarket: polymarketProvider(new PolymarketClient()),
   };
-  if (job.tauricKey) providers.tauric = tauricProvider(new TauricClient({ apiKey: job.tauricKey }));
+  // The runner's relay holds the person's key and adds it on the way out.
+  if (job.dataBase) providers.tauric = tauricProvider(new TauricClient({ apiKey: "relay", baseUrl: job.dataBase }));
   const { data, compute, agents, unavailable, missingAgents, system: prompt } = nativeTools(providers, job.disabled);
   const missing = [];
   if (unavailable.length) missing.push("Unavailable TradingAgents tools: " + unavailable.join(", "));

@@ -7166,6 +7166,26 @@ def _mcp_session_token(session: tuple[str, str], name: str, url: str) -> str:
     return "hr-mcp-" + hmac.new(key, msg, hashlib.sha256).hexdigest()[:32]
 
 
+def _mcp_relay_up() -> int:
+    """The relay's port, started on first use. The caller holds its lock."""
+    if _MCP_RELAY["server"] is None:
+        srv = _QuietHTTPServer(("127.0.0.1", 0), _McpRelayHandler)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        _MCP_RELAY["server"], _MCP_RELAY["port"] = srv, srv.server_address[1]
+    return _MCP_RELAY["port"]
+
+
+def _api_through_relay(base: str, key: str, allowed) -> str:
+    """One read API as a driver will see it: a relay address and no credential, for as long as the turn lasts.
+    `allowed(method, path)` says which of its requests pass; the key goes to `base`'s own host and nowhere else."""
+    with _MCP_RELAY["lock"]:
+        port = _mcp_relay_up()
+        tok = "hr-mcp-" + uuid.uuid4().hex
+        _MCP_RELAY["routes"][tok] = {"url": base.rstrip("/"), "headers": {"Authorization": f"Bearer {key}"},
+                                     "endpoints": {}, "media": False, "api": allowed}
+    return f"http://127.0.0.1:{port}/{tok}"
+
+
 def _mcp_through_relay(servers: list[dict] | None, stable_for: tuple[str, str] | None = None) -> list[dict]:
     """Every remote server, as the session will see it: a relay address and no credential. Runs before
     any writer or bridge reads the list, so all of them get this without knowing about it. A stdio
@@ -7183,10 +7203,7 @@ def _mcp_through_relay(servers: list[dict] | None, stable_for: tuple[str, str] |
             print(f"[mcp] '{s.get('name')}': not an http or https server, left out of this turn", flush=True)
             continue
         with _MCP_RELAY["lock"]:
-            if _MCP_RELAY["server"] is None:
-                srv = _QuietHTTPServer(("127.0.0.1", 0), _McpRelayHandler)
-                threading.Thread(target=srv.serve_forever, daemon=True).start()
-                _MCP_RELAY["server"], _MCP_RELAY["port"] = srv, srv.server_address[1]
+            _mcp_relay_up()
             tok = (_mcp_session_token(stable_for, str(s.get("name") or ""), url) if stable_for
                    else "hr-mcp-" + uuid.uuid4().hex)
             _MCP_RELAY["routes"][tok] = {"url": url, "headers": _mcp_headers(s), "endpoints": {},
@@ -7378,7 +7395,13 @@ class _McpRelayHandler(http.server.BaseHTTPRequestHandler):
             self._refuse(401, "unknown relay token")
             return
         tail = m.group(2) or ""
-        if tail in ("/mcp", "/sse"):
+        if route.get("api"):
+            if not route["api"](self.command, tail):
+                self._refuse(404, "this address is not part of this server")
+                return
+            query = urllib.parse.urlsplit(self.path).query
+            target = route["url"] + tail + (f"?{query}" if query else "")
+        elif tail in ("/mcp", "/sse"):
             target = route["url"]
         elif tail.startswith("/x/") and tail[3:] in route["endpoints"]:
             target = route["endpoints"][tail[3:]]
@@ -25014,6 +25037,7 @@ def _start_turn(req: TurnReq, identifier: str = "") -> dict:
             cmd = tradingagents_backend.build(
                 req.provider, auth, model, req.prompt, cwd, env, max_turns=req.max_turns,
                 relay=lambda base, key: _hermes_relay_route(base, key, chat_cache=True),
+                data_relay=_api_through_relay,
                 driver_cmd=_driver_cmd, resume_session_id=req.resume_session_id,
                 mcp_servers=req.mcp_servers, tools_disabled=req.tools_disabled,
                 timeout_seconds=_turn_cap(req.timeout_seconds),
