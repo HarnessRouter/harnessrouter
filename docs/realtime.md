@@ -420,8 +420,10 @@ call is never sent those values. The setup's plain variables stay.
 (60 when it names none) and never past the turn's own end; a call's at most 25 (20 when it names
 none), and a call that offers the tool gives the harness a 30-second tool timeout, so a command ends
 and says so before the harness stops waiting. Both streams come back whole, as they came, up to
-what one answer carries (24,000 characters of output together, so that one answer never fills a call's
-conversation). A command that prints more still runs to its end. Its answer has the beginning and a
+what one answer carries: 24,000 characters of output together, counted as the conversation has them, and
+never more than the conversation has left, so that one answer never fills a call (at least 2,000, so the
+exit code and the last error are always there). What is left is known for `gpt-realtime-2.1`,
+`gemini-3.8-live` and a GPT-Live agent whose brain is `gpt-6.1-sol`. A command that prints more still runs to its end. Its answer has the beginning and a
 larger part of the end, where errors and results stand, and between them, where the gap is, how many
 bytes are not there (`bytes_not_carried` has the numbers too) and how to read them: send the output to
 a file in the workspace and read the file in pieces. A long stdout never takes stderr's place, nor the

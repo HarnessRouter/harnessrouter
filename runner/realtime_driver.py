@@ -786,7 +786,8 @@ async def _run(job: dict, emit, connect=None, started: float | None = None) -> d
     executor = realtime_shell.ShellTools(ask, cwd=str(cwd), env=dict(os.environ), offered=shell_on,
                                          why=(str(shell.get("why") or "") or realtime_shell.NO_SANDBOX) if shell else "",
                                          disabled=harness.disabled_tools, left=time_left,
-                                         withhold=[str(n) for n in (shell or {}).get("withhold") or []])
+                                         withhold=[str(n) for n in (shell or {}).get("withhold") or []],
+                                         window=realtime_shell.WINDOWS.get(model, 0))
     if executor.offered:
         undumpable()
     max_step = int(job["max_turns"]) if job.get("max_turns") else None

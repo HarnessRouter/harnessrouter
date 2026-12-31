@@ -86,6 +86,8 @@ import httpx
 from fastapi import HTTPException
 from pydantic import BaseModel
 
+import call_shell
+
 # ── settings ─────────────────────────────────────────────────────────────────────────────────────
 # Voice calls are served unless the operator turns them off (HR_REALTIME=0): what a call needs besides is a connection
 # saved on the Integrations page, and the console says which one is missing.
@@ -2275,6 +2277,11 @@ class Service:
                 while str(srv.get("name") or "") in taken:
                     srv["name"], n = f"{base_name}-{n}", n + 1
                 ours.append(srv)
+            # run_command is told what the conversation has left for its answer, in the window of the model that reads
+            # it: a GPT-Live call's brain, else the voice's own. No server of the setup's is told
+            window = call_shell.WINDOWS.get(brain_of(hv) if live_call else model)
+            if shell.get("server") and window:
+                ours[-1]["answer_window_tokens"] = window
             servers = [*ours, *servers]
             brain = None
             if live_call:

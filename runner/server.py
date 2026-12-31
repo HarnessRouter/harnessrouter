@@ -73,6 +73,7 @@ import socket
 import sqlite3
 import subprocess
 import tempfile
+import typing
 import hmac
 import pwd
 import stat
@@ -24097,6 +24098,9 @@ class ExecReq(BaseModel):
     # the setup's environment, {id, slug, entry}, as a turn names it (TurnReq.environment): the command runs with the
     # layer a turn's agent gets (environments.resolve + apply_env), or is refused when it has nothing built
     environment: dict | None = None
+    # what the call's conversation has left for the answer, in tokens (realtime_shell.answer_tokens); anything else is
+    # as if it were not said, never a refusal
+    answer_tokens: typing.Any = None
 
 
 @app.get("/exec")
@@ -24180,7 +24184,8 @@ def _exec_run(req: ExecReq, ident: str, command: str, seconds: float) -> dict:
     try:
         result = realtime_shell.run(command, cwd=cwd, env=env, timeout_s=seconds,
                                     wrap=lambda argv: _in_session(argv, cwd, env),
-                                    hide=_turn_secrets(req.env or {}, req.env_secret))
+                                    hide=_turn_secrets(req.env or {}, req.env_secret),
+                                    tokens=realtime_shell.answer_tokens(req.answer_tokens))
     except (OSError, RuntimeError) as e:
         raise HTTPException(500, f"the command could not be started ({type(e).__name__})") from None
     return {"text": realtime_shell.text(result, seconds), "exit_code": result["exit_code"],

@@ -1864,6 +1864,24 @@ def test_a_call_offers_run_command_from_a_server_of_its_own_that_runs_it_in_the_
     assert len([r for r in w.runner if r[1] == "/hydrate"]) == 1 and "skills" not in _execs(w)[1][3]
 
 
+def test_a_command_is_told_what_the_call_has_left_and_no_other_server_is(w):
+    w.create()
+    servers = w.rth.body()["harness"]["mcp_servers"]
+    assert [s.get("answer_window_tokens") for s in servers] == [gw.call_shell.WINDOWS[rp.MODEL], None]
+    cred, key = _shell_cred(w), gw.call_shell.ANSWER_TOKENS_META
+
+    def sent(meta):
+        n = len(_execs(w))
+        assert _shell_ask(cred, "tools/call", {"name": "run_command", "arguments": {"command": "ls"},
+                                               **({} if meta is None else {"_meta": meta})})["result"]["isError"] is False
+        return _execs(w)[n][3].get("answer_tokens")
+    most = max(gw.call_shell.WINDOWS.values())
+    assert [sent({key: v}) for v in (0, 5000, most)] == [0, 5000, most]
+    # anything else is as if it were not said, and the command runs all the same
+    assert [sent(m) for m in (None, {}, [], {key: -1}, {key: True}, {key: "5000"}, {key: 5000.0},
+                              {key: most + 1})] == [None] * 8
+
+
 def test_the_files_a_calls_commands_wrote_are_kept_as_the_tasks_when_it_ends(w):
     out = w.create()
     sid = out["session_id"]

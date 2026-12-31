@@ -96,7 +96,7 @@ def ran(monkeypatch):
     """Every command the shell was asked to run, in place of running it."""
     seen = []
 
-    def run(command, *, cwd, env, timeout_s, stop=None, hide=()):
+    def run(command, *, cwd, env, timeout_s, stop=None, hide=(), tokens=None):
         seen.append({"command": command, "cwd": cwd, "env": dict(env), "timeout_s": timeout_s})
         return {"exit_code": 0, "duration_ms": 3, "stdout": "ok\n", "stderr": "", "timed_out": False, "stopped": False, "cut": {}}
 
