@@ -1730,9 +1730,9 @@ The console can create harnesses, read every task transcript, and run an agent w
 provider key.
 
 > [!WARNING]
-> **Change the password before anyone else can reach the instance.** The defaults are printed
-> right here, which makes them a placeholder, not a secret; the container warns on every start
-> while the default is still in place. `HR_AUTH_DISABLED=1` switches sign-in off.
+> **Set your own password before anyone else can reach the instance.** A fresh instance makes a
+> random one at its first start, and the log says where to read it. `HR_AUTH_DISABLED=1` switches
+> sign-in off.
 > With sign-in off, anyone who can reach this port has full control, including tasks running on this
 > instance: they can run tasks and place voice calls on your keys.
 
