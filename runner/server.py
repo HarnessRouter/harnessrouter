@@ -24179,13 +24179,10 @@ def _exec_run(req: ExecReq, ident: str, command: str, seconds: float) -> dict:
     env = realtime_shell.scrub(env, withhold=req.env_secret or [])
     try:
         result = realtime_shell.run(command, cwd=cwd, env=env, timeout_s=seconds,
-                                    wrap=lambda argv: _in_session(argv, cwd, env))
+                                    wrap=lambda argv: _in_session(argv, cwd, env),
+                                    hide=_turn_secrets(req.env or {}, req.env_secret))
     except (OSError, RuntimeError) as e:
         raise HTTPException(500, f"the command could not be started ({type(e).__name__})") from None
-    secrets = _turn_secrets(req.env or {}, req.env_secret)
-    for k in ("stdout", "stderr"):
-        for sec in secrets:
-            result[k] = result[k].replace(sec, "[redacted]")
     return {"text": realtime_shell.text(result, seconds), "exit_code": result["exit_code"],
             "duration_ms": result["duration_ms"], "timed_out": result["timed_out"]}
 

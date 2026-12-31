@@ -135,34 +135,143 @@ def test_a_stop_ends_the_command_at_once(tmp_path):
     assert r["stopped"] is True and r["timed_out"] is False and time.monotonic() - started < 5
 
 
-def test_output_is_whole_with_no_head_or_tail_cut(tmp_path):
-    r = run("seq 1 30000; printf 'warn %s\\n' $(seq 1 2000) >&2", tmp_path)
-    assert r["stdout"] == "".join(f"{i}\n" for i in range(1, 30001))
-    assert r["stderr"] == "".join(f"warn {i}\n" for i in range(1, 2001))
-    assert r["cut"] == {} and "bytes cut" not in r["stdout"]
+def _numbers(last: int, word: str = "") -> str:
+    return "".join(f"{word}{i}\n" for i in range(1, last + 1))
+
+
+def _parts(stream: str, gone: int) -> tuple[str, str]:
+    """What stands before and after the one sentence that says `gone` bytes are missing."""
+    said = sh.NOT_HERE.format(n=gone, most=sh.ANSWER_CHARS)
+    assert stream.count(said) == 1 and stream.count("bytes of the output are not here") == 1
+    begin, end = stream.split(said)
+    return begin, end
+
+
+def test_output_one_answer_carries_is_whole(tmp_path):
+    r = run("seq 1 3000; printf 'warn %s\\n' $(seq 1 500) >&2; printf 'tab\\there \\303\\244 \\377'", tmp_path)
+    assert r["stdout"] == _numbers(3000) + "tab\there \u00e4 \ufffd" and r["stderr"] == _numbers(500, "warn ")
+    assert r["cut"] == {}
     doc = json.loads(sh.text(r))
-    assert doc["stdout"] == r["stdout"] and "output_note" not in doc and "bytes_not_carried" not in doc
+    assert doc["stdout"] == r["stdout"] and doc["stderr"] == r["stderr"] and "bytes_not_carried" not in doc
 
 
-def test_output_past_one_answer_is_said_with_its_count_and_how_to_read_it_all(tmp_path):
-    r = run("seq 1 200000", tmp_path)
-    total = sum(len(f"{i}\n") for i in range(1, 200001))
-    kept = r["stdout"]
-    assert kept.startswith("1\n2\n3\n") and "bytes cut" not in kept
-    assert "".join(f"{i}\n" for i in range(1, 200001)).startswith(kept)          # what it carries is as it came
-    assert r["cut"] == {"stdout": total - len(kept.encode())}
+def test_a_long_output_is_its_beginning_and_a_larger_end_with_what_is_missing_said_between(tmp_path):
+    r = run("seq 1 200000; echo 'Error: the last line'", tmp_path)
+    whole = _numbers(200000) + "Error: the last line\n"
+    begin, end = _parts(r["stdout"], r["cut"]["stdout"])
+    assert len(whole) > 1_000_000 and whole.startswith(begin) and whole.endswith(end) and end.endswith("Error: the last line\n")
+    assert len(begin) + r["cut"]["stdout"] + len(end) == len(whole)          # the count is exact
+    assert len(end) > 1.9 * len(begin) > 0
     answer = sh.text(r)
-    doc = json.loads(answer)
-    assert len(answer) <= 256_000 and doc["bytes_not_carried"] == {"stdout": total - len(kept.encode())}
-    assert f"{total - len(kept.encode()):,} bytes more than one answer carries" in doc["output_note"]
-    assert "out.txt" in doc["output_note"] and "stdout" in doc["output_note"]
-    # the two streams share one answer: what stderr prints after stdout filled it is counted, not dropped unsaid
-    r = run("seq 1 200000; echo late >&2", tmp_path)
-    assert r["cut"]["stderr"] == len("late\n") and r["stderr"] == ""
-    assert "stdout" in json.loads(sh.text(r))["output_note"] and "stderr 5" in json.loads(sh.text(r))["output_note"]
-    # a command that prints without end costs one answer, until its time
+    assert sh.ANSWER_CHARS - 10 < len(answer) < sh.ANSWER_CHARS + 600        # full, with the sentence and the other fields
+    assert json.loads(answer)["bytes_not_carried"] == r["cut"]
+    assert "out.txt" in r["stdout"] and "head -c" in r["stdout"]
+
+
+@pytest.mark.parametrize("first", ["stdout", "stderr"])
+def test_one_long_stream_never_pushes_the_other_out(tmp_path, first):
+    a, b = (">&1", ">&2") if first == "stdout" else (">&2", ">&1")
+    other = {"stdout": "stderr", "stderr": "stdout"}[first]
+    r = run(f"seq 1 200000 {a}; seq 1 1000 {b}", tmp_path)
+    assert r[other] == _numbers(1000) and list(r["cut"]) == [first]
+    begin, end = _parts(r[first], r["cut"][first])
+    assert len(json.dumps(begin + end + r[other])) - 2 == sh.ANSWER_CHARS     # the room one does not need is the other's
+    r = run("seq 1 200000; seq 1 200000 >&2; echo 'Error: it broke' >&2", tmp_path)       # both long: half each
+    for k in ("stdout", "stderr"):
+        assert len(json.dumps("".join(_parts(r[k], r["cut"][k])))) - 2 == sh.ANSWER_CHARS // 2
+    assert r["stderr"].endswith("200000\nError: it broke\n")
+
+
+@pytest.mark.parametrize("piece", ["\u00e4", "\u4e2d\u6587", "\U0001f600", "a\u4e2d\U0001f600\"\\\n\x01"],
+                         ids=["two-bytes", "chinese", "four-bytes", "mixed"])
+@pytest.mark.parametrize("step", [7, 4096, 65536])
+def test_no_character_is_split(piece, step):
+    data = ("x" + piece * 60_000).encode()
+    kept = sh._Kept()
+    for i in range(0, len(data), step):
+        kept.add(data[i:i + step])
+    out, gone = kept.text(sh.ANSWER_CHARS)
+    begin, end = _parts(out, gone)
+    assert "\ufffd" not in out and data.startswith(begin.encode()) and data.endswith(end.encode())
+    assert len(begin.encode()) + gone + len(end.encode()) == len(data)
+    size = len(json.dumps(begin + end, ensure_ascii=False)) - 2
+    assert sh.ANSWER_CHARS - 12 <= size <= sh.ANSWER_CHARS
+
+
+@pytest.mark.parametrize("more", [0, 1])
+def test_the_last_character_that_fits_and_the_first_that_does_not(more):
+    kept = sh._Kept()
+    kept.add(b"x" * (sh.ANSWER_CHARS + more))
+    out, gone = kept.text(sh.ANSWER_CHARS)
+    assert gone == more and (("not here" in out) == bool(more))
+
+
+def test_bytes_that_are_no_characters_are_counted_as_they_are():
+    kept = sh._Kept()
+    kept.add(b"\xff" * 100_000)
+    out, gone = kept.text(sh.ANSWER_CHARS)
+    begin, end = _parts(out, gone)
+    assert gone == 100_000 - sh.ANSWER_CHARS and set(begin + end) == {"\ufffd"}
+
+
+def test_a_command_that_prints_without_end_costs_a_fixed_amount(tmp_path):
     r = run("yes", tmp_path, timeout_s=1)
-    assert r["timed_out"] and len(json.dumps(r["stdout"])) <= sh.ANSWER_CHARS + 2 and r["cut"]["stdout"] > 0
+    assert r["timed_out"] and len(sh.text(r)) < sh.ANSWER_CHARS + 600 and r["cut"]["stdout"] > 0
+    kept = sh._Kept()
+    for _ in range(400):
+        kept.add(b"y\n" * 32768)
+        assert len(kept.head) <= sh.STREAM_BYTES and len(kept.tail) <= 2 * sh.STREAM_BYTES
+    assert kept.total == 400 * 65536
+
+
+SECRET = "Zq7-kR2v\u4e2d9xLw\"Tn4"
+
+
+def _no_part_of(secret: str, shown: str, least: int = 4) -> bool:
+    return not any(secret[i:i + least] in shown for i in range(len(secret) - least + 1))
+
+
+@pytest.mark.parametrize("shift", range(0, 24, 3))
+@pytest.mark.parametrize("edge", ["beginning", "end"])
+def test_a_hidden_value_across_the_edge_of_the_gap_leaves_no_part_of_itself(edge, shift):
+    head = int(sh.ANSWER_CHARS * sh.HEAD_SHARE)
+    at = head - shift if edge == "beginning" else 200_000 - (sh.ANSWER_CHARS - head) - len(SECRET) + shift
+    text = "." * at + SECRET + "." * (200_000 - at - len(SECRET))
+    kept = sh._Kept([SECRET])
+    kept.add(text.encode())
+    out, gone = kept.text(sh.ANSWER_CHARS)
+    begin, end = _parts(out, gone)
+    assert _no_part_of(SECRET, out) and set((begin + end).replace(sh.HIDDEN, "")) == {"."}
+    assert len(json.dumps(begin + end)) - 2 <= sh.ANSWER_CHARS
+    shown = begin.count(".") + end.count(".") + (begin + end).count(sh.HIDDEN) * len(SECRET.encode())
+    assert shown + gone == len(text.encode())                 # what is missing is counted as it was printed
+
+
+@pytest.mark.parametrize("pad", range(0, 21, 4))
+def test_hidden_values_that_bring_the_cut_to_the_kept_bytes_own_edge_leave_no_part_either(pad):
+    """Long values shown as one short word each: the answer reaches as far as what is kept, where one is seen only in part."""
+    secret = SECRET + "k7Q" * 300
+    kept = sh._Kept([secret])
+    kept.add(("." * pad + secret * 400 + "." * pad).encode())
+    out, gone = kept.text(sh.ANSWER_CHARS)
+    begin, end = _parts(out, gone)
+    assert _no_part_of(secret, begin + end) and begin.count(sh.HIDDEN) > 50 and end.count(sh.HIDDEN) > 50
+    assert gone == 2 * pad + 400 * len(secret.encode()) - (begin + end).count(".") - (
+        begin + end).count(sh.HIDDEN) * len(secret.encode())
+
+
+def test_a_short_output_with_a_hidden_value_is_whole_but_for_it(tmp_path):
+    r = run("printf 'a abcdefgh-1 b abcdefgh c\\n'", tmp_path, hide=["abcdefgh", "abcdefgh-1"])
+    assert r["stdout"] == "a [redacted] b [redacted] c\n" and r["cut"] == {}
+
+
+def test_a_typed_turns_command_shows_no_withheld_value(tmp_path):
+    env = {"PATH": os.environ["PATH"], "THE_REF": "ref-value-123", "SHORT": "yes", "HR_INPUT_CODE": "482913"}
+    (tmp_path / "f").write_text("ref-value-123 yes 482913")
+    tools = sh.ShellTools(types.SimpleNamespace(tools={}), cwd=str(tmp_path), env=env, offered=True,
+                          withhold=["THE_REF", "SHORT", "HR_INPUT_CODE"])
+    got = asyncio.run(tools.call(sh.TOOL, {"command": "cat f"}))
+    assert json.loads(got["output"])["stdout"] == "[redacted] yes [redacted]"
 
 
 def test_a_command_the_session_cannot_start_raises_for_the_caller_to_say(tmp_path):
