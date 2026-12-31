@@ -1733,8 +1733,11 @@ provider key.
 > **Set your own password before anyone else can reach the instance.** A fresh instance makes a
 > random one at its first start, and the log says where to read it. `HR_AUTH_DISABLED=1` switches
 > sign-in off.
-> With sign-in off, anyone who can reach this port has full control, including tasks running on this
-> instance: they can run tasks and place voice calls on your keys.
+> With sign-in off, anyone who can reach this port has full control: they can run tasks and place voice
+> calls on your keys. The console then answers at `localhost`, at an IP address, and at the names you
+> list in `HR_CONSOLE_HOSTS` (comma separated), for example behind a proxy. A task
+> that calls the console inside the container needs an API key; one that can reach it from outside, at a
+> published address or through your proxy, has the same control as anyone there.
 
 For TLS, keep the console on loopback and put a terminating proxy in front. With Caddy that is
 one file and a real certificate, automatically:

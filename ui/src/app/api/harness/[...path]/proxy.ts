@@ -19,6 +19,7 @@ import type { NextRequest } from 'next/server';
 import { Agent } from 'undici';
 import { LOCAL_MEMBER, LOCAL_ORG, SELF_HOSTED } from '@/lib/edition';
 import { AUTH_DISABLED, SESSION_COOKIE } from '@/lib/selfhost-auth';
+import { consoleOpenTo } from '@/lib/selfhost-open';
 import { refusal } from '@/lib/selfhost-access';
 import { signedIn, untilSignOut } from '@/lib/selfhost-session';
 import { relayContentSecurityPolicy } from '@/lib/public-artifact-response';
@@ -105,7 +106,7 @@ async function proxy(req: NextRequest, ctx: { params: Promise<{ path: string[] }
   // _key_principal is the judge: an invalid key gets the gateway's own 401.
   const cookie = req.cookies.get(SESSION_COOKIE)?.value;
   const session = SELF_HOSTED && !AUTH_DISABLED ? await signedIn(cookie) : 'no';
-  const selfhostTrusted = SELF_HOSTED && (AUTH_DISABLED || session === 'yes');
+  const selfhostTrusted = SELF_HOSTED && (AUTH_DISABLED ? consoleOpenTo(req) === 'yes' : session === 'yes');
   if (INTERNAL_KEY && (SELF_HOSTED ? selfhostTrusted : auth)) {
     headers['x-harness-internal'] = INTERNAL_KEY;
   }
@@ -131,7 +132,7 @@ async function proxy(req: NextRequest, ctx: { params: Promise<{ path: string[] }
     const lk = k.toLowerCase();
     if (HOP.has(lk) || lk.startsWith('sec-') || lk.startsWith('x-forwarded') ||
         lk.startsWith('x-vercel') || lk.startsWith('x-real-ip') || lk in headers || headers[lk]) return;
-    if (lk === 'x-harness-internal') return;   // never let a browser spoof the trust key
+    if (lk === 'x-harness-internal' || lk === 'x-hr-peer') return;   // never let a browser spoof the trust key
     headers[lk] = v;
   });
 

@@ -194,6 +194,7 @@ COPY runner/  /app/runner/
 COPY --from=prompt-argv /src/prompt_argv.so /app/runner/prompt_argv.so
 COPY docker/entrypoint.sh /app/entrypoint.sh
 COPY docker/starting.py /app/starting.py
+COPY docker/console-peer.cjs /app/console-peer.cjs
 COPY docker/dassi-policy.json /app/dassi-policy.json
 # The hash-locked dependency trees the first-boot installer fills vibe's, fast-agent's and dcode's
 # venvs from (pip --require-hashes): part of this reviewed image, never fetched at boot.

@@ -36,7 +36,7 @@ type Params = { harness: string; sid: string; fpath: string[] };
 const FILE: Params = { harness: 'chrn_1', sid: 'hsess_1', fpath: ['out', 'hello world.pptx'] };
 function call(GET: (req: never, ctx: never) => Promise<Response>, cookie = '', headers: Record<string, string> = {}, params: Params = FILE) {
   const req = {
-    headers: new Headers({ ...headers, cookie }),
+    method: 'GET', headers: new Headers({ host: 'localhost:3000', ...headers, cookie }),
     cookies: { get: (n: string) => { const m = cookie.match(new RegExp(`(?:^|; )${n}=([^;]*)`)); return m ? { value: decodeURIComponent(m[1]) } : undefined; } },
   };
   return GET(req as never, { params: Promise.resolve(params) } as never);
@@ -65,6 +65,18 @@ test('a self-hosted box with its sign-in switched off reads as its member, as /a
   mockEdition.authDisabled = true;
   await call(route().GET);
   expect(sent[0].url).toBe(SIGNED_IN);
+});
+
+test('with the sign-in switched off a task reads what is public, and nothing of ours is attached', async () => {
+  mockEdition.authDisabled = true;
+  process.env.HR_PEER_WORD = 'w0rd';
+  try {
+    for (const peer of ['w0rd:inside', 'outside']) {
+      sent = [];
+      await call(route().GET, '', { 'x-hr-peer': peer });
+      expect(sent).toEqual([{ url: PUBLIC, headers: {} }]);
+    }
+  } finally { delete process.env.HR_PEER_WORD; }
 });
 
 test('no sign-in, or one that does not verify: the public read, with nothing of ours attached', async () => {
