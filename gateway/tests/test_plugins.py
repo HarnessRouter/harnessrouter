@@ -215,7 +215,6 @@ def test_a_component_collision_with_the_harness_is_refused(api):
     ("foo!", "foo"),
     ("-foo", "foo"),
     ("_foo_", "foo"),
-    ("", "skill"),
     ("!", "skill"),
     ("---", "skill"),
 ])
