@@ -25288,40 +25288,39 @@ async def _browser_plug_call(rid, hid: str, sid: str, org: str, workspace: str, 
 
     if not browser_plane.configured():
         return await refused("not configured", "The browser service is not set up on this deployment. Tell the person.")
-    try:
-        rec = await browser_plane.registry.get(sid)
-    except Exception as e:  # noqa: BLE001
-        await _plug_call_record(hid, sid, org, workspace, plug, tool, spec["risk"], started, "error",
-                                f"registry: {type(e).__name__}: {e}", secrets=_browser_secrets())
-        return _jsonrpc_result(rid, _tool_text("The browser service could not be reached. Try again.", True))
-    s = None
-    if rec is None:
-        async with _browser_open_lock(sid):
-            rec = await browser_plane.registry.get(sid)     # the call that waited finds the browser the first one opened
-            if rec is None:
-                # The first call opens the browser: the estimate is written on the row for the record
-                # (a self-hosted instance keeps no task cost cap; the vendor's own credit is the ceiling).
-                estimate = browser_plane.session_estimate_usd()
-                try:
-                    s = await browser_plane.open_session(sid, hid, org, workspace, allow, deny, estimate)
-                except browser_plane.BrowserRefused as e:
-                    return await refused(e.code, str(e))
-                except Exception as e:  # noqa: BLE001
-                    await _plug_call_record(hid, sid, org, workspace, plug, tool, spec["risk"], started, "error",
-                                            f"open: {type(e).__name__}: {e}", secrets=_browser_secrets())
-                    return _jsonrpc_result(rid, _tool_text(f"The browser could not be started ({type(e).__name__}). Try again.", True))
-                if s.opened:
-                    await _plug_call_record(hid, sid, org, workspace, plug, "open", "session", started, "ok",
-                                            detail={"estimate_usd": estimate, "session_minutes": browser_plane.SESSION_CAP_MIN,
-                                                    "vendor": browser_plane.VENDOR, "vendor_session": s.vendor_id})
-                    _browser_notice(sid, "opened", hid=hid, org=org, vendor=browser_plane.VENDOR)
-    if s is None:
+    # The registry record is visible before the local CDP connection is ready. Serialize
+    # attachment too, so parallel calls share the same page and action lock on this replica.
+    async with _browser_open_lock(sid):
         try:
-            s = await browser_plane.attach(rec)             # this process's attachment to the recorded browser
+            rec = await browser_plane.registry.get(sid)
         except Exception as e:  # noqa: BLE001
             await _plug_call_record(hid, sid, org, workspace, plug, tool, spec["risk"], started, "error",
-                                    f"attach: {type(e).__name__}: {e}", secrets=_browser_secrets(rec))
-            return _jsonrpc_result(rid, _tool_text(f"The browser could not be reached ({type(e).__name__}). Try again.", True))
+                                    f"registry: {type(e).__name__}: {e}", secrets=_browser_secrets())
+            return _jsonrpc_result(rid, _tool_text("The browser service could not be reached. Try again.", True))
+        if rec is None:
+            # The first call opens the browser: the estimate is written on the row for the record
+            # (a self-hosted instance keeps no task cost cap; the vendor's own credit is the ceiling).
+            estimate = browser_plane.session_estimate_usd()
+            try:
+                s = await browser_plane.open_session(sid, hid, org, workspace, allow, deny, estimate)
+            except browser_plane.BrowserRefused as e:
+                return await refused(e.code, str(e))
+            except Exception as e:  # noqa: BLE001
+                await _plug_call_record(hid, sid, org, workspace, plug, tool, spec["risk"], started, "error",
+                                        f"open: {type(e).__name__}: {e}", secrets=_browser_secrets())
+                return _jsonrpc_result(rid, _tool_text(f"The browser could not be started ({type(e).__name__}). Try again.", True))
+            if s.opened:
+                await _plug_call_record(hid, sid, org, workspace, plug, "open", "session", started, "ok",
+                                        detail={"estimate_usd": estimate, "session_minutes": browser_plane.SESSION_CAP_MIN,
+                                                "vendor": browser_plane.VENDOR, "vendor_session": s.vendor_id})
+                _browser_notice(sid, "opened", hid=hid, org=org, vendor=browser_plane.VENDOR)
+        else:
+            try:
+                s = await browser_plane.attach(rec)             # this process's attachment to the recorded browser
+            except Exception as e:  # noqa: BLE001
+                await _plug_call_record(hid, sid, org, workspace, plug, tool, spec["risk"], started, "error",
+                                        f"attach: {type(e).__name__}: {e}", secrets=_browser_secrets(rec))
+                return _jsonrpc_result(rid, _tool_text(f"The browser could not be reached ({type(e).__name__}). Try again.", True))
     if (s.allow, s.deny) != (allow, deny):
         s.allow, s.deny, s.host_cache = list(allow), list(deny), {}      # the workspace changed its lists
         await browser_plane.registry.bump(sid, allow=list(allow), deny=list(deny))
