@@ -10,10 +10,16 @@ spec = importlib.util.spec_from_file_location("cl", os.path.join(here, "check-li
 cl = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(cl)
 
-for ok in ("MIT", "ISC", "Apache-2.0", "BSD-3-Clause", "(MIT OR Apache-2.0)", "MIT AND ISC", "MPL-2.0 OR Apache-2.0", "MIT-CMU", "Zlib"):
+for ok in ("MIT", "ISC", "Apache-2.0", "BSD-3-Clause", "(MIT OR Apache-2.0)", "MIT AND ISC", "MPL-2.0 OR Apache-2.0", "MIT-CMU", "Zlib",
+           "The Unlicense (Unlicense)", "MIT AND Apache-2.0 OR GPL-3.0", "(MIT AND GPL-3.0) OR Apache-2.0",
+           "MIT AND (GPL-3.0 OR Apache-2.0)", "MIT OR (GPL-3.0 AND Apache-2.0)", "(MIT OR GPL-3.0) AND (MIT OR AGPL-3.0)",
+           "((MIT))", "MIT; GPL-3.0", "MIT; GPL-3.0 AND AGPL-3.0"):
     assert cl.permissive(ok), ok
 for no in ("", "GPL-3.0", "AGPL-3.0-only", "LGPL-3.0-or-later", "SSPL-1.0", "BUSL-1.1", "Elastic-2.0", "UNLICENSED", "MPL-2.0",
-           "SEE LICENSE IN LICENSE", "Apache-2.0 AND LGPL-3.0-or-later AND MIT", "MIT AND GPL-2.0", "None"):
+           "SEE LICENSE IN LICENSE", "Apache-2.0 AND LGPL-3.0-or-later AND MIT", "MIT AND GPL-2.0", "None",
+           "(MIT OR GPL-3.0) AND GPL-3.0", "(MIT OR Apache-2.0) AND GPL-3.0-only", "GPL-3.0 AND (GPL-3.0 OR MIT)",
+           "((MIT OR GPL-3.0) AND (Apache-2.0 OR MIT)) AND GPL-3.0", "MIT OR (GPL-3.0", "(MIT OR GPL-3.0",
+           "MIT AND GPL-3.0)", "MIT OR", "MIT AND", "OR MIT", "AND MIT", "()", "(MIT) (Apache-2.0)", "MIT or GPL-3.0"):
     assert not cl.permissive(no), no
 
 with tempfile.TemporaryDirectory() as d:

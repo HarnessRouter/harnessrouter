@@ -333,6 +333,9 @@ def _jsonable(v):
         return str(v)
     if isinstance(v, (bytes, bytearray, memoryview)):
         return f"<{len(bytes(v))} bytes>"
+    if isinstance(v, list):
+        # A Postgres array, nested when it has more than one dimension: a list, each value by the rules above.
+        return [_jsonable(x) for x in v]
     return str(v)
 
 

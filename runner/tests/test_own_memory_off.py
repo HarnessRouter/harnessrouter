@@ -74,6 +74,11 @@ def started(tmp_path, monkeypatch):
         return ["true"]
     monkeypatch.setattr(server, "_build_cheetahclaws", cheetah)
 
+    def deeptutor(*a, **k):
+        got["tools_disabled"] = list(k.get("tools_disabled") or [])
+        return ["true"]
+    monkeypatch.setattr(server.deeptutor_backend, "build", deeptutor)
+
     def start(backend: str, servers: list[dict], tools_disabled=None, provider="openai-api"):
         got.clear()
         ws = tmp_path / f"ws-{backend}-{len(servers)}"
@@ -102,6 +107,15 @@ def test_a_cheetahclaws_turn_with_platform_memory_withholds_its_memory_tools(sta
     assert CHEETAH_MEMORY <= set(server.CHEETAHCLAWS_TOOLS), "each is a tool the CLI was measured offering"
     got, _ = started("cheetahclaws", [], tools_disabled=["Bash"])
     assert got["tools_disabled"] == ["Bash"]
+
+
+def test_a_deeptutor_turn_with_platform_memory_withholds_its_memory_tools(started):
+    got, _ = started("deeptutor", [GATEWAY_MEMORIES], tools_disabled=["web_fetch"])
+    assert got["tools_disabled"][0] == "web_fetch"
+    assert {"read_memory", "write_memory"} <= set(got["tools_disabled"])
+    assert {"read_memory", "write_memory"} <= set(server.deeptutor_backend.ALL_DEEPTUTOR_TOOLS)
+    got, _ = started("deeptutor", [], tools_disabled=["web_fetch"])
+    assert got["tools_disabled"] == ["web_fetch"]
 
 
 def test_a_base_whose_memory_is_already_off_or_absent_is_left_as_it_was():

@@ -376,6 +376,9 @@ backend_bin() {
     tradingagents) echo "$TOOLS/tradingagents/driver.cjs" ;;
     # dassi is an extension on the volume and a Chromium in the container: the link is there when both are.
     dassi) echo "$TOOLS/dassi/chromium" ;;
+    # deeptutor has no standalone binary: the turn process is runner/deeptutor_driver.py, importing
+    # DeepTutor from its own locked venv (install_deeptutor).
+    deeptutor) echo "$TOOLS/deeptutor-venv/bin/python" ;;
     mimo)   echo "$TOOLS/bin/mimo" ;;
     jcode)  echo "$TOOLS/bin/jcode" ;;
     opensquilla) echo "$TOOLS/opensquilla-venv/bin/opensquilla" ;;
@@ -595,7 +598,7 @@ install_now() {
 # can gain no privilege (--no-new-privs: no setuid program in the image changes its uid back).
 INSTALL_UID_BASE=19000
 # A new base goes at the END, so no base's uid moves; a base that is gone leaves `-` in its place.
-INSTALL_UID_ORDER=" claude codex hermes pi dsh opencode kilo qwen gemini cline omp goose kimi minimax grok aider openhands agentzero systemone cheetahclaws mimo jcode opensquilla nanobot zeroclaw qoder vibe docker-agent fast-agent dcode - realtime zcode jiuwenswarm fx vimax dassi tradingagents "
+INSTALL_UID_ORDER=" claude codex hermes pi dsh opencode kilo qwen gemini cline omp goose kimi minimax grok aider openhands agentzero systemone cheetahclaws mimo jcode opensquilla nanobot zeroclaw qoder vibe docker-agent fast-agent dcode - realtime zcode jiuwenswarm fx vimax dassi deeptutor tradingagents "
 IU_UID=""; IU_HOME=""
 declare -A IU_HELD=()
 # Every directory the current install has filled, held or given back (a base can fill more than one:
@@ -1388,6 +1391,28 @@ have = version("vimax")
 if have != sys.argv[1]:
     sys.exit(f"vimax reports {have}, wanted {sys.argv[1]}")
 ' "$VIMAX_PIN" || { rm -rf "$TOOLS/vimax-venv"; return 1; }
+}
+
+# DeepTutor (github.com/HKUDS/DeepTutor, Apache-2.0): an interactive tutoring and study agent.
+# The deeptutor base runs one turn per process via runner/deeptutor_driver.py, driving DeepTutor's
+# AgentLoopHost over HarnessRouter's runner/round_loop.py scheduler without modifying DeepTutor.
+# OPT-IN: add `deeptutor` to HR_BACKENDS to install it. Its own locked venv keeps its dependencies
+# isolated from the runner and omits pyte (LGPLv3, optionally imported only for claude_models).
+DEEPTUTOR_PIN="${HR_DEEPTUTOR_VERSION:-1.8.0}"; DEEPTUTOR_PIN="${DEEPTUTOR_PIN#v}"
+DEEPTUTOR_SPEC="${HR_DEEPTUTOR_SPEC:-deeptutor==${DEEPTUTOR_PIN}}"
+DEEPTUTOR_REQS=("$DEEPTUTOR_SPEC")
+install_deeptutor() {
+  install_pinned_venv deeptutor "${HR_DEEPTUTOR_BASE_PYTHON:-python3}" "$TOOLS/deeptutor-venv" "" "${DEEPTUTOR_REQS[@]}" \
+    || { rm -rf "$TOOLS/deeptutor-venv"; return 1; }
+  iu "$TOOLS/deeptutor-venv/bin/python" /app/runner/deeptutor_driver.py --check >/dev/null \
+    || { rm -rf "$TOOLS/deeptutor-venv"; return 1; }
+  iu "$TOOLS/deeptutor-venv/bin/python" -I -c '
+import sys
+from importlib.metadata import version
+have = version("deeptutor")
+if have != sys.argv[1]:
+    sys.exit(f"deeptutor reports {have}, wanted {sys.argv[1]}")
+' "$DEEPTUTOR_PIN" || { rm -rf "$TOOLS/deeptutor-venv"; return 1; }
 }
 
 # Agent Zero, MIT (agent0ai/agent-zero), pinned to v2.13 — a FRAMEWORK, not a CLI.
@@ -2737,6 +2762,10 @@ install_backends() {
     echo "[harnessrouter] installing ViMax $VIMAX_PIN (MIT)…"
     install_base vimax "ViMax" install_vimax || true
   fi
+  if wanted deeptutor && ! current deeptutor "$(pinned_ident deeptutor "${DEEPTUTOR_REQS[@]}")"; then
+    echo "[harnessrouter] installing DeepTutor $DEEPTUTOR_PIN (Apache-2.0)…"
+    install_base deeptutor "DeepTutor" install_deeptutor || true
+  fi
   # The volume may hold the extension while this container has no Chromium yet: that comes first, or the link leads nowhere.
   if wanted dassi && [ -f "$STAMPS/dassi" ]; then dassi_browser || true; fi
   if wanted dassi && ! current dassi "$(ident "$DASSI_PIN" "$DASSI_SHA")"; then
@@ -2878,6 +2907,7 @@ install_backends() {
   [ -x "$TOOLS/realtime-venv/bin/python" ] && export HR_REALTIME_PYTHON="$TOOLS/realtime-venv/bin/python"
   [ -x "$(backend_bin tradingagents)" ] && export HR_TRADINGAGENTS_BUNDLE="$(backend_bin tradingagents)"
   [ -x "$TOOLS/vimax-venv/bin/python" ] && export HR_VIMAX_PYTHON="$TOOLS/vimax-venv/bin/python"
+  [ -x "$TOOLS/deeptutor-venv/bin/python" ] && export HR_DEEPTUTOR_PYTHON="$TOOLS/deeptutor-venv/bin/python"
   [ -x "$TOOLS/nanobot-venv/bin/python" ] && export HR_NANOBOT_PYTHON="$TOOLS/nanobot-venv/bin/python"
   [ -x "$TOOLS/vibe-venv/bin/vibe" ] && export HR_VIBE_BIN="$TOOLS/vibe-venv/bin/vibe"
   [ -x "$(backend_bin zeroclaw)" ] && export HR_ZEROCLAW_BIN="$(backend_bin zeroclaw)"

@@ -40,6 +40,8 @@ DEFAULTS = {
     "fx": "claude-sonnet-5.5",
     # Dassi, opt-in (2026-12-28): the same chat-completions default
     "dassi": "claude-sonnet-5.5",
+    # DeepTutor, opt-in: the same chat-completions default
+    "deeptutor": "claude-sonnet-5.5",
 }
 
 

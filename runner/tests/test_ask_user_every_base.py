@@ -19,7 +19,7 @@ import yaml
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 import server  # noqa: E402
 
-BUILTIN = {"realtime", "vimax", "tradingagents"}
+BUILTIN = {"realtime", "vimax", "deeptutor", "tradingagents"}
 SERVED = sorted(set(server.BACKENDS) - set(server._CANNOT_ASK) - BUILTIN)
 AUTONOMOUS = server._AUTONOMOUS_LINE
 
