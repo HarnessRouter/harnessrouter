@@ -6,6 +6,7 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { AUTH_DISABLED, SELF_HOSTED, SESSION_COOKIE, TRY_AGAIN, type SignedIn } from '@/lib/selfhost-auth';
 import { SIGNED_IN_PATH } from '@/lib/selfhost-gate';
+import { NOT_OPEN, consoleOpenTo } from '@/lib/selfhost-open';
 import { relayContentSecurityPolicy } from '@/lib/public-artifact-response';
 
 // Static assets shipped IN the image: brand marks, icons, fonts. They are public by
@@ -77,11 +78,15 @@ function isMediaInput(method: string, path: string): boolean {
 export async function refusal(req: NextRequest, signedIn: (cookie: string | undefined) => Promise<SignedIn>): Promise<NextResponse | null> {
   const { pathname, search } = req.nextUrl;
   // Hosted has its own login; this gate exists only for the self-hosted image.
-  if (!SELF_HOSTED || AUTH_DISABLED) return null;
+  if (!SELF_HOSTED) return null;
 
   if (isPublic(pathname)) return null;
   if (isMediaInput(req.method, pathname)) return null;
   if (isApiKeyCall(req, pathname)) return null;
+  if (AUTH_DISABLED) {
+    const open = consoleOpenTo(req);
+    return open === 'yes' ? null : say(pathname, 403, NOT_OPEN[open]);
+  }
   const state = await signedIn(req.cookies.get(SESSION_COOKIE)?.value);
   if (state === 'yes') return null;
   if (state === 'unknown') return tryAgain(pathname);
@@ -103,11 +108,14 @@ export async function refusal(req: NextRequest, signedIn: (cookie: string | unde
 }
 
 /** The sign-in could not be checked just now. The cookie stays, so the same request works once it can be. */
-function tryAgain(path: string): NextResponse {
-  const headers = { 'cache-control': 'no-store', 'retry-after': '5',
+const tryAgain = (path: string) => say(path, 503, TRY_AGAIN, { 'retry-after': '5' });
+
+/** One of our own sentences: as JSON to a call, as a small page to a person. */
+function say(path: string, status: number, words: string, more: Record<string, string> = {}): NextResponse {
+  const headers = { 'cache-control': 'no-store', ...more,
     'x-content-type-options': 'nosniff',   // these two as on every answer of the relays, which next.config.ts leaves out
     'content-security-policy': relayContentSecurityPolicy(null, 'application/json') };
-  if (path.startsWith('/api/')) return NextResponse.json({ detail: TRY_AGAIN }, { status: 503, headers });
-  return new NextResponse(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><meta name="color-scheme" content="light dark"><title>HarnessRouter</title><p style="font:16px system-ui;text-align:center;margin:20vh 24px">${TRY_AGAIN}</p>`,
-    { status: 503, headers: { ...headers, 'content-type': 'text/html; charset=utf-8' } });
+  if (path.startsWith('/api/')) return NextResponse.json({ detail: words }, { status, headers });
+  return new NextResponse(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><meta name="color-scheme" content="light dark"><title>HarnessRouter</title><p style="font:16px system-ui;text-align:center;margin:20vh 24px">${words}</p>`,
+    { status, headers: { ...headers, 'content-type': 'text/html; charset=utf-8' } });
 }

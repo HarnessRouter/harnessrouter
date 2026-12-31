@@ -3041,7 +3041,7 @@ console_no_proxy() {
   while :; do
     HR_SESSION_KEY="$(hr_session_key)" \
     HR_AUTH_USER="$(hr_stored_user)" \
-      $AS_PRODUCT sh -c 'umask 077; exec node server.js'
+      $AS_PRODUCT sh -c 'umask 077; exec node --require /app/console-peer.cjs server.js'
     status=$?
     # A clean exit is the credential change asking for a restart. Anything else is a real
     # failure, and repeating it forever would hide it — so give up and let the container die.
