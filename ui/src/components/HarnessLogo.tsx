@@ -63,6 +63,9 @@ const LOGO: Record<string, string> = {
   // Dassi's own app icon (dassi.ai/icon128.png, unchanged at its own 128 px): a white d on an orange rounded square, so
   // it carries on a light surface and on a dark one.
   dassi: '/logos/dassi.png',
+  // DeepTutor's own colour mark (HKUDS/DeepTutor v1.8.0, assets/figs/logo/color-logo.png), scaled to 256 px on a square:
+  // blue and orange on nothing, so it carries on a light surface and on a dark one.
+  deeptutor: '/logos/deeptutor.png',
 };
 // No entry for vtcode: that base is not in this tree at all (its headless mode drops a harness's
 // MCP servers — docs/support-matrix-notes.md), so neither its mark nor its row is carried here.

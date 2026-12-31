@@ -154,6 +154,12 @@ run, by you, under their own licenses:
                               when HR_BACKENDS names it. The console's Dassi mark,
                               ui/public/logos/dassi.png, is that project's own app icon as
                               dassi.ai serves it (icon128.png), unchanged; it stays Omnify Labs'.
+  DeepTutor (deeptutor)       Apache-2.0 (HKUDS/DeepTutor, PyPI deeptutor; 1.8.0 from PyPI, with its
+                              whole dependency tree pinned by version and hash in docker/locks,
+                              without optional pyte). Opt-in: installed only when HR_BACKENDS names
+                              it. The console's DeepTutor mark, ui/public/logos/deeptutor.png, is
+                              that project's own (assets/figs/logo/color-logo.png), scaled to
+                              256 px on a square, under the same license.
 
 Claude Code is distributed under Anthropic's terms and may not be redistributed inside a
 public image; hermes-agent's publisher declared no license before 0.19.0. Installing the
