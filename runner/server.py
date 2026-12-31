@@ -12120,6 +12120,10 @@ _HERMES_DEFAULT_BASE = {"anthropic": "https://api.anthropic.com/v1", "openai-api
 # once saving into its private store, which nobody sees in the console (sslip, 11-09).
 _HERMES_OWN_MEMORY_TOOLSETS = ("memory", "session_search")
 
+# hermes' own scheduler (tools/cronjob_tools.py), never offered: a job made with it is started by a hermes gateway process,
+# which no turn runs, so it would never start, while the model tells the person it will.
+_HERMES_OWN_SCHEDULER_TOOLSETS = ("cronjob",)
+
 # A harness's disabled tools, as hermes toolsets (hermes-agent 0.19.0 toolsets.py). hermes switches
 # toolsets, never single tools, so a toolset is switched off only when it withholds nothing the
 # harness left on: `file` is read_file, write_file, patch and search_files, all four or none;
@@ -12195,7 +12199,7 @@ def _hermes_prepare_env(provider: str | None, auth: Auth, cwd: str, env: dict,
     if max_turns:
         # hermes 0.19.0 has no --max-turns CLI flag; agent.max_turns in config.yaml is the knob.
         cfg["agent"]["max_turns"] = int(max_turns)
-    toolsets_off = _hermes_toolsets_off(tools_disabled)
+    toolsets_off = list(_HERMES_OWN_SCHEDULER_TOOLSETS) + _hermes_toolsets_off(tools_disabled)
     if own_memory_off:
         # The toolsets come out of what the model is offered (agent.disabled_toolsets, read by the chat path a turn
         # with MCP servers takes), and the store behind them is off too (memory.*_enabled: no MEMORY.md or USER.md
@@ -14338,13 +14342,14 @@ def _mimo_npm(auth: Auth, model: str, pr: str) -> str:
 # What mimo 0.1.15 offers a runner turn: with an OpenAI-family model actor, apply_patch, bash, cron, exec, history,
 # memory, plan_exit, skill, skill_search, task, view_image, webfetch; with any other model actor, bash, cron, edit, glob,
 # grep, history, memory, notebook_edit, plan_exit, read, skill, skill_search, task, webfetch, write. Left out: `question`
-# and `plan_exit`, which ask the person at a terminal nobody is at.
+# and `plan_exit`, which ask the person at a terminal nobody is at, and `cron`, whose jobs would have to start after the
+# turn, when no process of mimo's is there.
 _MIMO_TOOLS = ("bash", "read", "glob", "grep", "edit", "write", "notebook_edit", "apply_patch", "view_image",
-               "webfetch", "skill", "skill_search", "actor", "task", "memory", "history", "cron", "exec")
+               "webfetch", "skill", "skill_search", "actor", "task", "memory", "history", "exec")
 # Every id mimo 0.1.15 gives a tool of its own, registered for this turn or not. An MCP tool is allowed by its id,
 # `<server>_<tool>`, and one that spells one of these is left off the list, so an id always means one tool.
-_MIMO_OWN_IDS = frozenset(_MIMO_TOOLS) | {"invalid", "question", "plan_exit", "mcp_tool_search", "websearch",
-                                          "codesearch", "lsp", "multiedit", "session", "workflow", "wait"}
+_MIMO_OWN_IDS = frozenset(_MIMO_TOOLS) | {"cron", "invalid", "question", "plan_exit", "mcp_tool_search",
+                                          "websearch", "codesearch", "lsp", "multiedit", "session", "workflow", "wait"}
 # A harness's tool switch (the console's ids for mimo, gateway _BASE_CATALOG["mimo"]) -> mimo's tools that do that
 # job. "task" is the console's Subagent: mimo's subagents are `actor`, and its `task` is a task list, so both go.
 # "todowrite" is the console's Todo: mimo's task list. Any other id is taken as a mimo tool id of its own.
@@ -16307,7 +16312,8 @@ ALL_JCODE_TOOLS = {
 # turn's cap: gpt-5.4-mini ran 459 tool calls for two hours on 0.33.0-rc.7, "the browser bridge is
 # not connected", on a task the plug does in a minute. `macos_computer_use` is macOS's,
 # `gmail` signs in through jcode's own Google login rather than the person's plugs, and
-# `maintainer_feedback` writes to jcode's maintainer.
+# `maintainer_feedback` writes to jcode's maintainer. `schedule` promises a later start, when no process of jcode's is
+# there.
 # `todo` and `memory` are the way into jcode's runaway turns. Its todo tool carries per-item
 # "confidence" and a "closed feedback loop" plan, and a model can keep re-validating against it:
 # grok-4.20 on a three-turn PDF edit made 84 calls in five minutes, 47 of them `todo`, ending "the
@@ -16320,7 +16326,7 @@ ALL_JCODE_TOOLS = {
 # sees one here: told to ask with asking off, claude-sonnet-5.5 drew Red and Blue buttons and waited ten minutes, then
 # again, until the turn's time ran out (0.46.0-rc.24, 2026-12-22). A question for the person is the platform's ask_user.
 _JCODE_SANDBOX_OFF = frozenset({"browser", "macos_computer_use", "gmail", "maintainer_feedback",
-                                "todo", "memory", "applet"})
+                                "todo", "memory", "applet", "schedule"})
 
 
 def _jcode_usage_add(state: dict, ev: dict) -> None:
