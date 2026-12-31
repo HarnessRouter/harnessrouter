@@ -1525,7 +1525,7 @@ async def _turn(job: dict, emit, client=None, started: float | None = None, post
                 self.reasoning_budget_recovery = ReasoningBudgetRecovery.from_config(
                     None, base_max_tokens=self.loop_max_tokens
                 )
-                self._prompts = self._load_prompt_pack()
+                self._prompts = _without_answer_cards(self._load_prompt_pack())
                 self._prompt_assembler = self.prompt_assembler_class(prompts=self._prompts, language=self.language)
                 self._ui_prompts = self._prompts
                 self._runtime_snapshots = {}
@@ -1578,6 +1578,9 @@ async def _turn(job: dict, emit, client=None, started: float | None = None, post
                 context_rows = [m for m in messages if m.get("_context_snapshot")]
                 if context_rows and messages[0].get("role") == "system":
                     messages = [m for m in messages if not m.get("_context_snapshot")]
+                    # DeepTutor's section on its own workspace names tools and a folder a turn here has not; where the
+                    # files are is said by _compose_instructions.
+                    context_rows = [m for m in context_rows if m["_context_snapshot"] != "workspace"]
                     messages[0] = {
                         **messages[0],
                         "content": "\n\n".join(
@@ -1648,6 +1651,7 @@ async def _turn(job: dict, emit, client=None, started: float | None = None, post
         if history:
             # Replay the full prior conversation including assistant tool_calls and tool results.
             context.runtime.model_history = list(history)
+        _without_setup(context)
 
         stream = StreamBus()
         bridge = _StreamBridge(emit, ask_enabled=ask_enabled)
@@ -1763,6 +1767,28 @@ def run_turn(job: dict, emit=_emit, client=None, started: float | None = None, p
     return asyncio.run(_run(job, emit, client=client, started=started, post=post))
 
 
+# DeepTutor's own app draws this marker as an answer box. No other reader does: the person would see the marker itself.
+ANSWER_CARD = "[[answer:"
+
+
+def _without_answer_cards(prompts: dict[str, Any]) -> dict[str, Any]:
+    """DeepTutor's prompts without the paragraph that asks for its app's answer boxes."""
+    loop = prompts.get("loop") if isinstance(prompts, dict) else None
+    system = loop.get("system") if isinstance(loop, dict) else None
+    if not isinstance(system, str) or ANSWER_CARD not in system:
+        return prompts
+    kept = [part for part in system.split("\n\n") if ANSWER_CARD not in part]
+    return {**prompts, "loop": {**loop, "system": "\n\n".join(kept)}}
+
+
+def _without_setup(context) -> None:
+    """DeepTutor offers to set up its own installation in a person's first conversation, and again when a message sounds
+    like it. Its models, search and settings are this runner's, so the offer could not be kept: no turn is a setup turn."""
+    from deeptutor.capabilities.setup.binding import _ACTIVE_CACHE_KEY, SETUP_CAPABILITY_NAME
+
+    context.extension(SETUP_CAPABILITY_NAME)[_ACTIVE_CACHE_KEY] = ""
+
+
 def check() -> str:
     """Verify the installed DeepTutor environment holds every symbol this driver uses and no pyte."""
     if importlib.util.find_spec("pyte") is not None:
@@ -1788,6 +1814,14 @@ def check() -> str:
 
     # _web_tools replaces these two by name: a version whose search no longer asks for them would read its settings again.
     import deeptutor.services.search as search
+
+    # _without_setup answers for DeepTutor's own question whether a turn is about its setup.
+    from deeptutor.capabilities.setup.binding import setup_activation
+
+    context = UnifiedContext(session_id="check", user_message="configure deeptutor")
+    _without_setup(context)
+    if setup_activation(context):
+        raise RuntimeError("DeepTutor decides on a setup turn in another way")
 
     gone = {"search_fallback_candidates", "_credentials_for"} - (set(vars(search)) & set(search.web_search.__code__.co_names))
     if gone:

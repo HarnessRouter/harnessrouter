@@ -1256,3 +1256,18 @@ def test_a_turn_uses_the_drivers_own_web_tools(tmp_path):
     assert res["subtype"] == "success"
     said = [tr for ev in events if ev.get("type") == "user" for tr in (ev.get("message", {}).get("content") or [])]
     assert len(said) == 1 and said[0]["is_error"] is True and dd.public_web.INSIDE in str(said[0].get("content"))
+
+
+@needs_deeptutor
+@pytest.mark.parametrize("prompt", ["Teach me photosynthesis.", "Change the default language model to another one."])
+def test_no_turn_offers_deeptutors_own_setup_or_its_apps_answer_boxes(tmp_path, prompt):
+    client = _FakeOpenAIClient([{"text": "Done."}])
+    job = {"prompt": prompt, "session_id": f"dt_{os.urandom(16).hex()}", "model": "gpt-4o", "cwd": str(tmp_path), "tools_disabled": []}
+    res = asyncio.run(dd._run(job, lambda _e: None, client=client))
+    assert res["subtype"] == "success"
+    sent = json.dumps(client.calls[0]["messages"], ensure_ascii=False)
+    assert "Current date: " in sent and "Workspace files live directly in the current working directory" in sent
+    assert "ONE loop" in sent and "say what you are about to do" in sent       # DeepTutor's own prompt, otherwise whole
+    for word in ("[[answer:", "answer card", "[Setup]", "embedding model", "first conversation",
+                 "workspace_list", "workspace_present", "outputs/"):
+        assert word not in sent, word
