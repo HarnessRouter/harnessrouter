@@ -38,17 +38,19 @@ def test_web_search_alone_has_its_own_toolset_and_with_extract_both_go():
 
 def test_every_catalog_tool_off_lands_in_config(tmp_path):
     cfg = _hermes_cfg(tmp_path, tools_disabled=["terminal", *FILE, "web_search", "web_extract"])
-    assert cfg["agent"]["disabled_toolsets"] == ["file", "terminal", "web", "search"]
+    assert cfg["agent"]["disabled_toolsets"] == ["cronjob", "file", "terminal", "web", "search"]
     assert cfg["agent"]["verify_on_stop"] is False, "the rest of the file is as it was"
 
 
 def test_it_sits_beside_the_own_memory_toolsets(tmp_path):
     cfg = _hermes_cfg(tmp_path, own_memory_off=True, tools_disabled=["terminal"])
-    assert cfg["agent"]["disabled_toolsets"] == ["memory", "session_search", "terminal"]
+    assert cfg["agent"]["disabled_toolsets"] == ["memory", "session_search", "cronjob", "terminal"]
 
 
-def test_nothing_off_writes_no_list(tmp_path):
-    assert "disabled_toolsets" not in _hermes_cfg(tmp_path, tools_disabled=["read_file"])["agent"]
+def test_hermes_own_scheduler_is_off_whatever_the_turn_switches_off(tmp_path):
+    """Its jobs are started by a hermes gateway process, which no turn runs: a job made with it would never start."""
+    assert _hermes_cfg(tmp_path)["agent"]["disabled_toolsets"] == ["cronjob"]
+    assert _hermes_cfg(tmp_path, tools_disabled=["read_file"])["agent"]["disabled_toolsets"] == ["cronjob"]
 
 
 def test_hermes_still_asks_for_what_its_toolsets_cannot_withhold():

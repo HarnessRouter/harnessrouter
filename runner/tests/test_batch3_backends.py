@@ -214,6 +214,8 @@ def test_jcode_tools_that_cannot_work_in_the_sandbox_are_off_on_every_turn():
     assert {"todo", "memory"} <= off
     # its desktop app's buttons, which nobody sees: a turn waited on them until its time ran out (0.46.0-rc.24)
     assert "applet" in off
+    # its own scheduler: nothing of jcode's is there to start the job
+    assert "schedule" in off
     assert _JCODE_SANDBOX_OFF <= ALL_JCODE_TOOLS and "bash" not in off and "webfetch" not in off
 
 

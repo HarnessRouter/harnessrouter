@@ -28,7 +28,7 @@ def test_no_verify_turn_after_the_final_answer(tmp_path):
 
 def test_max_turns_rides_beside_it(tmp_path):
     agent = _hermes_cfg(tmp_path, max_turns=7)["agent"]
-    assert agent == {"verify_on_stop": False, "max_turns": 7}
+    assert agent == {"verify_on_stop": False, "max_turns": 7, "disabled_toolsets": ["cronjob"]}
 
 
 def _doc(tmp_path, backend: str) -> str:
