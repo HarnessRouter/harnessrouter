@@ -959,3 +959,128 @@ def test_a_move_onto_a_name_taken_on_the_other_side_is_refused(extra, path, to):
     other way round."""
     raw = _tar({**_NANOBOT, **extra})
     assert B.tar_change(raw, "move", path, to) == (B.WS_EXISTS, None)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("hosted", [False, True])
+@pytest.mark.parametrize("move", [False, True])
+async def test_removing_a_path_retires_older_copies_after_changing_the_current_save(routes, monkeypatch, hosted, move):
+    sid, now, prior = "s", "sessions/s/saves/now.tgz", "sessions/s/saves/prior.tgz"
+    routes["v"].update(ws_key=now, ws_key_before=prior)
+    if hosted:
+        blob, ws = _hosted({})
+        kb = ws.kb
+    else:
+        blob, ws, _ = _selfhosted(_Resp(200))
+        kb = ws.ckpt_kb
+    ws.key_now = A._ws_blob_now
+    monkeypatch.setattr(A.BACKING, "workspace", ws)
+    monkeypatch.setattr(A.BACKING, "blob", blob)
+    for key in (A._ws_blob(sid), prior, now):
+        blob.objects[kb, key] = _tar({"d/a": key.encode(), "keep": b"keep"})
+
+    async def drop(key, **kw):
+        return await blob.delete(kb, key)
+    monkeypatch.setattr(A, "_blob_delete", drop)
+    if move:
+        await A.move_session_file(sid, "d", A.WorkspaceMove(to="new"), request=None)
+    else:
+        await A.delete_session_file(sid, "d", request=None)
+    assert _files(blob.objects[kb, now]) == {"keep": b"keep", **({"new/a": now.encode()} if move else {})}
+    assert (kb, prior) not in blob.objects
+    assert (kb, A._ws_blob(sid)) not in blob.objects
+
+
+@pytest.mark.asyncio
+async def test_a_failed_older_save_removal_is_reported_and_a_delete_can_be_retried(routes, captures, monkeypatch):
+    prior = "sessions/s/saves/prior.tgz"
+    routes["v"].update(ws_key="sessions/s/saves/now.tgz", ws_key_before=prior)
+    captures.store[prior] = _tar({"x": b"old"})
+    drop = A._blob_delete
+
+    async def refuse(key, **kw):
+        return False if key == prior else await drop(key, **kw)
+
+    async def read(key, **kw):
+        return captures.store.get(key)
+    monkeypatch.setattr(A, "_blob_get_or_raise", read)
+    monkeypatch.setattr(A, "_blob_delete", refuse)
+    with pytest.raises(A.HTTPException) as failure:
+        await A.delete_session_file("s", "x", request=None)
+    assert failure.value.status_code == 502 and prior in captures.store
+    monkeypatch.setattr(A, "_blob_delete", drop)
+    routes["fake"].outcome = B.WS_NOT_FOUND
+    assert (await A.delete_session_file("s", "x", request=None))["deleted"]
+    assert prior not in captures.store
+    with pytest.raises(A.HTTPException) as absent:
+        await A.delete_session_file("s", "x", request=None)
+    assert absent.value.status_code == 404
+    # An old tombstone must not retire a later turn's fallback save.
+    later = "sessions/s/saves/later.tgz"
+    routes["v"].update(ws_key="sessions/s/saves/newest.tgz", ws_key_before=later)
+    captures.store[later] = _tar({"keep": b"keep"})
+    with pytest.raises(A.HTTPException) as repeated:
+        await A.delete_session_file("s", "x", request=None)
+    assert repeated.value.status_code == 404 and later in captures.store
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("lands", [False, True])
+async def test_only_a_published_first_save_retires_the_legacy_archive(routes, captures, monkeypatch, lands):
+    old, new = A._ws_blob("s"), "sessions/s/saves/new.tgz"
+    captures.store[old] = b"legacy"
+    routes["v"]["ws_sha"] = "old"
+
+    async def relay(sid, commit=True):
+        captures.store[new] = b"new"
+        return True, 3, "new", "", "", new
+
+    async def publish(sid, mark, props):
+        assert captures.store[old] == b"legacy"
+        if lands:
+            routes["v"].update(props)
+        return lands
+    monkeypatch.setattr(A, "_checkpoint_relay", relay)
+    monkeypatch.setattr(A, "_turn_write", publish)
+    drop, attempts = A._blob_delete, []
+
+    async def transient(key, **kw):
+        if key == old:
+            attempts.append(key)
+            if len(attempts) == 1:
+                raise ConnectionError("temporary failure removing the legacy save")
+        return await drop(key, **kw)
+    monkeypatch.setattr(A, "_blob_delete", transient)
+    rec = {}
+    await A._checkpoint("s", rec)
+    assert rec["checkpointed"] is lands
+    assert await A._ws_blob_now("s") == (new if lands else old)
+    assert captures.store == ({new: b"new"} if lands else {old: b"legacy"})
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("streaming", [True, False])
+@pytest.mark.parametrize("legacy", [True, False])
+async def test_a_save_retired_during_restore_never_sends_an_empty_workspace(routes, monkeypatch, streaming, legacy):
+    import httpx
+
+    if not legacy:
+        routes["v"]["ws_key"] = "sessions/s/saves/first.tgz"
+
+    async def missing(*a, **kw):
+        routes["v"]["ws_key"] = "sessions/s/saves/second.tgz"
+        return httpx.Response(404) if streaming else None
+
+    class Relay:
+        async def request(self, *a, content, **kw):
+            if streaming:
+                content = b"".join([part async for part in content])
+            pytest.fail(f"restoring {content!r} would wipe the workspace")
+
+    monkeypatch.setattr(A, "_relay_client", Relay)
+    monkeypatch.setattr(A, "_blob_streaming", lambda: streaming)
+    monkeypatch.setattr(A, "_blob_open_stream", missing)
+    monkeypatch.setattr(A.BACKING.blob, "get", missing, raising=False)
+    monkeypatch.setattr(A.BACKING.blob, "get_or_raise", missing, raising=False)
+    with pytest.raises(RuntimeError, match="checkpoint"):
+        await A._hydrate_relay("s", None)

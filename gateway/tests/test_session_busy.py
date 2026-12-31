@@ -425,6 +425,76 @@ def test_two_requests_at_once_one_runs_and_the_other_leaves_no_trace(play):
     play(scenario)
 
 
+@pytest.mark.parametrize("stage", ["running", "done"])
+@pytest.mark.parametrize("outage", ["once", "persistent"])
+def test_a_failed_session_update_still_keeps_the_finished_turn(play, monkeypatch, stage, outage):
+    """A missing progress write cannot cost the turn its files, checkpoint, trace or result."""
+    async def scenario(g):
+        sid, _ = await g.idle_session()
+        _saves(g, monkeypatch, lambda: b"finished work")
+        write, attempts = gw.BACKING.graph.update_if, []
+
+        async def fault(label, target, was, props):
+            if target == sid and props.get("turn_status") == stage and "last_connection" in props:
+                attempts.append(was.copy())
+                if outage == "persistent" or len(attempts) == 1:
+                    raise OSError("store unavailable")
+            return await write(label, target, was, props)
+
+        async def produced(*args):
+            return [{"filename": "work.txt", "file_id": "file_result", "container_id": sid, "bytes": 13}]
+
+        monkeypatch.setattr(gw.BACKING.graph, "update_if", fault)
+        monkeypatch.setattr(gw, "_collect_produced", produced)
+        g.runner.finish.set()
+        rid = (await g.accepted("one", sid))["id"]
+        await g.settle()
+        assert attempts and (await g.response(rid))["status"] == "completed"
+        assert len(attempts) == (2 if outage == "once" else 3)
+        session = await gw._vertex_get(sid)
+        assert all(was == {"turn_lease": session["turn_lease"]} for was in attempts)
+        if outage == "once":
+            assert session["turn_status"] == "done" and session["runner_turn_id"] == f"rt-{rid}"
+        assert await g.card(sid) == ("done", rid)
+        assert await gw._blob_get(await gw._ws_blob_now(sid)) == b"finished work"
+        changed = json.loads(await gw._blob_get(f"sessions/{sid}/changed.json", kb=gw.RESP_BLOB_KB))
+        assert changed["response_id"] == rid and changed["files"][0]["path"] == "work.txt"
+        assert g.launched() == ["one"]
+        await g.gave_the_lease_back(rid, sid)
+    play(scenario)
+
+
+def test_a_retry_that_finds_another_turns_mark_stops_there(play, monkeypatch):
+    async def scenario(g):
+        sid, _ = await g.idle_session()
+        _, old = await g.running("one", sid)
+        first, resume = asyncio.Event(), asyncio.Event()
+        update, attempts = gw.BACKING.graph.update_if, []
+
+        async def interrupted(label, target, was, props):
+            if target == sid and REQUEST.get() == "one" and props.get("turn_status") == "cancelled":
+                attempts.append(was.copy())
+                if len(attempts) == 1:
+                    first.set()
+                    await resume.wait()
+                    raise OSError("store unavailable")
+            return await update(label, target, was, props)
+        monkeypatch.setattr(gw.BACKING.graph, "update_if", interrupted)
+        mark = (await gw._vertex_get(sid))["turn_lease"]
+        g.runner.cancelled.append(("elsewhere", old))
+        await first.wait()
+        try:
+            new = await _taken_over(g, sid, old, monkeypatch)
+        finally:
+            resume.set()
+        while (await g.response(old))["status"] == "in_progress":
+            await asyncio.sleep(0.01)
+        assert attempts == [{"turn_lease": mark}] * 2
+        await g.is_running("two", new, sid)
+        await g.ends_well(new, sid)
+    play(scenario)
+
+
 def test_a_refusal_comes_before_the_session_is_filled_in(play):
     """Going on with a session that names no harness writes the harness to it. A refused request must not get there."""
     async def scenario(g):
@@ -1053,6 +1123,102 @@ def test_a_server_that_shuts_down_gives_back_a_turn_that_never_got_its_slot(play
 
 
 # ── a cancel, and whatever comes late, stays with its own turn ───────────────────────────────────
+
+@pytest.mark.parametrize("route", ["response", "session"])
+def test_stop_then_send_waits_for_the_cancelled_turns_checkpoint(play, monkeypatch, route):
+    async def scenario(g):
+        sid, _ = await g.idle_session()
+        _, old = await g.running("one", sid)
+        saving, tried, resume = asyncio.Event(), asyncio.Event(), asyncio.Event()
+        checkpoint, admit = gw._checkpoint, store.lease_admit
+
+        async def save(*a, **kw):
+            if kw.get("response_id") == old:
+                saving.set()
+                await resume.wait()
+            return await checkpoint(*a, **kw)
+
+        async def take(*a, **kw):
+            got = await admit(*a, **kw)
+            if REQUEST.get() == "two" and got["rejected"]:
+                tried.set()
+            return got
+
+        monkeypatch.setattr(gw, "_checkpoint", save)
+        monkeypatch.setattr(store, "lease_admit", take)
+        try:
+            stop = await g.stop(f"/v1/responses/{old}/cancel" if route == "response" else f"/v1/sessions/{sid}/cancel")
+            assert stop.status_code == 200
+            await saving.wait()
+            next_turn = g.ask("two", sid, "again")
+            await tried.wait()
+            assert g.launched() == ["one"] and await store.idem_get(g.world.org, gw._idem_sha("again")) is None
+        finally:
+            resume.set()
+        answer = await next_turn
+        assert answer.status_code == 200, answer.text
+        await g.ends_well(answer.json()["id"], sid)
+        assert g.launched() == ["one", "two"] and (await g.response(old))["status"] == "cancelled"
+    play(scenario)
+
+
+@pytest.mark.parametrize("recorded", ["turn", "key", "lost_latch"])
+def test_a_lost_cancel_is_sent_again_only_to_the_cancelled_owner(play, monkeypatch, recorded):
+    async def scenario(g):
+        sid, _ = await g.idle_session()
+        _, old = await g.running("one", sid)
+        lost = []
+
+        async def drop_cancel(path, *a, **kw):
+            if path.endswith("/cancel"):
+                lost.append(path)
+                raise ConnectionError("cancel did not reach the runner")
+            return await g.runner(path, *a, **kw)
+
+        with monkeypatch.context() as m:
+            m.setattr(gw, "_sandbox_json", drop_cancel)
+            if recorded == "lost_latch":
+                async def unavailable(*a, **kw):
+                    raise ConnectionError("cancel could not be recorded")
+                m.setattr(store, "resp_mark_terminal", unavailable)
+            assert (await g.stop(f"/v1/responses/{old}/cancel")).json()["status"] == "cancelled"
+            await g.settle()
+            assert lost and not g.runner.cancelled and old not in gw._cancel_req
+            lost.clear()
+            await g.refused("session_busy", "lost again", sid)
+            assert lost == [f"/turn/rt-{old}/cancel"] and g.launched() == ["one"]
+        lease = await lease_of(g.world.org, sid)
+        assert not lease["expires"] and lease["work"]["turn"] == f"rt-{old}"
+        if recorded == "key":                 # the server went before recording the runner's id
+            lease["work"] = {"key": f"{old}:c1", "at": time.time()}
+            c = await store._container()
+            await c.replace_item(lease["id"], lease, etag=lease["_etag"], match_condition=store._IF_MATCH)
+            lease = await lease_of(g.world.org, sid)
+        await g.refused("session_busy", "two", sid, "again")
+        assert g.runner.cancelled == [("two", old)] and g.launched() == ["one"]
+        assert await lease_of(g.world.org, sid) == lease
+        assert await store.idem_get(g.world.org, gw._idem_sha("again")) is None
+        new = await g.accepted("three", sid, "again")
+        await g.ends_well(new["id"], sid)
+        assert g.launched() == ["one", "three"] and g.runner.cancelled == [("two", old)]
+    play(scenario)
+
+
+def test_stop_wait_is_bounded_and_never_takes_a_fresh_lease(play, monkeypatch):
+    async def scenario(g):
+        sid, _ = await g.idle_session()
+        org, rid = g.world.org, "resp_held"
+        await store.lease_admit(org, sid, rid, 90, work={"turn": f"rt-{rid}", "at": time.time()})
+        before = await lease_of(org, sid)
+        monkeypatch.setattr(gw, "_STOP_DRAIN_S", 0.02)
+        await g.refused("session_busy", "live", sid)
+        assert not g.runner.cancelled
+        await store.resp_mark_terminal(org, rid, "cancelled", 90)
+        await g.refused("session_busy", "stopping", sid)
+        assert g.runner.cancelled == [("stopping", rid)]
+        assert not g.runner.started and await lease_of(org, sid) == before
+    play(scenario)
+
 
 @pytest.mark.parametrize("route", ["response", "session"])
 def test_a_cancel_acknowledged_after_the_next_turn_began_leaves_that_turn_alone(play, route):
@@ -1950,4 +2116,19 @@ def test_the_saves_of_a_session_replace_each_other_and_go_with_it(play, monkeypa
         await gw._session_purge(sid, await gw._vertex_get(sid))
         assert await gw._blob_list_all(f"sessions/{sid}/", kb=gw.BLOB_KB) == []
         assert [x for x in await gw._blob_list_all(f"{g.world.org}/") if sid in x["file_id"]] == []
+    play(scenario)
+
+
+def test_session_detail_keeps_the_lease_and_workspace_keys_private(play):
+    async def scenario(g):
+        sid, _ = await g.idle_session()
+        private = {"turn_lease": "internal-turn", "ws_key": "current-save", "ws_key_before": "previous-save"}
+        await gw._vertex_upsert(sid, private)
+        stored = await gw._vertex_get(sid)
+        assert all(stored[k] == value for k, value in private.items())
+
+        detail = await g.api.get(f"/v1/sessions/{sid}")
+        assert detail.status_code == 200 and detail.json()["session_id"] == sid
+        assert detail.json()["status"] == stored["status"]
+        assert private.keys().isdisjoint(detail.json())
     play(scenario)

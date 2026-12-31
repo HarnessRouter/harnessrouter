@@ -585,6 +585,15 @@ recreate it with the same volume, ports, and configuration. Keep `HR_SECRET_KEY`
 Do not delete the data volume. For Compose, use `docker compose pull` followed by
 `docker compose up -d`; avoid `docker compose down -v`, which removes volumes.
 
+**Workspace checkpoints.** Let running tasks and calls finish, then upgrade all gateways together.
+Each session can keep its current and previous checkpoints so readers can finish using the older
+one. Allow disk space for two compressed copies of the workspace per session.
+
+**Downgrading.** Older gateways read only `workspace.tgz`. After an upgrade that archive can be
+out of date or absent once a new checkpoint has been saved. An older gateway may therefore
+restore stale files or an empty workspace. To roll back, restore the matching pre-upgrade
+backup with the old version. Changes made since that backup won't be in it.
+
 The console's account menu says which version you run. When a newer one is out, the console says so
 and shows the command. To know, it reads this repository's
 [latest release](https://github.com/HarnessRouter/harnessrouter/releases/latest) from GitHub, at most
@@ -1569,8 +1578,9 @@ each other, and a branch (`branch: true`) starts a session of its own.
 
 - A request sent again with the `Idempotency-Key` of the task that is running is that task, not a second one: it
   is answered with that task's response.
-- `POST /v1/responses/{id}/cancel` stops that response and no other. The session is busy for a few seconds more,
-  while the task ends and its files are saved.
+- `POST /v1/responses/{id}/cancel` targets that response only. A new request waits briefly if the
+  cancelled task is still finishing or saving its files. If the session remains busy, it returns
+  **409**. Retry after the task releases the session.
 - A task that waits for a free slot on a busy server holds its session too. Cancel it, or close the connection of a
   request that streams or waits for the whole answer, and it is never started. A task that already runs goes on
   without its client, and so does one sent with `background: true`.

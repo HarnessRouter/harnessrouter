@@ -806,6 +806,7 @@ LEASE_RENEW_EVERY = int(os.environ.get("HR_LEASE_RENEW_EVERY_POLLS", "20"))
 # have crashed, and the runner is asked whether its turn still runs before another may start (_runner_is_free).
 # Must exceed the renew interval (RENEW_EVERY × RESP_POLL_S ≈ 24s) with margin.
 LEASE_FRESH_S = float(os.environ.get("HR_LEASE_FRESH_S", "75"))
+_STOP_DRAIN_S = 2.0        # a message sent just after Stop can wait this long for the final save
 
 # ── realtime broadcast bus ────────────────────────────────────────────────────────
 # Source of truth for live UI updates: every /v1/responses turn publishes each native event to a
@@ -1229,8 +1230,35 @@ class _SessionLease:
         if not control_store.enabled():
             raise _session_unsure()
         try:
-            got = await control_store.lease_admit(org, sid, owner, LEASE_TTL_S, fresh_s=LEASE_FRESH_S, asked=asked,
-                                                  free=functools.partial(_runner_is_free, sid), keep_s=_sweep_cap_s())
+            stopping, until, pause = "", time.monotonic() + _STOP_DRAIN_S, 0.05
+            while True:
+                got = await control_store.lease_admit(org, sid, owner, LEASE_TTL_S, fresh_s=LEASE_FRESH_S, asked=asked,
+                                                      free=functools.partial(_runner_is_free, sid), keep_s=_sweep_cap_s())
+                if not got.get("rejected"):
+                    break
+                # Stop answers before the final save releases the session. Wait only for that response, and
+                # compete for the lease again as usual. A different holder or a matching retry never waits here.
+                holder = got.get("holder") or ""
+                if not stopping:
+                    if not holder.startswith("resp_") or (asked and asked["key"] == got["asked"].get("key")):
+                        break
+                    if not await _turn_cancelled(sid, org, holder):
+                        # Stop can reach the response but miss both the runner and the cancellation latch.
+                        # Consult that exact record once on refusal, never in the runner's poll loop.
+                        record = await _resp_get(holder) or {}
+                        if (record.get("status") != "cancelled" or record.get("_session_id") != sid
+                                or record.get("_org") != org):
+                            break
+                    stopping = holder
+                if stopping != holder:
+                    break
+                left = until - time.monotonic()
+                if not got.get("fresh") or left <= 0:
+                    if got.get("work"):
+                        await _retry_runner_cancel(sid, got["work"])
+                    break
+                await asyncio.sleep(min(pause, left))
+                pause = min(0.25, pause * 2)
         except Exception as e:  # noqa: BLE001
             print(f"[lease] unsure sid={sid} resp={owner}: {_error_shape(e)}", flush=True)
             raise _session_unsure() from e
@@ -1317,11 +1345,11 @@ class _SessionLease:
         props = {**props, "turn_lease": self.mark}
         for _ in range(5):
             v = await _vertex_get(self.sid)
+            if (v and v.get("status") == "deleted") or not await self._held():
+                return False
             if not v:
                 await _vertex_upsert(self.sid, props)
                 return True
-            if str(v.get("status") or "") == "deleted" or not await self._held():
-                return False
             was = {k: str(v.get(k) or "") for k in ("turn_lease", "running_response_id", "status")}
             if await _vertex_upsert(self.sid, props, was):
                 return True
@@ -1364,6 +1392,16 @@ def _gives_back(fn):
             if lease.task is None:
                 await lease.give_back()
     return held
+
+
+async def _retry_runner_cancel(sid: str, work: dict) -> None:
+    """The runner may have missed Stop. Ask once more, using only the cancelled owner's work, never the
+    session's current turn. Even an acknowledgement does not prove the runner stopped: admission still refuses."""
+    with contextlib.suppress(Exception):
+        async with asyncio.timeout(2):
+            rt = str(work.get("turn") or "") or await _runner_turn_by_key(sid, str(work.get("key") or ""))
+            if rt:
+                await _sandbox_json(f"/turn/{rt}/cancel", sid, "POST", attempts=1)
 
 
 async def _runner_is_free(sid: str, lease: dict | None) -> bool:
@@ -1441,6 +1479,21 @@ async def _turn_write(sid: str, mark: str, props: dict) -> bool:
         await _vertex_upsert(sid, props)
         return True
     return await _vertex_upsert(sid, props, {"turn_lease": mark})
+
+
+async def _turn_note(sid: str, mark: str, props: dict) -> None:
+    """Progress and status are best effort. A store outage must not cost the turn its result, files or trace.
+    Retry under the original mark. False is a definitive refusal. Publishing a checkpoint or settling an orphan
+    needs proof of the write, so those paths use _turn_write directly."""
+    for pause in (0.05, 0.2, None):
+        try:
+            await _turn_write(sid, mark, props)
+            return
+        except Exception as e:  # noqa: BLE001
+            if pause is None:
+                print(f"[lease] session update unavailable sid={sid}: {_error_shape(e)}", flush=True)
+                return
+            await asyncio.sleep(pause)
 
 
 def _pool_is_local() -> bool:
@@ -2928,19 +2981,29 @@ async def _hydrate_relay(sid: str, params: dict | None, *, source_sid: str | Non
     Distinguishes a genuine 404 (no checkpoint yet → send an empty body → runner starts fresh) from
     a TRANSIENT error (5xx / network): a transient failure RAISES so the caller aborts the turn
     rather than silently hydrating an empty workspace and then checkpointing over the good blob."""
+    source = source_sid or sid
+    key = await _ws_blob_now(source)
+
+    async def missing():
+        # A delete or move can retire a save while a reader still has its key. Let the caller retry
+        # against the current key. Only a session with no named save can start with an empty workspace.
+        if key != _ws_blob(source) or await _ws_blob_now(source) != key:
+            raise RuntimeError("workspace checkpoint no longer available")
+
     if not _blob_streaming():
-        # Local backing: read the checkpoint (absent → empty body → runner starts fresh, the same
-        # meaning a 404 carries on the streaming path) and post it buffered.
-        tar = await BACKING.blob.get(BLOB_KB, await _ws_blob_now(source_sid or sid))
+        tar = await _blob_get_or_raise(key)
+        if not tar:
+            await missing()
         return await _relay_client().request(
             "POST", f"{POOL_ENDPOINT}/hydrate", params={"identifier": sid, **(params or {})},
             headers=_pool_headers(), content=tar or b"")
     rc = _relay_client()
 
     async def _pipe():
-        resp = await _blob_open_stream(await _ws_blob_now(source_sid or sid), client=rc)
+        resp = await _blob_open_stream(key, client=rc)
         try:
             if resp.status_code == 404:
+                await missing()
                 return                       # genuine no-checkpoint → empty body → fresh workspace
             if resp.status_code >= 400:
                 # Transient upstream error — do NOT masquerade as "empty" (that would wipe + then
@@ -3664,6 +3727,9 @@ async def _checkpoint(sid: str, rec: dict, mid_turn: bool = False, *, response_i
             if ok:
                 _ws_changed(sid)      # again: what was read while this was being saved is the workspace from before it
                 before = await _vertex_get(sid) or {}
+                old = str(before.get("ws_key_before") or "")
+                if key and key[0] and not before.get("ws_key"):
+                    old = _ws_blob(sid)      # first published save after upgrade replaces the legacy archive
                 # The bytes, their sha and their size become the session's in one write, and only while it is this turn's.
                 if not await _turn_write(sid, rec.get("turn_lease") or "",
                                          {"checkpoint_bytes": str(nbytes), "git_head": git_head, "ws_sha": ws_sha,
@@ -3676,9 +3742,8 @@ async def _checkpoint(sid: str, rec: dict, mid_turn: bool = False, *, response_i
                 rec["checkpointed"] = True
                 rec["ws_sha"] = ws_sha
                 # The save before this one stays for whoever is reading it; the one before that goes.
-                if old := str(before.get("ws_key_before") or ""):
-                    with contextlib.suppress(Exception):
-                        await _blob_delete(old)
+                if old and not await _drop_save(old):
+                    print(f"[checkpoint] older save could not be removed sid={sid}", flush=True)
                 if response_id and not mid_turn:
                     point = await _branch_point_put(sid, rec, response_id, git_commit, ws_sha)
             else:
@@ -4232,7 +4297,7 @@ async def _adopted_turn_finish(sid: str, org: str, v: dict, rt: str, resp_id: st
                 cursor = n_total
         if s.get("session_id") and s["session_id"] != rec.get("cli_session_id"):
             rec["cli_session_id"] = s["session_id"]
-            await _turn_write(sid, lease.mark, {"cli_session_id": s["session_id"]})
+            await _turn_note(sid, lease.mark, {"cli_session_id": s["session_id"]})
         if s.get("done"):
             lease.work.clear()                # the runner has nothing of this turn any more
             st = s.get("status")
@@ -4262,7 +4327,7 @@ async def _adopted_turn_finish(sid: str, org: str, v: dict, rt: str, resp_id: st
     if translator.charge:
         rec["charge"] = translator.charge
     await lease.keep()
-    await _turn_write(sid, lease.mark, {"status": rec["status"], "turn_status": rec["status"]})
+    await _turn_note(sid, lease.mark, {"status": rec["status"], "turn_status": rec["status"]})
     produced: list[dict] = []
     try:
         # Every terminal outcome collects. A cancelled or failed turn may already have written the
@@ -7765,7 +7830,7 @@ async def session_detail(sid: str, request: Request) -> dict:
     (title, model, event_count, last_response_id, result)."""
     org, v = await _owned_session(request, sid)
     out = {"session_id": sid,
-           **{k: val for k, val in v.items() if k not in ("id", "pk", "label", "turn_lease")}}
+           **{k: val for k, val in v.items() if k not in ("id", "pk", "label", "turn_lease", "ws_key", "ws_key_before")}}
     if "branched_from" in out:
         out["branched_from"] = _branch_origin(out["branched_from"])
     base = _prefix_from_vertex(sid, v)
@@ -14667,7 +14732,7 @@ async def _past_cap_stand_down(sid: str, translator: "_RespTranslator", rec: dic
         return False
     rec["status"] = "failed"
     rec["error"] = _cap_error()
-    await _turn_write(sid, rec.get("turn_lease") or "", {"status": "failed", "turn_status": "failed", "end_reason": "timeout"})
+    await _turn_note(sid, rec.get("turn_lease") or "", {"status": "failed", "turn_status": "failed", "end_reason": "timeout"})
     return True
 
 
@@ -14715,8 +14780,8 @@ async def _resp_execute(translator: _RespTranslator, *, org: str, member: str, s
     # wait for a slot and BEFORE hydrate, which wipes /workspace. rec carries the hold for the writes that
     # must be this turn's alone.
     lease = lease or _SessionLease()
-    await lease.keep()
     if await _turn_cancelled(sid, org, translator.resp_id):
+        await lease.keep()                 # otherwise stamp checks ownership before writing
         raise _TurnStopped                  # before anything of it is written or restored
     rec["lease_fence"], rec["turn_lease"] = lease.fence, lease.mark
     lease.sid = sid
@@ -15001,7 +15066,7 @@ async def _resp_execute(translator: _RespTranslator, *, org: str, member: str, s
         if await _turn_cancelled(sid, org, translator.resp_id):
             status = "cancelled"
             rec["status"] = "cancelled"
-            await _turn_write(sid, lease.mark, {"status": "cancelled", "turn_status": "cancelled"})
+            await _turn_note(sid, lease.mark, {"status": "cancelled", "turn_status": "cancelled"})
             break
         # The refusals this turn stops on and says (_turn_relay_refusal): on this connection (the name its credential
         # carries), for the model the turn runs by any name it goes by, and made after this moment, so an earlier turn's
@@ -15029,7 +15094,7 @@ async def _resp_execute(translator: _RespTranslator, *, org: str, member: str, s
                 else:
                     lease.work.clear()
             status = rec["status"] = "cancelled"
-            await _turn_write(sid, lease.mark, {"status": "cancelled", "turn_status": "cancelled"})
+            await _turn_note(sid, lease.mark, {"status": "cancelled", "turn_status": "cancelled"})
             break
         except _SandboxRefused as e:
             lease.work.clear()              # the runner's own word: nothing of it runs there
@@ -15080,10 +15145,10 @@ async def _resp_execute(translator: _RespTranslator, *, org: str, member: str, s
                 await _sandbox_json(f"/turn/{rt}/cancel", sid, "POST", attempts=2)
             except Exception:  # noqa: BLE001
                 pass
-            await _turn_write(sid, lease.mark, {"last_connection": name, "runner_turn_id": rt or ""})
+            await _turn_note(sid, lease.mark, {"last_connection": name, "runner_turn_id": rt or ""})
         else:
-            await _turn_write(sid, lease.mark, {"status": "running", "turn_status": "running",
-                                                "last_connection": name, "runner_turn_id": rt or ""})
+            await _turn_note(sid, lease.mark, {"status": "running", "turn_status": "running",
+                                               "last_connection": name, "runner_turn_id": rt or ""})
         lease.extend()                      # as long again as a turn may take, from the agent's own start
         _runner_turn_recorded(sid)          # the runner turn is on record; the poll loop beats from here
         # cursor = how far the durable trace has been written; fed_upto = how far events have been
@@ -15199,7 +15264,7 @@ async def _resp_execute(translator: _RespTranslator, *, org: str, member: str, s
             # sole writer of rec["cli_session_id"], so comparing against it is authoritative.
             if s.get("session_id") and s["session_id"] != rec.get("cli_session_id"):
                 rec["cli_session_id"] = s["session_id"]
-                await _turn_write(sid, lease.mark, {"cli_session_id": s["session_id"]})   # durable resume id
+                await _turn_note(sid, lease.mark, {"cli_session_id": s["session_id"]})   # durable resume id
             if s.get("done"):
                 lease.work.clear()              # the runner has nothing of this turn any more
                 st = s.get("status")
@@ -15279,7 +15344,7 @@ async def _resp_execute(translator: _RespTranslator, *, org: str, member: str, s
                                                                _relay_refusal_extra(_ref, _conn_vendor_label(conn), name))
             status = "failed"
             rec["status"] = "failed"
-            await _turn_write(sid, lease.mark, {"status": "failed", "turn_status": "failed", "last_connection": name})
+            await _turn_note(sid, lease.mark, {"status": "failed", "turn_status": "failed", "last_connection": name})
             break
         if not terminal and ends_here:
             # The agent ran to its end and left nothing: no words, no tool call, no file. That is not this
@@ -15288,13 +15353,13 @@ async def _resp_execute(translator: _RespTranslator, *, org: str, member: str, s
             rec["error_message"] = _last_err
             status = "failed"
             rec["status"] = "failed"
-            await _turn_write(sid, lease.mark, {"status": "failed", "turn_status": "failed", "last_connection": name})
+            await _turn_note(sid, lease.mark, {"status": "failed", "turn_status": "failed", "last_connection": name})
             break
         if terminal:
             status = terminal
             rec["status"] = "done" if terminal == "completed" else terminal
-            await _turn_write(sid, lease.mark, {"status": rec["status"], "turn_status": rec["status"],
-                                                "last_connection": name})
+            await _turn_note(sid, lease.mark, {"status": rec["status"], "turn_status": rec["status"],
+                                               "last_connection": name})
             break
     await lease.keep()                   # what follows takes the session's files, browser and checkpoint for this turn
     produced = (await _collect_produced(sid, {f.get("filename", "") for f in files_in})
@@ -16232,7 +16297,8 @@ async def _hold_or_first(lease: _SessionLease, org: str, sid: str, resp_id: str,
     """Take the session for this request (_SessionLease.take), or answer with the response of the first request with its
     key. The key is reserved after the session is taken, so the lease names it from the start: a request refused by its
     own key waits for that first one, however long it takes to reserve it, and has the session after it when it was
-    refused or its server went. Any other request is refused at once. 503 when the first says nothing for _IDEM_START_S."""
+    refused or its server went. Other requests only wait for a cancelled turn to finish its save.
+    503 when the first says nothing for _IDEM_START_S."""
     asked, until, pause = {"key": sha, "hash": req_hash} if sha else None, time.monotonic() + _IDEM_START_S, 0.05
     while True:
         try:
@@ -16886,7 +16952,7 @@ async def create_response(body: CreateResponseBody, request: Request, lease: _Se
         """The turn was cancelled, or its client left, before it started: ended as cancelled, nothing restored, nothing
         run. Its card is written here, as a turn that starts writes it, so a new task stays in the lists."""
         _cancel_req.pop(resp_id, None)
-        await _turn_write(sid, lease.mark, {"status": "cancelled", "turn_status": "cancelled"})
+        await _turn_note(sid, lease.mark, {"status": "cancelled", "turn_status": "cancelled"})
         with contextlib.suppress(Exception):
             if base := _prefix_from_vertex(sid, await _vertex_get(sid)):
                 await _write_running_card({**_session_trace.get(sid, {}), "prefix": base, "last_response_id": resp_id},
@@ -18492,7 +18558,8 @@ def _tombstoned(name: str, ts: float, tombs: dict[str, float]) -> bool:
 
 
 async def _put_tombstone(sid: str, path: str,
-                         state: tuple[dict[str, tuple[str, bool]], dict[str, float]] | None = None) -> bool:
+                         state: tuple[dict[str, tuple[str, bool]], dict[str, float]] | None = None,
+                         *, ws_key: str = "") -> bool:
     """Record that an app removed `path` (see _newest_captures) → whether it was stored.
 
     The app's own copy of the path is dropped only AFTER the store accepted the record: without the
@@ -18501,7 +18568,8 @@ async def _put_tombstone(sid: str, path: str,
 
     Then it compacts: the app's copies under a removed directory, and the records of paths under it,
     are hidden by this one and are dropped. The agent's captures stay (a turn's record names them)."""
-    body = json.dumps({"filename": path, "removed_at": time.time()}).encode()
+    # A repeated removal may finish cleanup for this save, never for a later turn's save.
+    body = json.dumps({"filename": path, "removed_at": time.time(), "ws_key": ws_key}).encode()
     try:
         if not await _blob_put(_tomb_key(sid, path), body, kb=RESP_BLOB_KB):
             print(f"[workspace] tombstone rejected sid={sid} path=({backing.ws_path_label(path)})", flush=True)
@@ -19015,12 +19083,48 @@ def _refuse_if_busy(v: dict) -> None:
                         "before writing to its workspace.")
 
 
-async def _ws_busy_now(sid: str) -> None:
+async def _ws_busy_now(sid: str) -> dict:
     """_refuse_if_busy again, on the session as it is now, under the change lock. The route's first
     check read the session before it took the lock. A turn stamped running since then holds that
     lock while it restores the workspace (_resp_execute), so a change that waited behind it reads it
     running here and stops, instead of landing under a running turn."""
-    _refuse_if_busy(await _vertex_get(sid) or {})
+    v = await _vertex_get(sid) or {}
+    _refuse_if_busy(v)
+    return v
+
+
+async def _drop_save(key: str) -> bool:
+    """Retry a transient cleanup failure. A missing save is already gone."""
+    for pause in (0, 0.05, 0.2):
+        if pause:
+            await asyncio.sleep(pause)
+        try:
+            if await _blob_delete(key) or await _blob_get_or_raise(key) is None:
+                return True
+        except Exception:  # noqa: BLE001
+            continue
+    return False
+
+
+async def _retire_old_saves(sid: str, v: dict, *, retry: bool = False) -> bool:
+    """A delete or move rewrites the current save. Retire the previous one kept for readers and
+    any legacy archive left by an upgrade: neither should keep a copy under the old name."""
+    current = v.get("ws_key") or _ws_blob(sid)
+    removed = False
+    for old in (v.get("ws_key_before"), _ws_blob(sid)):
+        if not old or old == current:
+            continue
+        try:
+            # On a retry only, distinguish removing a remaining copy from an ordinary repeated DELETE (404).
+            if retry and not (await _blob_list(old, limit=1, kb=BLOB_KB)).get("items"):
+                continue
+            if await _drop_save(old):
+                removed = True
+                continue
+        except Exception:  # noqa: BLE001
+            pass
+        raise uhp_error(502, "internal_error", "The workspace changed but an older save could not be removed.")
+    return removed
 
 
 def _changeable(path: str, param: str = "path") -> str:
@@ -19121,13 +19225,14 @@ async def move_session_file(sid: str, path: str, body: WorkspaceMove, request: R
     if dest == member or dest.startswith(member + "/"):
         raise uhp_error(400, "invalid_input", "A path cannot move inside itself.", "to")
     async with _ws_change_lock(sid):
-        await _ws_busy_now(sid)
+        current = await _ws_busy_now(sid)
         _ws_outcome(await BACKING.workspace.move(sid, member, dest), member, dest)
         _ws_changed(sid)
         state = await _capture_state_or_none(sid)
         await _carry_captures(sid, member, dest, state)
-        recorded = await _put_tombstone(sid, member, state)
+        recorded = await _put_tombstone(sid, member, state, ws_key=current.get("ws_key") or "")
         _ws_changed(sid)                       # again: a read since then may have found the copies of the old name
+        await _retire_old_saves(sid, current)
         if not recorded:
             _ws_unrecorded("move")
     return {"session_id": sid, "path": member, "to": dest, "moved": True}
@@ -19140,7 +19245,7 @@ async def delete_session_file(sid: str, path: str, request: Request) -> dict:
     _refuse_if_busy(v)
     member = _changeable(path)
     async with _ws_change_lock(sid):
-        await _ws_busy_now(sid)
+        current = await _ws_busy_now(sid)
         outcome = await BACKING.workspace.delete(sid, member)
         if outcome == backing.WS_NOT_FOUND:
             # Nothing to remove, but a durable copy of the path may still answer the by-path read
@@ -19148,15 +19253,20 @@ async def delete_session_file(sid: str, path: str, request: Request) -> dict:
             # one to hide, and only then, so a run of deletes of paths that never existed stores
             # nothing. Recorded, it IS the delete the caller asked to repeat, and it answers so.
             state = await _capture_state_or_none(sid)
-            if state and any(n == member or n.startswith(member + "/") for n in state[0]):
-                if not await _put_tombstone(sid, member, state):
-                    _ws_unrecorded("delete")
-                _ws_changed(sid)
-                return {"session_id": sid, "path": member, "deleted": True}
-        _ws_outcome(outcome, member)
-        _ws_changed(sid)
-        recorded = await _put_tombstone(sid, member, await _capture_state_or_none(sid))
+            if not (state and any(n == member or n.startswith(member + "/") for n in state[0])):
+                # A prior attempt recorded the removal but may have left an older save behind.
+                if state and member in state[1] and current.get("ws_key"):
+                    tomb = json.loads(await _blob_get(_tomb_key(sid, member), kb=RESP_BLOB_KB) or b"{}")
+                    if tomb.get("ws_key") == current["ws_key"] and await _retire_old_saves(sid, current, retry=True):
+                        return {"session_id": sid, "path": member, "deleted": True}
+                _ws_outcome(outcome, member)
+        else:
+            _ws_outcome(outcome, member)
+            _ws_changed(sid)
+            state = await _capture_state_or_none(sid)
+        recorded = await _put_tombstone(sid, member, state, ws_key=current.get("ws_key") or "")
         _ws_changed(sid)                       # again: a read since then may have found the app's copy still there
+        await _retire_old_saves(sid, current)
         if not recorded:
             _ws_unrecorded("delete")
     return {"session_id": sid, "path": member, "deleted": True}

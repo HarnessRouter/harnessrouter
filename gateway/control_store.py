@@ -206,7 +206,8 @@ async def lease_read(org: str, sid: str) -> dict | None:
 
 async def lease_admit(org: str, sid: str, owner: str, ttl_s: int, *, fresh_s: float = 75.0, free=None,
                       work: dict | None = None, asked: dict | None = None, keep_s: int = 3600) -> dict:
-    """Take the session for `owner`, or say who has it: {fence, rejected, holder, asked}.
+    """Take the session for `owner`, or say who has it: {fence, rejected, holder, asked}. A refusal names that
+    holder's runner work and whether it still has a fresh hold, so a Stop can be followed through at admission.
 
     `asked` names the request the session is taken for ({key, hash} of its idempotency key), in the same write: whoever
     is refused is told it, and so knows its own request sent twice from another one. `keep_s` is how long the document
@@ -228,9 +229,9 @@ async def lease_admit(org: str, sid: str, owner: str, ttl_s: int, *, fresh_s: fl
         said = {"fence": 0, "rejected": True, "holder": str(held.get("owner") or ""),
                 "asked": held.get("asked") or {}}
         if float(held.get("expires") or 0) > now and now - float(held.get("ts") or 0) < fresh_s:
-            return said
+            return {**said, "fresh": True, "work": held.get("work") or {}}
         if free is not None and not await free(cur):
-            return said
+            return {**said, "fresh": False, "work": held.get("work") or {}}
         now = time.time()
         fence = max(int(now * 1000), int(held.get("fence") or 0) + 1)
         doc = {"id": doc_id, "pk": _pk(org), "kind": "lease", "fence": fence, "owner": owner, "ts": now, "expires": now + ttl_s,
