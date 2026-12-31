@@ -491,7 +491,7 @@ offers you providers that work.
 | `harnessrouter` | Claude Code, Codex, Hermes, Pi, DeepSeek Harness, OpenCode, Kilo Code, Qwen Code, Gemini CLI, Cline, Oh My Pi, goose, Kimi Code CLI, MiniMax Code, Grok Build, Aider, OpenHands, Agent Zero, CheetahClaws, MiMo Code, jcode, OpenSquilla, nanobot, ZeroClaw, System One (the open-weight models `laya`, `openthai-systemone` and `system-one-phase2`, served by the hosted service and billed to the key's credits), Deep Agents Code, fast-agent, Docker Agent, Mistral Vibe, Z Code, JiuwenSwarm, ViMax, fx, Dassi |
 | `vercel` | Claude Code, Codex, Hermes, Pi, DeepSeek Harness, OpenCode, Kilo Code, Qwen Code, Cline, Oh My Pi, goose, Kimi Code CLI, MiniMax Code, Grok Build, Aider, OpenHands, Agent Zero, CheetahClaws, MiMo Code, jcode, OpenSquilla, nanobot, ZeroClaw, Deep Agents Code, fast-agent, Docker Agent, Mistral Vibe, Z Code, JiuwenSwarm, ViMax, fx, Dassi |
 | `llmtr` | Claude Code, Codex, Hermes, Pi, DeepSeek Harness, OpenCode, Kilo Code, Qwen Code, Cline, Oh My Pi, goose, Kimi Code CLI, MiniMax Code, Grok Build, Aider, OpenHands, Agent Zero, MiMo Code, jcode, OpenSquilla, nanobot, ZeroClaw, Deep Agents Code, fast-agent, Docker Agent, Mistral Vibe, Z Code, JiuwenSwarm, ViMax, fx, Dassi |
-| `custom` | Claude Code, Codex (Responses format), Hermes, Pi, DeepSeek Harness, OpenCode, Kilo Code, Qwen Code, Cline, Oh My Pi, goose, Kimi Code CLI, MiniMax Code, Grok Build, Aider, OpenHands, Agent Zero, MiMo Code, jcode, OpenSquilla, nanobot, ZeroClaw, CheetahClaws (OpenAI format), Deep Agents Code (Responses format), fast-agent (OpenAI format), Docker Agent (OpenAI format), Mistral Vibe (OpenAI format), Z Code, JiuwenSwarm, ViMax (OpenAI format), JiuwenSwarm (OpenAI format), fx (OpenAI format), Dassi (OpenAI format) |
+| `custom` | Claude Code, Codex (Responses format), Hermes, Pi, DeepSeek Harness, OpenCode, Kilo Code, Qwen Code, Cline, Oh My Pi, goose, Kimi Code CLI, MiniMax Code, Grok Build, Aider, OpenHands, Agent Zero, MiMo Code, jcode, OpenSquilla, nanobot, ZeroClaw, CheetahClaws (OpenAI format), Deep Agents Code (Responses format), fast-agent (OpenAI format), Docker Agent (OpenAI format), Mistral Vibe (OpenAI format), Z Code, JiuwenSwarm, ViMax (OpenAI format), JiuwenSwarm (OpenAI format), fx (OpenAI format), Dassi (OpenAI format), TradingAgents (OpenAI format) |
 
 </details>
 
@@ -1873,6 +1873,22 @@ not a coding agent: its tools are the harness's MCP servers' and `run_command`, 
 the task's sandbox with no network (offered where the runner's sandbox and its network filter are on). See
 [Realtime Harness setup and verification](realtime.md) for connections, installation, sessions
 and what is not measured yet.
+
+### TradingAgents
+
+Add `tradingagents` to `HR_BACKENDS` and configure a custom OpenAI Chat Completions
+connection with tool calling. The first start verifies the TradingAgents v1.0.4
+source archive and builds the driver with the locked npm dependencies. The
+upstream Apache-2.0 licence stays with the driver.
+
+Yahoo supplies quotes and daily price history. Polymarket supplies prediction
+markets. For additional data such as filings and statements, set
+`TAURIC_API_KEY` through a secret reference in the harness environment.
+The model connection is separate. The driver offers a specialist only when
+its required data tools are available.
+
+Ask for a Markdown report with dated sources, then compare a second company
+in the same task. The report is for research and is not investment advice.
 
 ### ViMax
 

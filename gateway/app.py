@@ -1841,6 +1841,7 @@ _INTEGRATION_WIRING: dict[tuple[str, str], str] = {
     ("openrouter", "dassi"): "openai-api",     ("custom", "dassi"): "openai-api",
     ("tokenrouter", "dassi"): "tokenrouter",   ("vercel", "dassi"): "tokenrouter",
     ("llmtr", "dassi"): "tokenrouter",         ("harnessrouter", "dassi"): "tokenrouter",
+    ("custom", "tradingagents"): "openai-api",
     ("anthropic", "vimax"): "anthropic",
     ("openai", "vimax"): "openai",
     ("azure-foundry", "vimax"): "azure",
@@ -6893,7 +6894,7 @@ UHP_CONFORMANCE_CLASS = "full"
 _INPUT_REQUEST_BASES = {
     "agentzero", "aider", "cheetahclaws", "claude", "cline", "codex", "dcode", "docker-agent", "dsh", "fast-agent",
     "fx", "gemini", "goose", "grok", "hermes", "jcode", "kilo", "kimi", "mimo", "minimax", "nanobot", "omp",
-    "opencode", "openhands", "opensquilla", "pi", "realtime", "vibe", "vimax", "zcode", "zeroclaw"}
+    "opencode", "openhands", "opensquilla", "pi", "realtime", "tradingagents", "vibe", "vimax", "zcode", "zeroclaw"}
 _CANNOT_ASK = {"qoder", "systemone", "jiuwenswarm", "qwen", "dassi"}
 # How long a question's claim record lives (control_store.resp_set_pending_input): a question
 # stands until it is answered, voided by another turn, or expires by its own `expires_at`; a
@@ -8146,7 +8147,7 @@ _CUSTOM_FORMAT_BACKENDS = {
                # it, and the other two stay off these sets until a turn has run on one.
                "fx",
                # vimax: its client is the OpenAI SDK's chat.completions on a base address, and nothing else
-               "vimax",
+               "vimax", "tradingagents",
                # dassi: the extension speaks chat completions only
                "dassi"},
     "anthropic": {"claude", "opencode", "kilo", "pi", "dsh", "omp", "goose", "hermes", "openhands",
@@ -12144,12 +12145,14 @@ _MODEL_CATALOG["vimax"] = {"default": "gpt-5.5", "models": [   # ViMax's own def
 # scenarios per model, CLI 0.18.3): gpt-5.4, claude-sonnet-5.5 and claude-sonnet-5, each asked for
 # and each served as itself. The Messages wire it also speaks (an Anthropic CONNECTION, not an
 # Anthropic model id) is the Anthropic provider's column.
+_MODEL_CATALOG["tradingagents"] = {"default": "gpt-5.5", "models": ["gpt-5.5", "gpt-5.4"]}
+
 # Bases still qualifying their wider catalog. Each offers only the models measured on it so far, and
 # its default was chosen for that start rather than measured across every provider column, so the
 # catalog-wide rules for a measured base (gpt-6.1-sol leads the measured gpt-6 family wherever it is offered,
 # and is the default where it ran all five matrix scenarios) do not apply to it yet. This is the one
 # place that exception is written; a base leaves the set when its live column is in.
-_STILL_QUALIFYING: frozenset[str] = frozenset({"realtime", "vimax"})
+_STILL_QUALIFYING: frozenset[str] = frozenset({"realtime", "vimax", "tradingagents"})
 
 # _GPT_6_1_DEFAULT: gpt-6.1-sol is the default where gpt-5.4 was (2026-10-22: it costs less per token for more),
 # on the bases where it ran all five matrix scenarios through OpenAI, Azure and TokenRouter: codex, hermes, pi,
@@ -12487,7 +12490,7 @@ CHAT_ONLY_BACKENDS = ("qwen", "cline", "goose", "kimi", "aider", "openhands", "m
                       # a Responses-API-only id would be a picker row that fails on send here too.
                       "fx",
                       # vimax: ViMax's client calls chat.completions and has no Responses path
-                      "vimax",
+                      "vimax", "tradingagents",
                       # dassi: the extension speaks chat completions only
                       "dassi")
 _BARE_MODELS = {"", "claude", "codex", "anthropic", "bedrock", "openai", "hermes", "pi", "dsh", "deepseek", "omp"}
@@ -26584,6 +26587,27 @@ _BASE_CATALOG: dict[str, dict] = {
         # capability — the same honest limit every shell-bearing base carries.
         "tool_enforcement": "hard",
     },
+    "tradingagents": {
+        "label": "TradingAgents", "backend": "tradingagents", "status": "ready",
+        "system_prompt": ("Research listed companies using the available sources. Cite the source and date of each "
+                          "figure, distinguish reported results from estimates, and state that the report is not "
+                          "investment advice."),
+        "tools": [("calc", "Calculator"), ("write_file", "File Write"), ("run_command", "Shell"),
+                  ("load_skill", "Load Skill"), ("read_skill_resource", "Read Skill Resource"),
+                  ("quote", "Quote"), ("price_history", "Price History"), ("prediction_markets", "Prediction Markets"),
+                  ("statements", "Statements"), ("filings", "Filings"), ("filing_section", "Filing Section"),
+                  ("news", "News"), ("article", "Article"), ("profile", "Company Profile"),
+                  ("estimates", "Estimates"), ("comps", "Comparables"), ("ownership", "Ownership"),
+                  ("corporate_actions", "Corporate Actions"), ("technicals", "Technicals"),
+                  ("macro_series", "Macro Series"), ("find_instrument", "Find Instrument"),
+                  ("markets", "Markets"), ("tauric_view", "Tauric View"), ("screen", "Screen"),
+                  ("correlation", "Correlation"), ("returns_risk", "Returns and Risk"), ("beta", "Beta"),
+                  ("portfolio_risk", "Portfolio Risk"), ("optimize_portfolio", "Optimize Portfolio"),
+                  ("indicators", "Indicators"), ("dcf", "Discounted Cash Flow"), ("evidence", "Evidence"),
+                  ("run_agent", "Delegate Research"), ("update_plan", "Update Plan")],
+        "tool_enforcement": "hard",
+        "input_requests": True,
+    },
     "vimax": {
         "label": "ViMax", "backend": "vimax", "status": "ready",
         # Delivered as one more part of the system prompt ViMax builds for itself, after its own agent
@@ -30805,7 +30829,7 @@ class SetupBuildBody(BaseModel):
 # no environment and reads none of this instance's keys; realtime is a speech model with one shell
 # command at a time and no file tools, where Auto builds an agent that edits files; vimax makes films
 # and has no shell and no file editor, for the same reason; dassi works in a browser tab and has neither.
-_SETUP_NOT_AUTO = frozenset({"qoder", "realtime", "vimax", "dassi"})
+_SETUP_NOT_AUTO = frozenset({"qoder", "realtime", "vimax", "dassi", "tradingagents"})
 _SETUP_MEDIA_DECL = {"name": "media", "id": "mcp.media"}
 
 

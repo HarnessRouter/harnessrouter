@@ -11,7 +11,7 @@ import tempfile
 from vimax_backend import _job_server
 
 PROVIDERS = {"openai-api"}
-DEFAULT_MODEL = os.environ.get("TRADINGAGENTS_DEFAULT_MODEL", "")
+DEFAULT_MODEL = os.environ.get("TRADINGAGENTS_DEFAULT_MODEL", "gpt-5.5")
 BUNDLE = os.environ.get("HR_TRADINGAGENTS_BUNDLE", "/data/agent-tools/tradingagents/driver.cjs")
 DRIVER = str(pathlib.Path(__file__).with_name("tradingagents_driver.py"))
 _SESSION = re.compile(r"[A-Za-z0-9_-]{1,80}")
