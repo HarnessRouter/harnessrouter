@@ -1327,6 +1327,7 @@ if asks:
 
 # TradingAgents is opt-in. Only the bundle and upstream licence survive the install.
 TRADINGAGENTS_PIN=1.0.4
+TRADINGAGENTS_SPEC="esbuild@0.28.2 openai@6.49.0 zod@4.6.7 ajv@8.20.0 openapi-fetch@0.17.0 yahoo-finance2@4.0.6 yaml@2.9.1"
 TRADINGAGENTS_SHA=fe327188fd77d31899adf48afb961528dad2160db5e1c3ce9543209c9a4fbfd6
 TRADINGAGENTS_DRIVER=/app/runner/tradingagents_driver.mjs
 tradingagents_ident() {
@@ -1334,7 +1335,7 @@ tradingagents_ident() {
   echo "$(ident "$TRADINGAGENTS_PIN" "$TRADINGAGENTS_SHA") manifest:$(file_sha "$locks/package.json") lock:$(file_sha "$locks/package-lock.json") driver:$(file_sha "$TRADINGAGENTS_DRIVER")"
 }
 install_tradingagents() (
-  locks="$HR_LOCKS_DIR/npm/tradingagents" dest="$TOOLS/tradingagents"
+  dest="$TOOLS/tradingagents"
   ta_tmp="$(mktemp -d)" || return 1
   trap 'rm -rf -- "$ta_tmp"' EXIT
   curl -fsSL "https://github.com/TauricResearch/TradingAgents/archive/refs/tags/v${TRADINGAGENTS_PIN}.tar.gz" \
@@ -1343,10 +1344,12 @@ install_tradingagents() (
   unpack_dir "$ta_tmp" >/dev/null && iu_untar "$ta_tmp/source.tar.gz" "$ta_tmp/x" --strip-components=1 || return 1
   unpacked "$ta_tmp/x" LICENSE && unpacked "$ta_tmp/x" src/agents/loop.ts || return 1
 
-  # Build in the install uid's temporary home so esbuild never lands on the shared PATH.
-  iu cp "$locks/package.json" "$locks/package-lock.json" "$IU_HOME/" || return 1
-  ( cd "$IU_HOME" && iu npm ci --ignore-scripts --no-audit --no-fund ) || return 1
-  iu env NODE_PATH="$IU_HOME/node_modules" "$IU_HOME/node_modules/.bin/esbuild" "$TRADINGAGENTS_DRIVER" \
+  # Keep npm_locked's bin links and build dependencies off the shared PATH.
+  npm_is_locked tradingagents "$TRADINGAGENTS_SPEC" || return 1
+  mkdir -p "$ta_tmp/build/bin" || return 1
+  ( TOOLS="$ta_tmp/build"; npm_locked tradingagents ) || return 1
+  modules="$ta_tmp/build/npm/tradingagents/node_modules"
+  iu env NODE_PATH="$modules" "$modules/.bin/esbuild" "$TRADINGAGENTS_DRIVER" \
     --bundle --platform=node --target=node22 --format=cjs --alias:tradingagents="$ta_tmp/x" \
     --banner:js='#!/usr/bin/env node' > "$ta_tmp/driver.cjs" || return 1
   [ -s "$ta_tmp/driver.cjs" ] && iu node --check < "$ta_tmp/driver.cjs" || return 1
