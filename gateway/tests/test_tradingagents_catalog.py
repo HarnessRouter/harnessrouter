@@ -14,7 +14,12 @@ import tradingagents_backend as backend  # noqa: E402
 def test_tradingagents_routes_only_chat_completions():
     rows = {vendor: provider for (vendor, name), provider in gw._INTEGRATION_WIRING.items()
             if name == "tradingagents"}
-    assert rows == {"custom": "openai-api"}
+    assert rows == {
+        "openai": "openai",
+        "openrouter": "openai-api",
+        "vercel": "tokenrouter",
+        "custom": "openai-api",
+    }
     assert set(rows.values()) == backend.PROVIDERS
     assert {fmt for fmt, bases in gw._CUSTOM_FORMAT_BACKENDS.items() if "tradingagents" in bases} == {"openai"}
     assert "tradingagents" in gw.CHAT_ONLY_BACKENDS
