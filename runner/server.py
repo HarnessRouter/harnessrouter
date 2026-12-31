@@ -104,6 +104,7 @@ import realtime_backend   # the realtime base: its builder, its one-call relay r
 import realtime_shell   # run_command on the realtime base: one command in the task's sandbox (runner/realtime_shell.py)
 import dassi_backend   # the dassi base: its builder and its session probe (runner/dassi_backend.py)
 import vimax_backend   # the vimax base: its builder and its session probe (runner/vimax_backend.py)
+import tradingagents_backend
 import vimax_media     # the media server as the vimax driver reaches it: which entry it is, its two file routes
 import deeptutor_backend  # the deeptutor base: its builder and its session probe (runner/deeptutor_backend.py)
 
@@ -830,6 +831,7 @@ _SESSION_PRESENT = {
     # vimax: the conversation is one file in the workspace, which the driver puts back into ViMax's
     # loop every turn; a turn that names a session whose file is gone starts from nothing.
     "vimax": vimax_backend.session_present,
+    "tradingagents": tradingagents_backend.session_present,
     # dassi: the conversation is a record the driver keeps under .harness/dassi, and goes with each message.
     "dassi": dassi_backend.session_present,
     # deeptutor: conversation, loop checkpoint and SM-2 state live in .harness/deeptutor/<sid>/state.json.
@@ -3948,7 +3950,7 @@ _BRIDGED_TRANSPORTS = {"codex": ("sse",), "dsh": ("sse",), "goose": ("sse",), "g
                        # server reaches it as a stdio launcher, as for the CLI bases above.
                        "vimax": ("sse",),
                        # deeptutor's driver reuses vimax_tools' Streamable HTTP and stdio MCP client; SSE is bridged.
-                       "deeptutor": ("sse",)}
+                       "deeptutor": ("sse",), "tradingagents": ("sse",)}
 _MCP_BRIDGE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mcp_bridge.py")
 
 
@@ -4401,7 +4403,7 @@ def _compose_agent_doc(cwd: str, backend: str, agent_doc: str | None, skills_met
     instructions and its managed block (_write_agent_doc says what is in it); "" for a base that reads
     no workspace. Made from the turn's request alone, with nothing read from the workspace, so it is
     the owner's text whatever the agent has written there."""
-    if backend in ("systemone", "qoder", "realtime", "vimax", "dassi", "deeptutor"):
+    if backend in ("systemone", "qoder", "realtime", "vimax", "dassi", "deeptutor", "tradingagents"):
         return ""
     base = (agent_doc or "").strip()
     lines = [_AGENTS_BEGIN, "## Workspace", "",
@@ -21197,6 +21199,9 @@ BACKENDS = {
     # for realtime's reason: the driver writes the conversation and says its result on its way out.
     "vimax": {"providers": sorted(vimax_backend.PROVIDERS), "default_model": vimax_backend.DEFAULT_MODEL,
               "normalize": _claude_passthrough, "stop_grace": True},
+    "tradingagents": {"providers": sorted(tradingagents_backend.PROVIDERS),
+                      "default_model": tradingagents_backend.DEFAULT_MODEL,
+                      "normalize": _claude_passthrough, "stop_grace": True},
     # A task for Dassi's browser agent, in a one-turn driver that starts a browser of its own and emits claude's
     # stream-json itself. `stop_grace`: the browser writes its sign-ins on its way out.
     "dassi": {"providers": sorted(dassi_backend.PROVIDERS), "default_model": dassi_backend.DEFAULT_MODEL,
@@ -21522,7 +21527,7 @@ _GENERIC_STEP_BUDGET = {"codex", "dsh", "pi", "omp", "qwen", "gemini", "cline",
 # and name the call mcp__harnessrouter__ask_user in their trace: theirs is still read by that name, from the call's
 # own arguments (_ask_question_seen), and so is a turn that was given no nonce.
 _ASK_SERVER_NAME = "harnessrouter"
-_ASK_BUILTIN = frozenset({"realtime", "vimax", "deeptutor"})
+_ASK_BUILTIN = frozenset({"realtime", "vimax", "deeptutor", "tradingagents"})
 # The bases that cannot be served `ask_user`, and why: the runner takes no question on them whatever the request
 # says (_start_turn), and the gateway reports them as not taking one. Every other base takes MCP servers through
 # its builder, and every builder's writer takes a stdio entry ({name, command, args}, the plugin launcher's shape).
@@ -25005,6 +25010,16 @@ def _start_turn(req: TurnReq, identifier: str = "") -> dict:
                                          input_requests=bool(req.input_requests),
                                          autonomous=bool(req.autonomous),
                                          context=req.realtime_context)
+        elif backend == "tradingagents":
+            cmd = tradingagents_backend.build(
+                req.provider, auth, model, req.prompt, cwd, env, max_turns=req.max_turns,
+                relay=lambda base, key: _hermes_relay_route(base, key, chat_cache=True),
+                driver_cmd=_driver_cmd, resume_session_id=req.resume_session_id,
+                mcp_servers=req.mcp_servers, tools_disabled=req.tools_disabled,
+                timeout_seconds=_turn_cap(req.timeout_seconds),
+                agent_doc=_realtime_doc(agent_doc, turn_environment, req.tools_disabled),
+                skills=installed_skills, shell={**_shell_policy(), "withhold": list(req.env_secret or [])},
+                input_requests=bool(req.input_requests), autonomous=bool(req.autonomous))
         elif backend == "vimax":
             model = model or vimax_backend.DEFAULT_MODEL
             # The owner's instructions travel in the job: ViMax builds its own system prompt and the

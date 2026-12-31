@@ -15,7 +15,7 @@ listed, and only from inside the skill's own folder.
 SCRIPTS RUN WITH `run_command` (realtime_shell.py), in the task's sandbox, where the turn has it. A
 skill that carries scripts is then offered like any other: its scripts are among the files
 `read_skill_resource` reads, and `load_skill` names the skill's folder in the workspace, where the
-runner wrote it, so the model runs them there. Where the turn has no `run_command` (the setup
+runner wrote it, so the model can locate them. Where the turn has no `run_command` (the setup
 disabled it, or the instance runs tasks without a sandbox) such a skill cannot do what its
 instructions say, and is not offered.
 
@@ -239,8 +239,9 @@ def _part_of(text: str, arguments: dict, what: str) -> dict:
 
 def folder_line(folder: str) -> str:
     """What load_skill says of where a skill is, on a turn that runs commands: the folder the runner wrote it to."""
-    return (f"\n\nThis skill's files are in the folder `{folder}` of the workspace. Run its scripts with "
-            f"`run_command`, from that folder: `cd {folder} && ...`.")
+    return (f"\n\nThis skill's files are in the folder `{folder}` of the workspace. "
+            "Use `run_command` and follow the skill's working directory instructions. "
+            "For workspace outputs, run the script by its workspace-relative path without changing directory.")
 
 
 class SkillTools:
