@@ -14,6 +14,9 @@ open with `initialize` on `2025-06-18`.
 In the console, **MCP** in the account menu shows the address and the steps for Claude Code, Codex, Cursor and any other
 client, and can make a key for them.
 
+A connected client can do everything its key can do over the REST API, writes included: run tasks that spend credit,
+change and delete harnesses, delete sessions, store secrets. Give it a key for one workspace to hold it to that one.
+
 Clients behind the console use the same-origin proxy path:
 
 ```text
@@ -169,7 +172,7 @@ Where a tool differs from its route:
   `task_events` reads what the agent did so far, from a cursor.
 - An `Idempotency-Key` header is not passed on. A client sends its configured headers with every call, so a key there
   would answer each new task with the first one's result.
-- Long answers are cut, and say so. A text file is read on from `next_offset`. A binary file up to 4 MiB comes back as a
+- Long answers are cut, and say so. `task_get` shows the end of a long answer, or any part of it from `offset`. A text file is read on from `next_offset`. A binary file up to 4 MiB comes back as a
   link to `harnessrouter://sessions/{session}/files/{path}`, which `resources/read` serves under the caller's own key.
 - A request holds at most 1 MiB, so `file_upload` takes files up to about 700 KB. Larger ones go to `POST /v1/files`,
   and `task_run` takes the id it answers.

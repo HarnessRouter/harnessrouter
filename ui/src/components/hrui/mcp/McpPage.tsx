@@ -115,7 +115,7 @@ export function McpPage() {
       <p className="set-hint mp-fill">
         {made
           ? <>Your new key <b>{made.name}</b> <span className="mono">{keyMask(made.secret.slice(-4))}</span> is filled in below while this page is open. Manage it under <Link className="link-q inl" href="/keys">API Key</Link>.</>
-          : <>A new key reaches {everywhere ? 'every workspace' : <><b>{current.name}</b> only</>}. Or put a key you already have where it says <code>{KEY_HOLE}</code>.</>}
+          : <>A new key reaches {everywhere ? 'every workspace' : <><b>{current.name}</b> only</>}.</>}
       </p>
     </div>
   );

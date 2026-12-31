@@ -85,6 +85,10 @@ def _text(args: dict, key: str, *, required: bool) -> str | None:
         return None
     if not isinstance(v, str) or not v.strip():
         raise _BadArgument(f"`{key}` is a non-empty string.")
+    try:
+        v.encode()
+    except UnicodeEncodeError:          # half of a surrogate pair, which JSON can write and nothing can store
+        raise _BadArgument(f"`{key}` has a character that is not valid Unicode.") from None
     return v
 
 

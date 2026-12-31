@@ -16,6 +16,7 @@ import base64
 import binascii
 import json
 import logging
+import re
 import time
 from typing import Protocol
 from urllib.parse import quote, unquote
@@ -23,6 +24,9 @@ from urllib.parse import quote, unquote
 from mcp_control import CallToolResult, text_result
 
 _log = logging.getLogger(__name__)
+# type/subtype and any parameters, in the characters RFC 9110 gives them: it is stored, and sent as a header
+_TOKEN = r"[A-Za-z0-9!#$%&'*+.^_`|~-]+"
+_MEDIA_TYPE = re.compile(rf'{_TOKEN}/{_TOKEN}(?:[ \t]*;[ \t]*{_TOKEN}=(?:{_TOKEN}|"[ !#-\[\]-~]*"))*')
 
 
 class Refused(Exception):
@@ -126,10 +130,13 @@ _TOOLS: list[tuple[str, dict, str, dict]] = [
           answers={"type": "object", "description": "For a form: an answer for each question, by the question's id."})),
     ("task_get", _READ,
      "A task's status, and once it ends its answer, the files it made, and any question it ended on. `wait_seconds` "
-     "waits for the end and answers as soon as it comes.",
+     "waits for the end and answers as soon as it comes. Of a long answer, only the end is shown: read it from the "
+     "start with `offset` 0, and on from each `next_offset`.",
      _obj(["response_id"], response_id=_RID,
           wait_seconds={"type": "integer", "minimum": 0, "maximum": WAIT_MAX_S,
-                        "description": "How long to wait for the task to end (default 0)."})),
+                        "description": "How long to wait for the task to end (default 0)."},
+          offset={"type": "integer", "minimum": 0,
+                  "description": "Show the answer from this character on, not its end."})),
     ("task_events", _READ,
      "What the agent did, step by step, oldest first, also while the task runs. Covers the whole session. Pass the "
      "answer's `next` back as `cursor` to read on; `more` says whether there is more to read now.",
@@ -233,8 +240,9 @@ def _names(items, *keys: str) -> list[str]:
     return out
 
 
-def _task_view(r: dict) -> dict:
-    """A response as a model reads it: where it is, what it said, what it made, and what it asks."""
+def _task_view(r: dict, offset: int | None = None) -> dict:
+    """A response as a model reads it: where it is, what it said, what it made, and what it asks. Of a long answer it
+    has the end, which is where an agent says what it did, or the part that starts at `offset`."""
     status, meta = str(r.get("status") or ""), r.get("metadata") or {}
     out = {"response_id": r.get("id"), "session_id": meta.get("session_id"), "status": status,
            "model": r.get("served_model") or r.get("model")}
@@ -252,13 +260,16 @@ def _task_view(r: dict) -> dict:
             files += [str(a["filename"]) for a in part.get("annotations") or []
                       if isinstance(a, dict) and a.get("filename")]
     text = "\n\n".join(said)
-    if len(text) > FILE_TEXT:      # the end is the answer; what came before is in session_turns and task_events
-        text = f"(cut: the first {len(text) - FILE_TEXT} characters are left out)… {text[-FILE_TEXT:]}"
+    start = max(0, len(text) - FILE_TEXT) if offset is None else offset
+    end = start + FILE_TEXT
+    part = {"answer_characters": len(text), "answer_offset": start,
+            **({"next_offset": end} if end < len(text) else {})} if start or end < len(text) else {}
+    text = text[start:end]
     error, why = r.get("error"), r.get("incomplete_details")
     out.update(_given({"answer": text, "files": list(dict.fromkeys(files)),
                        "error": _cut(error.get("message"), FIELD_CAP) if isinstance(error, dict) else None,
                        "stopped_because": why.get("reason") if isinstance(why, dict) else None,
-                       "passed_over_questions": meta.get("voided_input_requests")}))
+                       "passed_over_questions": meta.get("voided_input_requests")}), **part)
     if question and status == "incomplete":
         out["question"] = question
     if status in _LIVE:
@@ -319,7 +330,7 @@ async def _task_get(seam: Seam, a: dict) -> dict:
         r = await seam.response(a["response_id"])
         left = until - time.monotonic()
         if str(r.get("status") or "") not in _LIVE or left <= 0:
-            return _task_view(r)
+            return _task_view(r, a.get("offset"))
         await asyncio.sleep(min(POLL_S, left))
 
 
@@ -400,6 +411,8 @@ async def _file_upload(seam: Seam, a: dict) -> dict:
         except (binascii.Error, ValueError):
             raise BadArgument("`base64` is not valid base64.") from None
     kind = a.get("media_type") or ("text/plain" if "text" in a else "application/octet-stream")
+    if not _MEDIA_TYPE.fullmatch(kind):
+        raise BadArgument("`media_type` is a type and a subtype, such as image/png, with any parameters after them.")
     f = await seam.upload(a["filename"], data, kind)
     return {"file_id": f.get("id"), "filename": f.get("filename"), "bytes": f.get("bytes")}
 
@@ -468,10 +481,26 @@ _CALLS = {
 }
 
 
+_WHOLE = {n: {k for k, p in s["properties"].items() if p.get("type") == "integer"} for n, _, _, s in _TOOLS}
+
+
+def _checked(name: str, arguments: dict) -> dict:
+    """The arguments with each whole number as an int: JSON Schema takes 5.0 for an integer, and slicing does not. Text
+    that is not Unicode (half of a surrogate pair, which JSON can write) is refused here by its field's name: nothing
+    after this can store or send it."""
+    for k, v in arguments.items():
+        try:
+            json.dumps(v, ensure_ascii=False).encode()
+        except UnicodeEncodeError:
+            raise BadArgument(f"`{k}` has a character that is not valid Unicode.") from None
+    whole = _WHOLE[name]
+    return {k: int(v) if k in whole else v for k, v in arguments.items()}
+
+
 async def run(seam: Seam, name: str, arguments: dict) -> CallToolResult:
     """One call of a tool of this module. Its arguments were checked against its inputSchema by the registry."""
     try:
-        out = await _CALLS[name](seam, arguments)
+        out = await _CALLS[name](seam, _checked(name, arguments))
         return out if "content" in out and "isError" in out else text_result(_json(out))
     except Refused as e:
         return text_result(e.message or "The call was refused.", True)

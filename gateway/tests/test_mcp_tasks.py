@@ -17,6 +17,7 @@ import uuid
 
 import pytest
 from fastapi.testclient import TestClient
+from pydantic import Field
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 import app as gw  # noqa: E402  (environment: conftest.py)
@@ -101,8 +102,8 @@ def api(served, monkeypatch):
 
 
 def rpc(api, key: str, method: str, params: dict, name: str = "", **headers) -> dict:
-    r = api.post("/v1/mcp", json={"jsonrpc": "2.0", "id": 1, "method": method, "params": {**params, "_meta": PROTOCOL}},
-                 headers={"Authorization": f"Bearer {key}", "MCP-Protocol-Version": "2026-07-28", "Mcp-Method": method,
+    r = api.post("/v1/mcp", content=json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": {**params, "_meta": PROTOCOL}}),
+                 headers={"Content-Type": "application/json", "Authorization": f"Bearer {key}", "MCP-Protocol-Version": "2026-07-28", "Mcp-Method": method,
                           **({"Mcp-Name": name} if name else {}), **headers})
     assert r.status_code == 200, r.text
     return r.json()
@@ -191,6 +192,74 @@ def test_a_task_answers_at_once_runs_on_and_is_continued_in_its_session(api, age
     ok(call(api, "task_get", response_id=more["response_id"], wait_seconds=10))
     turns = ok(call(api, "session_turns", session_id=t["session_id"]))["turns"]
     assert [(x["asked"], x["answer"]) for x in turns] == [("Write a poem", "DONE"), ("Shorter", "DONE")]
+
+
+def test_a_long_answer_is_read_from_its_start(api, agent):
+    agent.say = "".join(f"{i:06d}" for i in range(9000))
+    t = ran(api, made(api))
+    assert (t["answer"], t["answer_characters"]) == (agent.say[-mt.FILE_TEXT:], len(agent.say)) and "next_offset" not in t
+    assert t["answer_offset"] == len(agent.say) - mt.FILE_TEXT
+    got, at = "", 0
+    while at is not None:
+        page = ok(call(api, "task_get", response_id=t["response_id"], offset=at))
+        assert page["answer_offset"] == at if "answer_offset" in page else True
+        got, at = got + page["answer"], page.get("next_offset")
+    assert got == agent.say
+    assert "answer" not in ok(call(api, "task_get", response_id=t["response_id"], offset=len(agent.say)))
+    agent.say = "short"
+    assert not {"answer_offset", "answer_characters", "next_offset"} & set(ran(api, made(api)))
+
+
+def test_a_whole_number_written_with_a_point_is_that_number(api, agent, monkeypatch):
+    ws = Workspace()
+    monkeypatch.setattr(gw.BACKING, "workspace", ws)
+    hid = made(api)
+    t = ran(api, hid, max_step=3.0, timeout_seconds=60.0)
+    assert repr((agent.calls[0]["max_step"], agent.calls[0]["timeout_s"])) == "(3, 60)"
+    sid = t["session_id"]
+    ws.held[(sid, "a.txt")] = b"0123456789"
+    assert ok(call(api, "session_file_read", session_id=sid, path="a.txt", offset=5.0))["text"] == "56789"
+    assert ok(call(api, "task_get", response_id=t["response_id"], wait_seconds=1.0, offset=1.0))["answer"] == "ONE"
+    limits = []
+    listed_by = gw.list_sessions
+
+    async def listing(*args, **kw):
+        limits.append(kw["limit"])
+        return await listed_by(*args, **kw)
+    monkeypatch.setattr(gw, "list_sessions", listing)
+    ok(call(api, "session_list", harness_id=hid, limit=1.0))
+    assert repr(limits) == "[1]"
+    assert len(ok(call(api, "session_turns", session_id=sid, limit=1.0))["turns"]) == 1
+    listed = {t["name"]: t["inputSchema"]["properties"] for t in mt.tools()}
+    assert {(n, k) for n, ks in mt._WHOLE.items() for k in ks} == {
+        (n, k) for n, ps in listed.items() for k, p in ps.items() if p.get("type") == "integer"}
+
+
+def test_a_value_the_route_cannot_take_is_named_and_not_quoted(api, agent, monkeypatch):
+    hid, bad = made(api), "secret-\ud800"
+    sid = ran(api, hid)["session_id"]
+    for tool, field, args in (("task_run", "model", {"harness_id": hid, "prompt": "p", "model": bad}),
+                              ("task_run", "file_ids", {"harness_id": hid, "prompt": "p", "file_ids": [bad]}),
+                              ("session_rename", "title", {"session_id": sid, "title": bad}),
+                              ("mcp_secret_set", "token", {"ref": "r", "token": bad}),
+                              ("mcp_secret_set", "url", {"ref": "r", "token": "t0ken-1", "url": bad})):
+        said = refused(call(api, tool, **args))
+        assert f"`{field}`" in said and "secret-" not in said and "moment" not in said, (tool, said)
+
+    class Task(gw.CreateResponseBody):
+        previous_response_id: str = Field(default="", max_length=3)
+
+    class Secret(gw.McpSecretBody):
+        token: str = Field(max_length=3)
+
+    class Title(gw.SessionPatch):
+        title: str = Field(max_length=3)
+    for body, tool, field, args in ((("CreateResponseBody", Task), "task_continue", "response_id", {"response_id": "secret-r", "prompt": "p"}),
+                                    (("McpSecretBody", Secret), "mcp_secret_set", "token", {"ref": "r", "token": "secret-t"}),
+                                    (("SessionPatch", Title), "session_rename", "title", {"session_id": sid, "title": "secret-n"})):
+        monkeypatch.setattr(gw, *body)
+        said = refused(call(api, tool, **args))
+        assert f"`{field}`" in said and "secret-" not in said and "moment" not in said, (tool, said)
 
 
 def test_a_clients_fixed_idempotency_key_does_not_answer_a_new_task_with_an_old_one(api, agent):
@@ -287,6 +356,10 @@ def test_an_uploaded_file_reaches_the_agent(api, agent):
     sent = {x["filename"]: base64.b64decode(x["content_b64"]) for x in agent.calls[-1]["files_in"]}
     assert sent == {"notes.txt": "héllo".encode(), "dot.png": PNG}
     assert "base64" in refused(call(api, "file_upload", filename="x", base64="***"))
+    for kind in ("text/plain; charset=utf-8", 'text/x; a="b c"; d=e', "application/vnd.api+json"):
+        ok(call(api, "file_upload", filename="x", text="x", media_type=kind))
+    for kind in ("text", "text/", "/plain", "text/plain\r\nX-A: b", "text/plain\n", "text/pl\u0105in", "text/plain; charset", "a b/c"):
+        assert "`media_type`" in refused(call(api, "file_upload", filename="x", text="x", media_type=kind)), kind
     assert "either" in refused(call(api, "file_upload", filename="x"))
     assert "No file" in refused(call(api, "task_run", harness_id=made(api), prompt="p", file_ids=["file_" + "0" * 32]))
 

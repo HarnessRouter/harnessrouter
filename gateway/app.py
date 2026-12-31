@@ -55,7 +55,7 @@ from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from starlette.background import BackgroundTask
-from pydantic import AliasChoices, BaseModel, ConfigDict, Field, model_validator
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, ValidationError, model_validator
 from pydantic_core import PydanticCustomError
 from starlette.datastructures import Headers
 
@@ -19340,6 +19340,13 @@ async def delete_mcp_secret_public(ref: str, request: Request) -> dict:
     return await _mcp_secret_delete(org, ref, ws=ws, scoped=scoped)
 
 
+def _mcp_bad_fields(e: ValidationError, said: dict[str, str] | None = None) -> str:
+    """The fields a route's body refused, each once, by the name the tool gives it. Never a value: it can be a secret."""
+    names = dict.fromkeys(str(x["loc"][0]) if x["loc"] else "" for x in e.errors(include_input=False, include_url=False))
+    named = [f"`{(said or {}).get(n, n)}`" for n in names if n]
+    return f"{' and '.join(named) or 'a field'} has a value that can't be used. Correct it and call again."
+
+
 class _McpSecretSeam:
     """mcp_secret_control's seam on this gateway: each tool calls its route with the request it serves, so the
     key is resolved, the workspace chosen and a reach refused exactly as on PUT and DELETE /v1/mcp-secrets/{ref}."""
@@ -19357,7 +19364,10 @@ class _McpSecretSeam:
             raise mcp_secret_control.Refused("error", d if isinstance(d, str) else "") from None
 
     async def store(self, ref: str, token: str, url: str | None, env: bool) -> dict:
-        body = McpSecretBody(token=token, url=url, env=env)
+        try:
+            body = McpSecretBody(token=token, url=url, env=env)
+        except ValidationError as e:
+            raise mcp_secret_control.Refused("invalid_input", f"The arguments do not make a call: {_mcp_bad_fields(e)}") from None
         return await self._answering(put_mcp_secret_public(ref, body, self.request))
 
     async def delete(self, ref: str) -> dict:
@@ -32679,7 +32689,13 @@ class _McpTaskSeam:
         return mcp_tasks.Refused("error", d if isinstance(d, str) else "") if e.status_code < 500 else e
 
     async def respond(self, body: dict) -> dict:
-        return await self._answering(create_response(CreateResponseBody(**body), self.request))
+        try:
+            sent = CreateResponseBody(**body)
+        except ValidationError as e:
+            raise mcp_tasks.BadArgument(_mcp_bad_fields(e, {
+                "input": "prompt", "metadata": "harness_id", "previous_response_id": "response_id",
+                "reasoning": "reasoning_effort"})) from None
+        return await self._answering(create_response(sent, self.request))
 
     async def response(self, rid: str) -> dict:
         return await self._answering(get_response(rid, self.request))
@@ -32705,7 +32721,11 @@ class _McpTaskSeam:
         return await self._answering(session_turns(sid, self.request, limit=limit))
 
     async def session_rename(self, sid: str, title: str) -> dict:
-        return await self._answering(patch_session(sid, SessionPatch(title=title), self.request))
+        try:
+            sent = SessionPatch(title=title)
+        except ValidationError as e:
+            raise mcp_tasks.BadArgument(_mcp_bad_fields(e)) from None
+        return await self._answering(patch_session(sid, sent, self.request))
 
     async def session_delete(self, sid: str) -> dict:
         return await self._answering(delete_trace(sid, self.request))
