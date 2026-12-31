@@ -39,6 +39,25 @@ def _cut(text: str, limit: int, measure: Callable[[str], int]) -> int:
     return n
 
 
+# An address written as plain text, up to a *, a ~~ or a character no address has.
+_ADDRESS = re.compile(r"https?://(?:[A-Za-z0-9_\-./?#\[\]@!$&'()+,;=%:]|~(?!~))+")
+
+
+def keep_addresses(text: str, keep: Callable[[str], str]) -> str:
+    """`text` with keep(address) in place of each address written as plain text, so a channel's formatting does not
+    read the _ in …/src/__init__.py: GitHub's Markdown links such an address whole. The sentence's punctuation
+    after it stays outside, and so does a _ that closes formatting opened before it (_see https://e.com/a_)."""
+    def one(m: re.Match) -> str:
+        found = m.group(0)
+        address = found.rstrip("?!.,:;'()[]_")
+        rest = found[len(address):]
+        marks = rest[:len(rest) - len(rest.lstrip("_"))]
+        if marks and re.split(r"[/#=]", address)[-1].startswith(marks):      # …/__tests__ is a name to its end
+            address += marks
+        return keep(address) + found[len(address):]
+    return _ADDRESS.sub(one, text)
+
+
 def _split_at(text: str, limit: int, measure: Callable[[str], int]) -> int:
     """Where to end a part: a blank line in its second half, else a line break, else a space, else hard."""
     n = _cut(text, limit, measure)

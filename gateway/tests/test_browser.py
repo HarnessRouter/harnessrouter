@@ -15,8 +15,11 @@ import asyncio
 import base64
 import json
 import os
+import shutil
+import subprocess
 import sys
 import time
+import types
 import urllib.parse
 import zlib
 from pathlib import Path
@@ -495,6 +498,50 @@ def test_a_turn_browses_and_the_session_is_priced_metered_and_stopped(client, wo
     asyncio.run(gw._browser_close(sid, "turn_end"))
 
 
+@pytest.mark.parametrize("asked, opened", [
+    ("example.com/login?next=https://example.com/home", "https://example.com/login?next=https://example.com/home"),
+    ("example.com", "https://example.com"),
+    ("http://example.com/?u=https://a.example", "http://example.com/?u=https://a.example"),
+    ("HTTPS://example.com/", "HTTPS://example.com/"),
+])
+def test_an_address_without_a_scheme_may_hold_another_address(monkeypatch, asked, opened):
+    """The :// of an address in the query was read as the address's own scheme, and the page was refused as "a non-web
+    address"."""
+    went = []
+
+    class Tab:
+        url = "https://example.com/"
+
+        async def goto(self, url, wait_until=None):
+            went.append(url)
+
+        async def title(self):
+            return ""
+
+        async def evaluate(self, js, arg=None):
+            return []
+
+    async def quiet(*a, **k):
+        return None
+
+    async def public(host):
+        return False
+    monkeypatch.setattr(browser_plane.registry, "bump", quiet)
+    monkeypatch.setattr(browser_plane, "resolves_private", public)
+    s = types.SimpleNamespace(sid="s1", page=Tab(), pointer=None, vendor_id="bu_1", allow=[], deny=[], host_cache={})
+    asyncio.run(browser_plane.call(s, "navigate", {"url": asked}))
+    assert went == [opened]
+
+
+def test_another_scheme_is_still_refused(monkeypatch):
+    async def quiet(*a, **k):
+        return None
+    monkeypatch.setattr(browser_plane.registry, "bump", quiet)
+    s = types.SimpleNamespace(sid="s1", page=None, pointer=None, vendor_id="bu_1", allow=[], deny=[], host_cache={})
+    with pytest.raises(browser_plane.BrowserToolError, match="a file address"):
+        asyncio.run(browser_plane.call(s, "navigate", {"url": "file:///etc/passwd"}))
+
+
 def test_whole_number_tool_arguments_are_validated_before_the_browser_acts(client, world):
     reg, _, _ = world
     reg.record = _record()
@@ -809,7 +856,8 @@ def test_no_secret_ever_reached_a_caller():
         assert VENDOR_KEY not in body and CDP not in body and "SENTINEL" not in body
 
 
-def test_two_first_calls_at_once_open_one_browser(client, world, monkeypatch):
+@pytest.mark.parametrize("reattach", [False, True])
+def test_two_first_calls_at_once_open_one_browser(client, world, monkeypatch, reattach):
     """A CLI that issues tool calls in parallel (pi) sent navigate and screenshot together as a
     task's first browser calls; both found no session and both opened a browser at the vendor,
     and only the one registered last was ever stopped (hr-test, 2026-09-25: two open rows, one
@@ -819,23 +867,40 @@ def test_two_first_calls_at_once_open_one_browser(client, world, monkeypatch):
     hid = _harness(client)
     _include(client, hid)
     sid = _session_of(hid)
-    real = browser_plane.connector
-
-    async def slow_connect(cdp):          # the vendor answered; the CDP connect takes a moment
-        await asyncio.sleep(0.02)
-        return await real(cdp)
-    monkeypatch.setattr(browser_plane, "connector", slow_connect)
     cfg = {"allow_domains": [], "deny_domains": []}
+    connections = 0
 
     async def both():
+        if reattach:  # a replica with a record but no local attachment
+            session = await browser_plane.open_session(sid, hid, ORG, WS, [], [])
+            await browser_plane.detach(session)
+
+        connecting, second_started = asyncio.Event(), asyncio.Event()
+        real = browser_plane.connector
+
+        async def slow_connect(cdp):
+            nonlocal connections
+            connections += 1
+            connecting.set()
+            await asyncio.wait_for(second_started.wait(), 2)
+            return await real(cdp)
+
+        async def screenshot():
+            await asyncio.wait_for(connecting.wait(), 2)
+            second_started.set()  # the record exists, but the connection is still in progress
+            return await gw._browser_plug_call(
+                2, hid, sid, ORG, WS, "screenshot", plugs_plane.find("browser", "screenshot"), {}, cfg, time.time())
+
+        monkeypatch.setattr(browser_plane, "connector", slow_connect)
         return await asyncio.gather(
             gw._browser_plug_call(1, hid, sid, ORG, WS, "navigate", plugs_plane.find("browser", "navigate"), {"url": "example.com"}, cfg, time.time()),
-            gw._browser_plug_call(2, hid, sid, ORG, WS, "screenshot", plugs_plane.find("browser", "screenshot"), {}, cfg, time.time()))
+            screenshot())
     a, b = asyncio.run(both())
     assert json.loads(a.body)["result"]["isError"] is False and json.loads(b.body)["result"]["isError"] is False
     assert len(ven.created) == 1, ven.created          # one browser at the vendor, not two
     opens = [r for r in _rows(hid) if r["tool"] == "open"]
-    assert len(opens) == 1
+    assert len(opens) == (0 if reattach else 1)
+    assert connections == 1  # one local page and one action lock for both calls
     asyncio.run(gw._browser_close(sid, "turn_end"))
     stops = [r for r in _rows(hid) if r["tool"] == "session"]
     assert len(stops) == 1 and json.loads(stops[0]["detail"])["vendor_session"] == "bu_1"
@@ -1375,3 +1440,32 @@ def test_a_long_page_and_a_wide_snapshot_come_back_whole(monkeypatch):
     with pytest.raises(browser_plane.BrowserToolError) as e:
         asyncio.run(browser_plane.call(s, "click", {"ref": "e1"}))
     assert str(e.value) == "The click did not land: first line\n" + "detail " * 100
+
+
+_DOM_JS = r"""
+const fs = require('fs');
+const snapshot = eval(fs.readFileSync(0, 'utf8'));
+const button = (name) => { const at = {}; return {tagName: 'BUTTON', innerText: name, hidden: false,
+  getAttribute: (k) => (k in at ? at[k] : null), setAttribute: (k, v) => { at[k] = v; }, removeAttribute: (k) => { delete at[k]; },
+  getBoundingClientRect() { return this.hidden ? {width: 0, height: 0} : {width: 80, height: 20}; }}; };
+const all = ['Menu item', 'Save', 'Delete'].map(button);
+global.getComputedStyle = () => ({visibility: 'visible', display: 'block'});
+global.document = {querySelectorAll: (sel) => (sel === '[data-hr-ref]' ? all.filter((el) => el.getAttribute('data-hr-ref') !== null) : all)};
+const holders = () => { const out = {}; for (const el of all) { const r = el.getAttribute('data-hr-ref'); if (r) (out[r] = out[r] || []).push(el.innerText); } return out; };
+snapshot(0); const open = holders();
+all[0].hidden = true; snapshot(0); const closed = holders();
+all[0].hidden = false; snapshot(1); const first = holders();
+console.log(JSON.stringify({open, closed, first}));
+"""
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node is not here")
+def test_a_ref_stands_on_one_element_after_another_snapshot():
+    """An element that was hidden by the second snapshot kept its ref from the first, so e1 was both the closed menu's
+    item and the first button on the page, and a click on e1 went to the menu's item."""
+    r = subprocess.run(["node", "-e", _DOM_JS], input=browser_plane._SNAPSHOT_JS, capture_output=True, text=True, timeout=30)
+    assert r.returncode == 0, r.stderr
+    got = json.loads(r.stdout)
+    assert got["open"] == {"e1": ["Menu item"], "e2": ["Save"], "e3": ["Delete"]}
+    assert got["closed"] == {"e1": ["Save"], "e2": ["Delete"]}
+    assert got["first"] == {"e1": ["Menu item"]}              # max_elements=1: nothing past it keeps an old ref

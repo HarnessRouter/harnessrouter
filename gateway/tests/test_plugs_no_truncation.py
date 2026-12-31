@@ -65,6 +65,41 @@ def test_a_github_list_says_when_github_has_more_and_reads_on_by_page(monkeypatc
     assert out["total"] == 450 and len(out["items"]) == 100 and "Read on with page=2" in out["notice"]
 
 
+def test_a_workflow_run_with_many_jobs_shows_them_all_or_says_there_are_more(monkeypatch):
+    total = 40
+
+    def handle(r):
+        if not r.url.path.endswith("/jobs"):
+            return httpx.Response(200, json={"id": 9, "status": "completed", "conclusion": "failure"})
+        size, page = int(r.url.params.get("per_page", "30")), int(r.url.params.get("page", "1"))     # 30: GitHub's default
+        rows = [{"id": i, "name": f"job{i}", "conclusion": "failure" if i == total else "success"}
+                for i in range(1, total + 1)][(page - 1) * size:page * size]
+        link = {"link": '<https://api.github.com/x?page=2>; rel="next"'} if page * size < total else {}
+        return httpx.Response(200, json={"total_count": total, "jobs": rows}, headers=link)
+    _vendor(monkeypatch, handle)
+    out = json.loads(_call("github", "get_workflow_run", {"run_id": 9}, GH))
+    assert len(out["jobs"]) == 40 and out["jobs"][-1]["conclusion"] == "failure" and "notice" not in out
+    total = 140
+    first = json.loads(_call("github", "get_workflow_run", {"run_id": 9}, GH))
+    assert list(first)[0] == "notice" and "Read on with page=2" in first["notice"] and len(first["jobs"]) == 100
+    rest = json.loads(_call("github", "get_workflow_run", {"run_id": 9, "page": 2}, GH))
+    assert len(rest["jobs"]) == 40 and rest["jobs"][-1]["name"] == "job140" and "notice" not in rest
+
+
+def test_a_commit_with_many_files_says_there_are_more_and_reads_on(monkeypatch):
+    def handle(r):
+        page = int(r.url.params.get("page", "1"))                                       # GitHub: 300 files at a time
+        names = [f"f{i}" for i in range(1, 451)][(page - 1) * 300:page * 300]
+        return httpx.Response(200, json={"sha": "abc", "commit": {"message": "m"}, "stats": {"total": 450},
+                                         "files": [{"filename": n, "status": "modified"} for n in names]},
+                              headers={"link": '<https://api.github.com/x?page=2>; rel="next"'} if page == 1 else {})
+    _vendor(monkeypatch, handle)
+    first = json.loads(_call("github", "get_commit", {"sha": "abc"}, GH))
+    assert len(first["files"]) == 300 and list(first)[0] == "notice" and "Read on with page=2" in first["notice"]
+    rest = json.loads(_call("github", "get_commit", {"sha": "abc", "page": 2}, GH))
+    assert [rest["files"][0]["filename"], rest["files"][-1]["filename"]] == ["f301", "f450"] and "notice" not in rest
+
+
 def test_a_github_job_log_and_refusal_come_back_whole(monkeypatch):
     log = "".join(f"step {i}: " + "o" * 100 + "\n" for i in range(2_000))               # past the old 60,000
     _vendor(monkeypatch, lambda r: httpx.Response(200, text=log))
@@ -102,8 +137,8 @@ def test_microsoft_saying_it_has_more_is_said_and_a_message_and_a_file_are_whole
 
 
 def test_vercel_reads_every_log_line_and_says_when_it_has_more_deployments(monkeypatch):
-    seen = _vendor(monkeypatch, lambda r: httpx.Response(200, json=[{"type": "stdout", "payload": {"text": f"l{i}"}}
-                                                                      for i in range(3_000)]))
+    seen = _vendor(monkeypatch, lambda r: httpx.Response(200, json={"id": "dpl_1", "projectId": "prj_1"} if "/v13/" in r.url.path else [
+        {"type": "stdout", "payload": {"text": f"l{i}"}} for i in range(3_000)]))
     out = _call("vercel", "get_deployment_logs", {"id": "dpl_1"}, VC)
     assert seen[-1].url.params["limit"] == "-1" and len(out.splitlines()) == 3_000     # Vercel's own "all of them"
     _vendor(monkeypatch, lambda r: httpx.Response(200, json={

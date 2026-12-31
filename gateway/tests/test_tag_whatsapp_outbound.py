@@ -280,16 +280,40 @@ def test_the_sweep_drops_a_hold_past_its_days_and_marks_it_undelivered(w, monkey
     ("~~gone~~", "~gone~"), ("[docs](https://example.com)", "docs: https://example.com"),
     ("<https://example.com>", "<https://example.com>"), ("[https://example.com](https://example.com)", "https://example.com"),
     ("![chart](https://example.com/c.png)", "chart: https://example.com/c.png"),
+    ("[Foo](https://e.com/Foo_(bar)_baz) ok", "Foo: https://e.com/Foo_(bar)_baz ok"),
+    ("[Foo](https://e.com/Foo_(bar)#History)", "Foo: https://e.com/Foo_(bar)#History"),
+    ("[https://e.com/Foo_(bar)](https://e.com/Foo_(bar))", "https://e.com/Foo_(bar)"),
+    ("([Foo](https://e.com/Foo_(bar)))", "(Foo: https://e.com/Foo_(bar))"),
+    ("![a](https://e.com/a_(1).png \"t\")", "a: https://e.com/a_(1).png"),
     ("`**not bold**` stays", "`**not bold**` stays"), ("* one\n+ two\n- three", "- one\n- two\n- three"),
     ("1. first\n2. second", "1. first\n2. second"), ("> quoted", "> quoted"),
     ("| a | b |\n|---|:-:|\n| 1 | **2** |", "a · b\n1 · *2*"),
+    ("| `a \\| b` | either \\| or |", "`a | b` · either | or"), ("| a \\||", "a |"), ("| a | | c", "a · c"),
     ("```python\nx = 2 * 3 * 4  # **no**\n```", "```python\nx = 2 * 3 * 4  # **no**\n```"),
     ("a * b * c", "a * b * c"), ("snake_case_name", "snake_case_name"), ("2*3", "2*3"),
+    ("```npm i```\n**bold**", "```npm i```\n*bold*"), ("Use ```a **b** c``` *now*", "Use ```a **b** c``` _now_"),
     ("**[link](https://e.com)**", "*link: https://e.com*"), ("", ""),
     ("***both***", "*_both_*"), ("___both___", "*_both_*"), ("**bold *both***", "*bold _both_*"),
-    ("**bold *both* bold** and *italic*", "*bold _both_ bold* and _italic_"), ("## ***Both***", "*_Both_*")])
+    ("**bold *both* bold** and *italic*", "*bold _both_ bold* and _italic_"), ("## ***Both***", "*_Both_*"),
+    ("Used mcp__github__create_issue", "Used mcp__github__create_issue"), ("MY__ENV__VAR", "MY__ENV__VAR"),
+    ("## mcp__github__create_issue", "*mcp__github__create_issue*"), ("(__bold__), a__b", "(*bold*), a__b"),
+    ("**bold**text", "*bold*text"),
+    ("In https://e.com/src/__init__.py.", "In https://e.com/src/__init__.py."),
+    ("https://e.com/__a__ and https://e.com/__b__.", "https://e.com/__a__ and https://e.com/__b__."),
+    ("## See https://e.com/__tests__/a **now**", "*See https://e.com/__tests__/a now*"),
+    ("**https://e.com/__tests__/a**, __b__", "*https://e.com/__tests__/a*, *b*"), ("__https://e.com/a__", "*https://e.com/a*"),
+    ("| https://e.com/__a__/b | __c__ |", "https://e.com/__a__/b · *c*"),
+    ("https://e.com/a,**b** https://e.com/a。__b__", "https://e.com/a,*b* https://e.com/a。*b*")])
 def test_markdown_becomes_whatsapp_formatting(md, out):
     assert wo.to_whatsapp(md) == out
+
+
+@pytest.mark.parametrize("part", ["__a ", "[a"])
+def test_a_very_long_line_is_sent_unformatted(part):
+    long = (part * 32000)[:32000].strip()
+    began = time.monotonic()
+    assert wo.to_whatsapp(f"**a**\n{long}\n**b**") == f"*a*\n{long}\n*b*"
+    assert time.monotonic() - began < 0.5
 
 
 # ── the port turns.py reaches ────────────────────────────────────────────────

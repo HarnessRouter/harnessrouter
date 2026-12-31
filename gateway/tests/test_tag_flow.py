@@ -734,6 +734,25 @@ def test_italic_inside_bold_closes_before_it(md, out):
     assert tg.to_html(md) == out
 
 
+@pytest.mark.parametrize("md, out", [
+    ("Used mcp__github__create_issue", "Used mcp__github__create_issue"), ("MY__ENV__VAR", "MY__ENV__VAR"),
+    ("__bold__ and mcp__a__b", "<b>bold</b> and mcp__a__b"), ("(__bold__), a__b", "(<b>bold</b>), a__b"),
+    ("**bold**text", "<b>bold</b>text")])
+def test_a_double_underscore_inside_a_name_is_not_bold(md, out):
+    # mcp__github__create_issue came out as mcp<b>github</b>create_issue: the name lost its underscores
+    assert tg.to_html(md) == out
+
+
+@pytest.mark.parametrize("md, out", [
+    ("Run ```npm i``` first\nthen **check** it and ```npm t``` last",
+     "Run <code>npm i</code> first\nthen <b>check</b> it and <code>npm t</code> last"),
+    ("```a < b```", "<code>a &lt; b</code>"),
+    ("```sh\nnpm i\n```\nand ```npm t```", "<pre>npm i</pre>\nand <code>npm t</code>")])
+def test_two_triple_backticks_on_one_line_are_inline_code(md, out):
+    # the first line's code and the words after it were lost, and the text up to the next ``` was shown as a block
+    assert tg.to_html(md) == out
+
+
 def test_a_link_whose_text_is_code_keeps_its_words():
     # a link can't hold code on Telegram, so code in a link's text is its words; elsewhere it stays code
     url = "https://github.com/o/r/blob/main/app.py"
@@ -746,6 +765,19 @@ def test_a_link_whose_url_has_parentheses_keeps_all_of_it():
     url = "https://en.wikipedia.org/wiki/Mercury_(planet)"
     assert tg.to_html(f"See [Mercury]({url}).") == f'See <a href="{url}">Mercury</a>.'
     assert tg.to_html(f"([Mercury]({url}))") == f'(<a href="{url}">Mercury</a>)'
+
+
+@pytest.mark.parametrize("md, out", [
+    ("In https://github.com/o/r/blob/main/src/__init__.py.", "In https://github.com/o/r/blob/main/src/__init__.py."),
+    ("https://e.com/_next_/x?a=1&b=_2_", "https://e.com/_next_/x?a=1&amp;b=_2_"),
+    ("**https://e.com/__tests__/a**, __b__", "<b>https://e.com/__tests__/a</b>, <b>b</b>"),
+    ("https://e.com/__a__ and https://e.com/__b__.", "https://e.com/__a__ and https://e.com/__b__."),
+    ("_see https://e.com/a_", "<i>see https://e.com/a</i>"), ("(__https://e.com/a__)", "(<b>https://e.com/a</b>)"),
+    ("~~https://e.com/~me/__a__/b~~", "<s>https://e.com/~me/__a__/b</s>"),
+    ("https://e.com/a,**b** https://e.com/a。__b__", "https://e.com/a,<b>b</b> https://e.com/a。<b>b</b>")])
+def test_an_address_in_plain_text_keeps_its_underscores(md, out):
+    # …/src/__init__.py came out as …/src/<b>init</b>.py: the link opened a page that does not exist
+    assert tg.to_html(md) == out
 
 
 def test_an_answer_that_cannot_be_sent_leaves_the_progress_message_saying_so(w, monkeypatch):

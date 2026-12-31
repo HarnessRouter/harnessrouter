@@ -214,6 +214,8 @@ def test_jcode_tools_that_cannot_work_in_the_sandbox_are_off_on_every_turn():
     assert {"todo", "memory"} <= off
     # its desktop app's buttons, which nobody sees: a turn waited on them until its time ran out (0.46.0-rc.24)
     assert "applet" in off
+    # its own scheduler: nothing of jcode's is there to start the job
+    assert "schedule" in off
     assert _JCODE_SANDBOX_OFF <= ALL_JCODE_TOOLS and "bash" not in off and "webfetch" not in off
 
 
@@ -742,6 +744,17 @@ def test_opensquilla_replays_only_this_turn_of_a_resumed_sessions_transcript():
     # the prompt not on record: after the last user message, the same turn
     state = {"model": "gpt-5.4", "final": "", "cwd": d}
     assert "Made a.pdf" not in json.dumps(_opensquilla_transcript(state)) and state["final"] == "It is red now."
+
+
+def test_opensquilla_transcript_keeps_an_answer_with_a_unicode_line_separator():
+    d = _ws()
+    base = pathlib.Path(d, ".harness", "opensquilla"); base.mkdir(parents=True)
+    (base / "transcript.jsonl").write_text(json.dumps(
+        {"type": "message", "message": {"role": "assistant", "content": [{"type": "text", "text": "one\u2028two"}]}},
+        ensure_ascii=False), encoding="utf-8")
+    state = {"model": "gpt-5.4", "final": "", "cwd": d}
+    _opensquilla_transcript(state)
+    assert state["final"] == "one\u2028two"
 
 
 def test_opensquilla_transcript_answer_has_the_directive_removed():

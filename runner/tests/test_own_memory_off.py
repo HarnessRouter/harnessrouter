@@ -41,14 +41,14 @@ def _hermes_cfg(tmp_path, **kw) -> dict:
 
 def test_hermes_with_platform_memory_offers_none_of_its_own(tmp_path):
     cfg = _hermes_cfg(tmp_path, own_memory_off=True)
-    assert cfg["agent"]["disabled_toolsets"] == ["memory", "session_search"]
+    assert cfg["agent"]["disabled_toolsets"] == ["memory", "session_search", "cronjob"]
     assert cfg["memory"] == {"memory_enabled": False, "user_profile_enabled": False}
     assert cfg["agent"]["verify_on_stop"] is False, "the rest of the file is as it was"
 
 
 def test_hermes_without_platform_memory_keeps_its_own(tmp_path):
     cfg = _hermes_cfg(tmp_path)
-    assert "disabled_toolsets" not in cfg["agent"] and "memory" not in cfg
+    assert cfg["agent"]["disabled_toolsets"] == ["cronjob"] and "memory" not in cfg
 
 
 # ── what reaches each builder from a turn ─────────────────────────────────────────────────────
@@ -94,10 +94,11 @@ def test_a_hermes_turn_with_platform_memory_switches_its_own_off(started):
     got, ws = started("hermes", [GATEWAY_MEMORIES])
     assert got["own_memory_off"] is True
     cfg = yaml.safe_load((ws / ".harness" / "home" / ".hermes" / "config.yaml").read_text())
-    assert cfg["agent"]["disabled_toolsets"] == ["memory", "session_search"] and cfg["memory"]["memory_enabled"] is False
+    assert cfg["agent"]["disabled_toolsets"] == ["memory", "session_search", "cronjob"] and cfg["memory"]["memory_enabled"] is False
     got, ws = started("hermes", [])
     assert got["own_memory_off"] is False
-    assert "disabled_toolsets" not in yaml.safe_load((ws / ".harness" / "home" / ".hermes" / "config.yaml").read_text())["agent"]
+    kept = yaml.safe_load((ws / ".harness" / "home" / ".hermes" / "config.yaml").read_text())["agent"]
+    assert kept["disabled_toolsets"] == ["cronjob"]
 
 
 def test_a_cheetahclaws_turn_with_platform_memory_withholds_its_memory_tools(started):

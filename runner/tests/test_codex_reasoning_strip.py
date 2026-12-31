@@ -27,6 +27,8 @@ import json
 import sys
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import server as rn  # noqa: E402
 
@@ -98,6 +100,30 @@ def test_damaged_rollout_is_repaired_by_dropping_every_minted_id(tmp_path):
     assert _minted_ids(f), "fixture must carry orphaned minted ids"
     counts = rn._sanitize_codex_rollout([str(f)], content_only=True)
     assert _minted_ids(f) == [] and counts["damaged"] == 1 and counts["deref"] > 0
+
+
+@pytest.mark.parametrize("mark", ["\u2028", "\u2029", "\x85"])
+def test_a_unicode_line_separator_in_the_conversation_does_not_cut_its_record(tmp_path, mark):
+    """codex writes these as they are inside a JSON string, and they end no line of the file."""
+    said = {"type": "response_item", "payload": {"type": "message", "id": "msg_1", "role": "assistant",
+                                                 "content": [{"type": "output_text", "text": f"one{mark}two"}]}}
+    event = {"type": "event_msg", "payload": {"type": "agent_message", "message": f"one{mark}two"}}
+    f = tmp_path / "rollout.jsonl"
+    f.write_text("".join(json.dumps(x, ensure_ascii=False) + "\n" for x in (said, event)), encoding="utf-8")
+    counts = rn._sanitize_codex_rollout([str(f)], content_only=True)
+    del said["payload"]["id"]
+    text = f.read_text(encoding="utf-8")
+    assert text.endswith("\n") and [json.loads(x) for x in text[:-1].split("\n")] == [said, event]
+    assert counts["deref"] == 1
+
+
+def test_a_record_cut_off_at_the_end_is_kept_on_its_own_line(tmp_path):
+    """codex appends to the file, so what an interrupted write left must not swallow its next record."""
+    said = {"type": "response_item", "payload": {"type": "message", "id": "msg_1", "role": "assistant", "content": []}}
+    f = tmp_path / "rollout.jsonl"
+    f.write_text(json.dumps(said) + "\n" + '{"type": "event_msg", "payl', encoding="utf-8")
+    rn._sanitize_codex_rollout([str(f)], content_only=True)
+    assert f.read_text(encoding="utf-8").split("\n")[1:] == ['{"type": "event_msg", "payl', ""]
 
 
 def test_sanitise_is_idempotent(tmp_path):

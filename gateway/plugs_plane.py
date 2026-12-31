@@ -27,6 +27,7 @@ import hashlib
 import json
 import re
 import time
+from urllib.parse import quote, unquote
 
 import httpx
 
@@ -46,9 +47,28 @@ transport: httpx.BaseTransport | None = None
 checked_transport = None
 
 
+def _dotted(path: str) -> bool:
+    """Whether a path has a "." or ".." part, plain or percent-encoded. Such a part is resolved on the way, so the request
+    would ask for something other than what is written."""
+    for _ in range(3):
+        if any(x in (".", "..") for x in re.split(r"[/\\]", path)):
+            return True
+        path = unquote(path)
+    return False
+
+
+class _Client(httpx.AsyncClient):
+    """The client every plug's requests go through. Paths are checked before use, while they still are as written."""
+
+    def build_request(self, method, url, **kw):
+        if _dotted(re.split(r"[?#]", str(url), maxsplit=1)[0]):
+            raise PlugToolError("a path must not contain '.' or '..' parts.")
+        return super().build_request(method, url, **kw)
+
+
 def client() -> httpx.AsyncClient:
     t = transport if transport is not None else (checked_transport() if checked_transport else None)
-    return httpx.AsyncClient(timeout=CALL_TIMEOUT_S, transport=t, follow_redirects=True)
+    return _Client(timeout=CALL_TIMEOUT_S, transport=t, follow_redirects=True)
 
 
 class PlugToolError(RuntimeError):
@@ -182,6 +202,27 @@ async def call(plug: str, name: str, args: dict, fields: dict, config: dict) -> 
 
 def _pick(d, keys: tuple) -> dict:
     return {k: d.get(k) for k in keys if isinstance(d, dict) and d.get(k) is not None}
+
+
+def _in_path(value) -> str:
+    """A file path, a branch or a search as part of a request's path, its slashes kept. Unquoted, a # or a ? in it ends
+    the path there, and the vendor is asked about another file or branch (docs/C#.md became docs/C)."""
+    if _dotted(str(value)):
+        raise PlugToolError("path must not contain '.' or '..' parts.")
+    return quote(str(value), safe="/")
+
+
+def _in_segment(value) -> str:
+    """A name or an id as one part of a request's path: a slash in it is part of the name."""
+    _in_path(value)
+    return quote(str(value), safe="")
+
+
+def _file_path(value) -> str:
+    """A file's path in a repository or a drive as an agent writes it: ./docs/a.md is docs/a.md. Going up is refused."""
+    parts = [x for x in str(value or "").split("/") if x not in ("", ".")]
+    _in_path("/".join(parts))
+    return "/".join(parts)
 
 
 def _need(args: dict, key: str):
@@ -361,7 +402,7 @@ def _m365_person(config: dict, args: dict) -> tuple[str, str]:
     if user and user.lower() != "me":
         if "/" in user or "?" in user or "$" in user:
             raise PlugToolError("user must be a person's sign-in address.")
-        return f"/users/{user}", user
+        return f"/users/{_in_path(user)}", user
     if m365_mode({}, config) == "delegated":
         return "/me", "you"
     raise PlugToolError("Name the person (user: their sign-in address); the application identity has no self.")
@@ -377,11 +418,14 @@ def _m365_drive(config: dict, args: dict) -> tuple[str, str]:
     return f"{prefix}/drive", f"OneDrive of {who}"
 
 
+def _file_text(data: bytes) -> str:
+    """A text file's text. Windows programs write UTF-16 (Excel's "Unicode Text", PowerShell's >), and name it, or
+    UTF-8, in the first bytes: those are no part of the text."""
+    return data.decode("utf-16" if data.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8-sig", "replace")
+
+
 def _m365_path(args: dict) -> str:
-    p = str(args.get("path") or "").strip().strip("/")
-    if ".." in p.split("/"):
-        raise PlugToolError("path must not contain '..'.")
-    return p
+    return _file_path(str(args.get("path") or "").strip())
 
 
 _ITEM = ("name", "id", "size", "lastModifiedDateTime", "webUrl")
@@ -395,7 +439,8 @@ def _item_out(d: dict) -> dict:
     if isinstance(d.get("file"), dict):
         out["mimeType"] = d["file"].get("mimeType")
     if isinstance(d.get("parentReference"), dict) and d["parentReference"].get("path"):
-        out["folder"] = str(d["parentReference"]["path"]).split("root:", 1)[-1] or "/"
+        # percent-encoded by Microsoft; the files tools take a path as it is written
+        out["folder"] = unquote(str(d["parentReference"]["path"]).split("root:", 1)[-1]) or "/"
     return out
 
 
@@ -457,7 +502,7 @@ async def _(c, f, cfg, a):
 async def _(c, f, cfg, a):
     root, where = _m365_drive(cfg, a)
     path = _m365_path(a)
-    url = f"{root}/root/children" if not path else f"{root}/root:/{path}:/children"
+    url = f"{root}/root/children" if not path else f"{root}/root:/{_in_path(path)}:/children"
     d = await _graph(c, f, cfg, "GET", url, params={"$select": "name,id,size,lastModifiedDateTime,webUrl,folder,file,parentReference",
                                                     "$top": _whole(a, "top", 50, minimum=1)})
     items = _graph_list(d, "items", [_item_out(x) for x in d.get("value") or []])
@@ -470,7 +515,7 @@ async def _(c, f, cfg, a):
              "query": _s("Words to search for"), "top": _i("How many (default 25)")}, ("query",)))
 async def _(c, f, cfg, a):
     root, where = _m365_drive(cfg, a)
-    q = str(_need(a, "query")).replace("'", "''")
+    q = quote(str(_need(a, "query")).replace("'", "''"), safe="")
     d = await _graph(c, f, cfg, "GET", f"{root}/root/search(q='{q}')",
                      params={"$select": "name,id,size,lastModifiedDateTime,webUrl,folder,file,parentReference", "$top": _whole(a, "top", 25, minimum=1)})
     items = _graph_list(d, "items", [_item_out(x) for x in d.get("value") or []])
@@ -491,7 +536,7 @@ async def _(c, f, cfg, a):
     # All of the text unless the agent asks for less; at least one character when it does.
     asked = _whole(a, "max_chars", 0)
     cap = max(1, asked) if asked else 0
-    meta = await _graph(c, f, cfg, "GET", f"{root}/root:/{path}", params={"$select": "name,id,size,lastModifiedDateTime,webUrl,file,folder"})
+    meta = await _graph(c, f, cfg, "GET", f"{root}/root:/{_in_path(path)}", params={"$select": "name,id,size,lastModifiedDateTime,webUrl,file,folder"})
     if "folder" in meta:
         raise PlugToolError(f"{path} is a folder; list_files reads its entries.")
     mime = str((meta.get("file") or {}).get("mimeType") or "")
@@ -501,8 +546,8 @@ async def _(c, f, cfg, a):
     if not texty:
         out["note"] = "Not a text file: its bytes are not read here. The person can open it at webUrl."
         return out
-    r = await _graph(c, f, cfg, "GET", f"{root}/root:/{path}:/content", raw=True)
-    text = r.content.decode("utf-8", "replace")
+    r = await _graph(c, f, cfg, "GET", f"{root}/root:/{_in_path(path)}:/content", raw=True)
+    text = _file_text(r.content)
     out["content"] = text[:cap] if cap else text
     if cap and len(text) > cap:
         out["truncated"] = f"{len(text) - cap} more characters not shown"
@@ -551,7 +596,7 @@ async def _(c, f, cfg, a):
 
 
 @_tool("microsoft365", "list_events", "read",
-       "A calendar (yours, or a person's) between two moments: subject, start, end, location, organizer, attendees.",
+       "A calendar (yours, or a person's) between two moments: subject, start and end (in the timeZone given with them), location, organizer, attendees.",
        _obj({"user": _s("The person's sign-in address; omit for your own calendar"), "start": _s("ISO 8601 start, e.g. 2026-09-29T00:00:00Z"),
              "end": _s("ISO 8601 end"), "top": _i("How many (default 50)")}, ("start", "end")))
 async def _(c, f, cfg, a):
@@ -564,6 +609,8 @@ async def _(c, f, cfg, a):
     for e in d.get("value") or []:
         out.append({**_pick(e, ("id", "subject", "isAllDay", "webLink")),
                     "start": (e.get("start") or {}).get("dateTime"), "end": (e.get("end") or {}).get("dateTime"),
+                    # dateTime carries no offset: Microsoft names the zone beside it (UTC unless another is asked for)
+                    "timeZone": (e.get("start") or {}).get("timeZone"),
                     "location": (e.get("location") or {}).get("displayName"), "organizer": _addr(e.get("organizer")),
                     "attendees": [_addr(x) for x in e.get("attendees") or []]})
     got = _graph_list(d, "events", out)
@@ -677,8 +724,8 @@ async def _(c, f, cfg, a):
        _obj({"path": _s("File or directory path; empty for the repository root"),
              "ref": _s("Branch, tag or commit sha; the default branch when omitted")}, ("path",)))
 async def _(c, f, cfg, a):
-    path = str(a.get("path") or "").strip("/")
-    d = await _gh(c, f, "GET", f"/repos/{_repo(cfg, a)}/contents/{path}", params={"ref": a["ref"]} if a.get("ref") else None)
+    path = _file_path(a.get("path"))
+    d = await _gh(c, f, "GET", f"/repos/{_repo(cfg, a)}/contents/{_in_path(path)}", params={"ref": a["ref"]} if a.get("ref") else None)
     if isinstance(d, list):
         return {"path": path, "entries": [_pick(e, ("name", "path", "type", "size", "sha")) for e in d]}
     if d.get("encoding") == "base64" and d.get("content") is not None:
@@ -707,10 +754,17 @@ async def _(c, f, cfg, a):
     return _gh_led(more, [_commit_out(x) for x in d])
 
 
-@_tool("github", "get_commit", "read", "One commit with the files it changed.", _obj({"sha": _s("Commit sha or ref")}, ("sha",)))
+@_tool("github", "get_commit", "read", "One commit with the files it changed.",
+       _obj({"sha": _s("Commit sha or ref"), "page": _i("Which page of its files, counting from 1, as a notice names it")}, ("sha",)))
 async def _(c, f, cfg, a):
-    d = await _gh(c, f, "GET", f"/repos/{_repo(cfg, a)}/commits/{_need(a, 'sha')}")
-    return {**_commit_out(d), "stats": d.get("stats"),
+    page = _whole(a, "page", 1, minimum=1)
+    r = await _gh(c, f, "GET", f"/repos/{_repo(cfg, a)}/commits/{_in_path(_need(a, 'sha'))}",
+                  params={"page": page} if page > 1 else None, raw=True)
+    d = r.json()
+    # GitHub gives a commit's files 300 at a time and names the next page in its Link header
+    more = {"notice": f"GitHub has more files of this commit: this is page {page}. Read on with page={page + 1}."} \
+        if 'rel="next"' in str(r.headers.get("link") or "") else {}
+    return {**more, **_commit_out(d), "stats": d.get("stats"),
             "files": [_pick(x, ("filename", "status", "additions", "deletions")) for x in d.get("files") or []]}
 
 
@@ -788,19 +842,21 @@ async def _(c, f, cfg, a):
              "branch": _s("Only runs on this branch"), **_gh_page_args(20)}))
 async def _(c, f, cfg, a):
     params = {"branch": a["branch"]} if a.get("branch") else {}
-    path = (f"/repos/{_repo(cfg, a)}/actions/workflows/{a['workflow_id']}/runs" if a.get("workflow_id")
+    path = (f"/repos/{_repo(cfg, a)}/actions/workflows/{_in_segment(a['workflow_id'])}/runs" if a.get("workflow_id")
             else f"/repos/{_repo(cfg, a)}/actions/runs")
     d, more = await _gh_page(c, f, path, a, params, default=20)
     return _gh_led(more, [_pick(x, ("id", "name", "head_branch", "head_sha", "status", "conclusion", "html_url", "created_at",
                                     "run_number")) for x in d.get("workflow_runs") or []])
 
 
-@_tool("github", "get_workflow_run", "read", "One workflow run with its jobs.", _obj({"run_id": _i("Run id")}, ("run_id",)))
+@_tool("github", "get_workflow_run", "read", "One workflow run with its jobs.",
+       _obj({"run_id": _i("Run id"), **_gh_page_args(100)}, ("run_id",)))
 async def _(c, f, cfg, a):
     rid = _whole(a, "run_id", minimum=1)
     d = await _gh(c, f, "GET", f"/repos/{_repo(cfg, a)}/actions/runs/{rid}")
-    jobs = await _gh(c, f, "GET", f"/repos/{_repo(cfg, a)}/actions/runs/{rid}/jobs")
-    return {**_pick(d, ("id", "name", "head_branch", "head_sha", "status", "conclusion", "html_url", "created_at", "updated_at")),
+    jobs, more = await _gh_page(c, f, f"/repos/{_repo(cfg, a)}/actions/runs/{rid}/jobs", a, default=100)
+    return {**({"notice": more} if more else {}),
+            **_pick(d, ("id", "name", "head_branch", "head_sha", "status", "conclusion", "html_url", "created_at", "updated_at")),
             "jobs": [_pick(j, ("id", "name", "status", "conclusion", "started_at", "completed_at")) for j in jobs.get("jobs") or []]}
 
 
@@ -811,7 +867,7 @@ async def _(c, f, cfg, a):
 
 
 async def _gh_sha_of(c, f, repo: str, path: str, branch: str) -> str | None:
-    r = await c.get(f"{GITHUB_API}/repos/{repo}/contents/{path}", params={"ref": branch},
+    r = await c.get(f"{GITHUB_API}/repos/{repo}/contents/{_in_path(path)}", params={"ref": branch},
                     headers={"Authorization": f"Bearer {f.get('token', '')}", "Accept": "application/vnd.github+json"})
     if r.status_code == 404:
         return None
@@ -827,13 +883,13 @@ async def _gh_sha_of(c, f, repo: str, path: str, branch: str) -> str | None:
              "sha": _s("The file's current blob sha when updating; looked up when omitted")},
             ("path", "content", "message")))
 async def _(c, f, cfg, a):
-    repo, path, branch = _repo(cfg, a), str(_need(a, "path")).strip("/"), _branch(cfg, a)
+    repo, path, branch = _repo(cfg, a), _file_path(_need(a, "path")), _branch(cfg, a)
     body = {"message": _need(a, "message"), "branch": branch,
             "content": base64.b64encode(str(a.get("content") or "").encode()).decode()}
     sha = a.get("sha") or await _gh_sha_of(c, f, repo, path, branch)
     if sha:
         body["sha"] = sha
-    d = await _gh(c, f, "PUT", f"/repos/{repo}/contents/{path}", body=body)
+    d = await _gh(c, f, "PUT", f"/repos/{repo}/contents/{_in_path(path)}", body=body)
     return {"path": path, "branch": branch, "sha": (d.get("content") or {}).get("sha"),
             "commit": (d.get("commit") or {}).get("sha"), "html_url": (d.get("content") or {}).get("html_url")}
 
@@ -847,16 +903,22 @@ async def _(c, f, cfg, a):
     files = a.get("files") or []
     if not files:
         raise PlugToolError("files is empty")
-    ref = await _gh(c, f, "GET", f"/repos/{repo}/git/ref/heads/{branch}")
+    ref_path = _in_path(branch)
+    paths = [_file_path(_need(x, "path")) for x in files]      # all of them before the first request
+    ref = await _gh(c, f, "GET", f"/repos/{repo}/git/ref/heads/{ref_path}")
     head = (ref.get("object") or {}).get("sha")
     base = await _gh(c, f, "GET", f"/repos/{repo}/git/commits/{head}")
+    base_tree = (base.get("tree") or {}).get("sha")
+    # a tree entry sets the file's mode too: a script that could be run stays one
+    now = await _gh(c, f, "GET", f"/repos/{repo}/git/trees/{base_tree}", params={"recursive": 1})
+    runs = {e.get("path") for e in now.get("tree") or [] if e.get("mode") == "100755"}
     tree = await _gh(c, f, "POST", f"/repos/{repo}/git/trees", body={
-        "base_tree": (base.get("tree") or {}).get("sha"),
-        "tree": [{"path": str(x["path"]).strip("/"), "mode": "100644", "type": "blob", "content": str(x.get("content") or "")}
-                 for x in files]})
+        "base_tree": base_tree,
+        "tree": [{"path": path, "mode": "100755" if path in runs else "100644", "type": "blob", "content": str(x.get("content") or "")}
+                 for x, path in zip(files, paths)]})
     commit = await _gh(c, f, "POST", f"/repos/{repo}/git/commits",
                        body={"message": _need(a, "message"), "tree": tree.get("sha"), "parents": [head]})
-    await _gh(c, f, "PATCH", f"/repos/{repo}/git/refs/heads/{branch}", body={"sha": commit.get("sha")})
+    await _gh(c, f, "PATCH", f"/repos/{repo}/git/refs/heads/{ref_path}", body={"sha": commit.get("sha")})
     return {"branch": branch, "commit": commit.get("sha"), "files": len(files)}
 
 
@@ -864,7 +926,7 @@ async def _(c, f, cfg, a):
        _obj({"branch": _s("New branch name"), "from_branch": _s("Branch to start from")}, ("branch",)))
 async def _(c, f, cfg, a):
     repo, name = _repo(cfg, a), str(_need(a, "branch"))
-    src = await _gh(c, f, "GET", f"/repos/{repo}/git/ref/heads/{_branch(cfg, a, 'from_branch')}")
+    src = await _gh(c, f, "GET", f"/repos/{repo}/git/ref/heads/{_in_path(_branch(cfg, a, 'from_branch'))}")
     d = await _gh(c, f, "POST", f"/repos/{repo}/git/refs", body={"ref": f"refs/heads/{name}", "sha": (src.get("object") or {}).get("sha")})
     return {"branch": name, "sha": (d.get("object") or {}).get("sha")}
 
@@ -873,11 +935,11 @@ async def _(c, f, cfg, a):
        _obj({"path": _s("File path"), "message": _s("Commit message"), "branch": _s("Branch; the default branch when omitted"),
              "sha": _s("The file's blob sha; looked up when omitted")}, ("path", "message")))
 async def _(c, f, cfg, a):
-    repo, path, branch = _repo(cfg, a), str(_need(a, "path")).strip("/"), _branch(cfg, a)
+    repo, path, branch = _repo(cfg, a), _file_path(_need(a, "path")), _branch(cfg, a)
     sha = a.get("sha") or await _gh_sha_of(c, f, repo, path, branch)
     if not sha:
         raise PlugToolError(f"no file at {path} on {branch}")
-    d = await _gh(c, f, "DELETE", f"/repos/{repo}/contents/{path}", body={"message": _need(a, "message"), "branch": branch, "sha": sha})
+    d = await _gh(c, f, "DELETE", f"/repos/{repo}/contents/{_in_path(path)}", body={"message": _need(a, "message"), "branch": branch, "sha": sha})
     return {"path": path, "branch": branch, "commit": (d.get("commit") or {}).get("sha")}
 
 
@@ -946,7 +1008,7 @@ async def _(c, f, cfg, a):
              "inputs": {"type": "object", "description": "Workflow inputs", "additionalProperties": {"type": "string"}}}, ("workflow_id", "ref")))
 async def _(c, f, cfg, a):
     body = {"ref": _need(a, "ref"), **({"inputs": a["inputs"]} if isinstance(a.get("inputs"), dict) else {})}
-    await _gh(c, f, "POST", f"/repos/{_repo(cfg, a)}/actions/workflows/{_need(a, 'workflow_id')}/dispatches", body=body)
+    await _gh(c, f, "POST", f"/repos/{_repo(cfg, a)}/actions/workflows/{_in_segment(_need(a, 'workflow_id'))}/dispatches", body=body)
     return {"dispatched": True, "workflow_id": a["workflow_id"], "ref": a["ref"]}
 
 
@@ -1036,17 +1098,35 @@ async def _(c, f, cfg, a):
     return {"notice": f"Vercel has more than these {len(rows):,}. Read on with until={nxt}.", "deployments": rows} if nxt else rows
 
 
+async def _vc_own(c, f, cfg, a) -> dict:
+    """The deployment a call names, once Vercel says it is this plug's project's: the token may cover more than one."""
+    d = await _vc(c, f, cfg, "GET", f"/v13/deployments/{_in_segment(_need(a, 'id'))}")
+    if not isinstance(d, dict):
+        raise PlugToolError("Vercel's answer about that deployment could not be read. Try again.")
+    named = d.get("project") if isinstance(d.get("project"), dict) else {}
+    theirs = {d.get("projectId"), named.get("id")}
+    if not cfg.get("project_id"):       # known by its name only; a deployment's own name is chosen by whoever makes it
+        theirs.add(named.get("name") if named else d.get("name"))
+    if _project(cfg) not in theirs:
+        raise PlugToolError("That deployment is not in this plug's project.")
+    return d
+
+
+def _vc_id(d: dict) -> str:
+    return _in_segment(_need({"id": d.get("id") or d.get("uid")}, "id"))
+
+
 @_tool("vercel", "get_deployment", "read", "One deployment: state, url, error.", _obj({"id": _s("Deployment id or url")}, ("id",)))
 async def _(c, f, cfg, a):
-    return _deploy_out(await _vc(c, f, cfg, "GET", f"/v13/deployments/{_need(a, 'id')}"))
+    return _deploy_out(await _vc_own(c, f, cfg, a))
 
 
 @_tool("vercel", "get_deployment_logs", "read", "Build and runtime log lines of a deployment: all of them, or the newest limit.",
        _obj({"id": _s("Deployment id"), "limit": _i("Only the newest this many lines; all of them when omitted")}, ("id",)))
 async def _(c, f, cfg, a):
     # every line unless the agent asks for fewer: -1 is Vercel's own "all of them"
-    d = await _vc(c, f, cfg, "GET", f"/v3/deployments/{_need(a, 'id')}/events",
-                  params={"limit": _whole(a, "limit", -1, minimum=1), "builds": 1, "direction": "backward"})
+    params = {"limit": _whole(a, "limit", -1, minimum=1), "builds": 1, "direction": "backward"}
+    d = await _vc(c, f, cfg, "GET", f"/v3/deployments/{_vc_id(await _vc_own(c, f, cfg, a))}/events", params=params)
     rows = d if isinstance(d, list) else d.get("events") or []
     lines = []
     for e in rows:
@@ -1128,6 +1208,13 @@ async def _(c, f, cfg, a):
            "type": "sensitive" if sensitive else "encrypted",
            "target": a.get("target") or ["production", "preview", "development"]}
     d = await _vc(c, f, cfg, "POST", f"/v10/projects/{_project(cfg)}/env", body=[row], params={"upsert": "true"})
+    # a variable Vercel did not take is under `failed` in an answer that is a success all the same
+    refused = [x.get("error") or {} for x in d.get("failed") or [] if isinstance(x, dict)]
+    if refused:
+        why = "; ".join(str(e.get("message") or e.get("code") or "no reason given") for e in refused)
+        if row["value"]:                       # the reason is passed on, never the value it may repeat
+            why = re.sub(rf"(?<!\w){re.escape(row['value'])}(?!\w)", lambda m: "[the value]", why)
+        raise PlugToolError(f"Vercel did not set {row['key']}: {why}")
     created = d.get("created") or []
     return {"key": row["key"], "target": row["target"], "ids": [x.get("id") for x in created if isinstance(x, dict)]}
 
@@ -1156,7 +1243,7 @@ async def _(c, f, cfg, a):
 
 @_tool("vercel", "cancel_deployment", "write", "Cancel a deployment that is building.", _obj({"id": _s("Deployment id")}, ("id",)))
 async def _(c, f, cfg, a):
-    return _deploy_out(await _vc(c, f, cfg, "PATCH", f"/v12/deployments/{_need(a, 'id')}/cancel"))
+    return _deploy_out(await _vc(c, f, cfg, "PATCH", f"/v12/deployments/{_vc_id(await _vc_own(c, f, cfg, a))}/cancel"))
 
 
 # ── InsForge: the company backend, through its project key ───────────────────────────────────
@@ -1216,7 +1303,7 @@ async def _(c, f, cfg, a):
     # /:tableName/schema; the bare /:tableName is routed for DELETE alone). Without it the backend
     # answers its not-found page: every call of this tool by a real agent failed, eight of eight on
     # 2026-10-04, and the mock it was written against had no such path at all, so nothing said so.
-    return await _inf(c, f, cfg, "GET", f"/api/database/tables/{_need(a, 'table')}/schema")
+    return await _inf(c, f, cfg, "GET", f"/api/database/tables/{_in_segment(_need(a, 'table'))}/schema")
 
 
 @_tool("insforge", "query_rows", "read", "Read rows of a table with optional column selection, filters, order and limit.",
@@ -1235,7 +1322,7 @@ async def _(c, f, cfg, a):
     offset = _whole(a, "offset", 0, minimum=0)
     if offset > 0:
         params["offset"] = offset
-    rows = await _inf(c, f, cfg, "GET", f"/api/database/records/{_need(a, 'table')}", params=params)
+    rows = await _inf(c, f, cfg, "GET", f"/api/database/records/{_in_segment(_need(a, 'table'))}", params=params)
     if isinstance(rows, list) and len(rows) >= limit:
         # a full page may not be the whole table: said, with where to read on
         return {"notice": f"{len(rows):,} rows, the limit asked; there may be more. Read on with offset={offset + len(rows)}.",
@@ -1261,7 +1348,7 @@ async def _(c, f, cfg, a):
 
 @_tool("insforge", "delete_table", "destructive", "Drop a table and every row in it.", _obj({"table": _s("Table name")}, ("table",)))
 async def _(c, f, cfg, a):
-    return await _inf(c, f, cfg, "DELETE", f"/api/database/tables/{_need(a, 'table')}") or {"deleted": a["table"]}
+    return await _inf(c, f, cfg, "DELETE", f"/api/database/tables/{_in_segment(_need(a, 'table'))}") or {"deleted": a["table"]}
 
 
 @_tool("insforge", "insert_rows", "write", "Insert rows into a table.",
@@ -1271,7 +1358,7 @@ async def _(c, f, cfg, a):
     rows = a.get("rows") or []
     if not isinstance(rows, list) or not rows:
         raise PlugToolError("rows must be a non-empty array of objects")
-    return await _inf(c, f, cfg, "POST", f"/api/database/records/{_need(a, 'table')}", body=rows, prefer="return=representation")
+    return await _inf(c, f, cfg, "POST", f"/api/database/records/{_in_segment(_need(a, 'table'))}", body=rows, prefer="return=representation")
 
 
 @_tool("insforge", "update_rows", "write", "Update the rows a filter selects.",
@@ -1284,7 +1371,7 @@ async def _(c, f, cfg, a):
         raise PlugToolError("filters must select the rows to update")
     if not isinstance(a.get("values"), dict) or not a["values"]:
         raise PlugToolError("values must be a non-empty object")
-    return await _inf(c, f, cfg, "PATCH", f"/api/database/records/{_need(a, 'table')}", body=a["values"], params=flt,
+    return await _inf(c, f, cfg, "PATCH", f"/api/database/records/{_in_segment(_need(a, 'table'))}", body=a["values"], params=flt,
                       prefer="return=representation")
 
 
@@ -1295,7 +1382,7 @@ async def _(c, f, cfg, a):
     flt = _filters(a)
     if not flt:
         raise PlugToolError("filters must select the rows to delete")
-    return await _inf(c, f, cfg, "DELETE", f"/api/database/records/{_need(a, 'table')}", params=flt, prefer="return=representation")
+    return await _inf(c, f, cfg, "DELETE", f"/api/database/records/{_in_segment(_need(a, 'table'))}", params=flt, prefer="return=representation")
 
 
 @_tool("insforge", "create_user", "write", "Create a sign-in user on the company backend.",
@@ -1345,8 +1432,9 @@ def _telem_answer(r: httpx.Response) -> dict | None:
     carries our id and a result or an error. A notification ahead of it is passed over."""
     found: list = []
     if "text/event-stream" in r.headers.get("content-type", ""):
+        # split at line feeds only: str.splitlines also cuts at U+2028, U+2029 and U+0085, which JSON may hold as they are
         for event in re.split(r"\r?\n\r?\n", r.text):
-            data = [ln[5:].removeprefix(" ") for ln in event.splitlines() if ln.startswith("data:")]
+            data = [ln[5:].removeprefix(" ") for ln in re.split(r"\r?\n", event) if ln.startswith("data:")]
             if not data:
                 continue
             try:

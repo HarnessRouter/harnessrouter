@@ -332,9 +332,10 @@ def _safe_rel(root: pathlib.Path, rel: str) -> pathlib.Path:
 
 
 # ── the source: files a person edits ─────────────────────────────────────────────────────────────
-def tree(env_id: str) -> list[dict]:
+def tree(env_id: str, whole: bool = False) -> list[dict]:
     """Every entry under the source, deepest last within a directory, as the console's tree wants
-    it: path, dir flag, bytes, mtime. Symlinks are listed as what they are and never followed."""
+    it: path, dir flag, bytes, mtime. Symlinks are listed as what they are and never followed.
+    It stops at TREE_MAX entries, unless `whole`."""
     src = source_dir(env_id)
     out: list[dict] = []
     if not src.is_dir():
@@ -353,14 +354,15 @@ def tree(env_id: str) -> list[dict]:
             out.append({"path": os.path.normpath(os.path.join(rel_dir, f)), "dir": False,
                         "bytes": int(st.st_size), "mtime": int(st.st_mtime),
                         **({"link": True} if stat.S_ISLNK(st.st_mode) else {})})
-        if len(out) >= TREE_MAX:
+        if not whole and len(out) >= TREE_MAX:
             break
-    return out[:TREE_MAX]
+    return out if whole else out[:TREE_MAX]
 
 
 def source_stat(env_id: str) -> dict:
+    """How many files the source holds and their bytes: the whole project, also past TREE_MAX."""
     n = b = 0
-    for e in tree(env_id):
+    for e in tree(env_id, whole=True):
         if not e["dir"]:
             n += 1
             b += e["bytes"]
@@ -572,6 +574,12 @@ def _strip_common_root(names: list[str]) -> str:
     return ""
 
 
+def _mac_extra(name: str) -> bool:
+    """macOS's own data in a zip made in Finder: a __MACOSX folder beside the project, with a ._ file for each of its
+    files. Not the project's, and beside its one folder it kept that folder from being stripped."""
+    return name.replace("\\", "/").split("/", 1)[0] == "__MACOSX"
+
+
 def _member_ok(name: str) -> str | None:
     """The relative path a member may land at, or None for one that must not land at all."""
     n = name.replace("\\", "/")
@@ -625,9 +633,9 @@ def _extract_archive(data_path: str, dst: pathlib.Path) -> tuple[int, int]:
         with zipfile.ZipFile(data_path) as zf:
             if len(zf.infolist()) > ARCHIVE_MAX_MEMBERS:
                 raise _too_many_members()
-            names = [i.filename for i in zf.infolist()]
-            root = _strip_common_root(names)
-            for info in zf.infolist():
+            infos = [i for i in zf.infolist() if not _mac_extra(i.filename)]
+            root = _strip_common_root([i.filename for i in infos])
+            for info in infos:
                 rel = _member_ok(info.filename)
                 if rel is None or (root and not (rel + "/").startswith(root)):
                     skipped += 1
@@ -1118,7 +1126,7 @@ _apt_lists_at = 0.0
 
 
 _RANGE_OPS = (">=", "<=", "~=", "!=", ">", "<")
-_NPM_RANGE = re.compile(r"[\^~<>*|\s]|(?:^|\.)[xX](?:\.|$)")
+_NPM_RANGE = re.compile(r"[\^~<>*|\s]|(?:^|\.)[xX](?:\.|$)|^\d+(?:\.\d+)?$")
 
 
 def spec_parts(spec: str, manager: str) -> tuple[str, str]:
@@ -1130,7 +1138,7 @@ def spec_parts(spec: str, manager: str) -> tuple[str, str]:
         i = s.rfind("@")
         if i <= 0:
             return s, ""
-        # npm's ranges (^4.17.0, ~4.17, >=1, 1.x, *) are not one version either: the registry's
+        # npm's ranges (^4.17.0, ~4.17, >=1, 1.x, 4, 4.17, *) are not one version either: the registry's
         # `versions` names exact ones, so a range read as a pin was "not published".
         v = s[i + 1:]
         return s[:i], ("" if _NPM_RANGE.search(v) else v)
@@ -1161,6 +1169,22 @@ def apt_range(spec: str) -> bool:
     (the failure #427 is about). A range is refused instead: when the console checks it, and by the
     build before apt runs."""
     return any(op in spec for op in _RANGE_OPS)
+
+
+def _pip_release(pin: str, versions: set[str]) -> str:
+    """The published version a pip pin means, or "". Zeros at the end don't count (PEP 440): `requests==2.32` installs
+    2.32.0, and PyPI may list either form."""
+    if pin in versions:
+        return pin
+
+    def short(v: str) -> str:
+        parts = v.split(".")
+        if not all(p.isdecimal() for p in parts):
+            return v
+        while len(parts) > 1 and not parts[-1].strip("0"):
+            parts.pop()
+        return ".".join(parts)
+    return next((v for v in sorted(versions) if short(v) == short(pin)), "")
 
 
 def _http_json(url: str) -> tuple[int, dict]:
@@ -1234,6 +1258,8 @@ def check_package(manager: str, spec: str) -> dict:
             # An unknown tag keeps the error below; only an exact version is looked up.
             if pin in dist_tags:
                 out["version"] = str(dist_tags[pin])
+            elif manager == "pip" and (published := _pip_release(pin, versions)):
+                out["version"] = published
             elif pin in versions:
                 out["version"] = pin
             else:

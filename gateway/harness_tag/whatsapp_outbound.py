@@ -85,18 +85,23 @@ def stop_data(task_id: str) -> str:
 
 
 # ── Markdown → WhatsApp ──────────────────────────────────────────────────────
-_FENCE = re.compile(r"^\s*```")
+_FENCE = re.compile(r"^\s*```(?!.*```)")                     # two ``` on one line are inline code, not a block
 _HEADING = re.compile(r"^\s{0,3}#{1,6}\s+(.*?)\s*#*\s*$")
 _TABLE_RULE = re.compile(r"^\s*\|[\s:|-]*-[\s:|-]*$")      # |---|:-:| — a table's rule line
+_CELL_END = re.compile(r"(?<!\\)\|")
 _BULLET = re.compile(r"^(\s*)[*+]\s+")
-_CODE = re.compile(r"`[^`\n]+`")
-_IMAGE = re.compile(r"!\[([^\]\n]*)\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)")
-_LINK = re.compile(r"\[([^\]\n]+)\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)")
+_CODE = re.compile(r"```[^`\n]+```|`[^`\n]+`")
+# a URL may hold balanced parentheses (Wikipedia's Mercury_(planet)), one level deep, as on Telegram
+_URL = r"((?:[^\s()]|\([^\s()]*\))+)"
+_IMAGE = re.compile(r"!\[([^\]\n]*)\]\(" + _URL + r"(?:\s+\"[^\"]*\")?\)")
+_LINK = re.compile(r"\[([^\]\n]+)\]\(" + _URL + r"(?:\s+\"[^\"]*\")?\)")
 # The closing pair is the last one of its run, so `***x***` is bold with `*x*` in it.
-_BOLD = re.compile(r"([*_])\1(?=\S)(.+?)(?<=\S)\1\1(?!\1)")
+# `__` inside a word is part of a name (mcp__github__create_issue), as CommonMark reads it.
+_BOLD = re.compile(r"(\*|(?<!\w)_)\1(?=\S)(.+?)(?<=\S)\1\1(?!\1|(?<=_)\w)")
 _ITALIC_STAR = re.compile(r"(?<![\w*])\*(?=\S)([^*\n]+?)(?<=\S)\*(?![\w*])")
 _STRIKE = re.compile(r"~~(?=\S)(.+?)(?<=\S)~~")
 _HOLD = "\x00{}\x00"
+_LINE_MAX = 4096                                             # a longer line is sent unformatted
 
 
 def _link(text: str, url: str) -> str:
@@ -116,6 +121,7 @@ def _inline(line: str) -> str:
     line = _CODE.sub(lambda m: keep(m.group(0)), line)                 # inline code is kept as it is
     line = _IMAGE.sub(lambda m: keep(_link(m.group(1), m.group(2))), line)
     line = _LINK.sub(lambda m: keep(_link(m.group(1), m.group(2))), line)
+    line = delivery.keep_addresses(line, keep)
     line = _BOLD.sub(lambda m: keep(f"*{_italic(m.group(2))}*"), line)  # bold is *x* on WhatsApp
     line = _italic(line)                                               # so *x* (italic) becomes _x_
     line = _STRIKE.sub(lambda m: f"~{m.group(1)}~", line)
@@ -124,8 +130,22 @@ def _inline(line: str) -> str:
     return line
 
 
+def _unbold(title: str) -> str:
+    """A heading's words without their bold marks (all of it becomes bold), addresses as they are."""
+    kept: list[str] = []
+
+    def keep(s: str) -> str:
+        kept.append(s)
+        return _HOLD.format(len(kept) - 1)
+    title = _BOLD.sub(lambda m: m.group(2), delivery.keep_addresses(title, keep))
+    for i, s in enumerate(kept):
+        title = title.replace(_HOLD.format(i), s)
+    return title.strip()
+
+
 def _row(line: str) -> str:
-    cells = [c.strip() for c in line.strip().strip("|").split("|")]
+    # a pipe inside a cell is written \| (GFM), in code too: it separates nothing, and is shown without the backslash
+    cells = [c.replace("\\|", "|").strip() for c in _CELL_END.split(line.strip())]
     return " · ".join(_inline(c) for c in cells if c)
 
 
@@ -139,12 +159,12 @@ def to_whatsapp(md: str) -> str:
             fenced = not fenced
             out.append(line.strip())
             continue
-        if fenced:
+        if fenced or len(line) > _LINE_MAX:
             out.append(line)
             continue
         heading = _HEADING.match(line)
         if heading:
-            title = _BOLD.sub(lambda m: m.group(2), heading.group(1)).strip()
+            title = _unbold(heading.group(1))
             out.append(f"*{_inline(title).strip('*')}*" if title else "")
             continue
         if _TABLE_RULE.match(line):

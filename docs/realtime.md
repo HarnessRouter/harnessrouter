@@ -146,10 +146,10 @@ The installer builds a virtual environment of its own at
 each pinned by version and by the SHA-256 of its files. The environment is separate because
 the Realtime Harness's MCP SDK is a major version ahead of the runner's.
 
-The Realtime Harness is installed from its release wheel (0.4.23, `HR_REALTIME_VERSION`), named in
+The Realtime Harness is installed from its release wheel (0.4.26, `HR_REALTIME_VERSION`), named in
 the lock by URL and SHA-256, as System One's is. Nothing is built at install time.
 
-**What 0.4.8 to 0.4.23 change for an operator.**
+**What 0.4.8 to 0.4.26 change for an operator.**
 
 - **Nothing is cut** (0.4.8). Text goes whole to the model, the caller and the record: what the
   caller types, a tool's result and every error a provider or a tool gives. And a long call's
@@ -198,6 +198,7 @@ the lock by URL and SHA-256, as System One's is. Nothing is built at install tim
   and in what the task keeps.
 - **A tool call whose answer never came says so** (0.4.23): the model is told that it isn't certain whether
   it was done, and to check before asking again.
+- **A command's output is also kept to what the call still has room for** (0.4.25).
 
 An instance pinned to an older release (`HR_REALTIME_VERSION`) runs as before: the context settings
 are fields it does not know, and a typed turn is tried once.
@@ -420,10 +421,15 @@ call is never sent those values. The setup's plain variables stay.
 (60 when it names none) and never past the turn's own end; a call's at most 25 (20 when it names
 none), and a call that offers the tool gives the harness a 30-second tool timeout, so a command ends
 and says so before the harness stops waiting. Both streams come back whole, as they came, up to
-what one answer carries (240,000 characters of output together; the provider takes 256,000 in one
-item). A command that prints more still runs to its end, and the answer says how many bytes of each
-stream it does not carry (`bytes_not_carried`) and how to read them all: send the output to a file in
-the workspace and read the file in pieces. Whatever the command leaves running ends with it; one
+what one answer carries: 24,000 characters of output together, counted as the conversation has them, and
+never more than the conversation has left, so that one answer never fills a call (at least 2,000, so the
+exit code and the last error are always there). What is left is known for `gpt-realtime-2.1`,
+`gemini-3.8-live` and a GPT-Live agent whose brain is `gpt-6.1-sol`. With a very small window of your own,
+several commands in one call can still fill it. A command that prints more still runs to its end. Its answer has the beginning and a
+larger part of the end, where errors and results stand, and between them, where the gap is, how many
+bytes are not there (`bytes_not_carried` has the numbers too) and how to read them: send the output to
+a file in the workspace and read the file in pieces. A long stdout never takes stderr's place, nor the
+other way round. Whatever the command leaves running ends with it; one
 past its time gets SIGTERM, then SIGKILL two seconds later.
 At most 30 commands a minute and 200 a reply, or 200 a call.
 

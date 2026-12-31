@@ -758,6 +758,13 @@ def test_the_jobs_context_settings_become_the_turns_harness_configuration(tmp_pa
     assert not set(ctx) & set(made[1])               # a job without them: the harness's own
 
 
+@pytest.mark.parametrize("model,own,want", [("gpt-realtime-2.1", 0, 128_000), ("gpt-realtime-2.1", 32_000, 32_000),
+                                            ("gpt-realtime-2.1", 900_000, 128_000), ("someone-elses", 0, 0),
+                                            ("someone-elses", 32_000, 0)])
+def test_a_commands_answer_is_measured_by_the_smaller_of_the_models_window_and_the_setups(model, own, want):
+    assert drv.answer_window(model, own) == want
+
+
 def test_a_harness_without_the_context_fields_is_handed_none_of_them():
     import dataclasses
 

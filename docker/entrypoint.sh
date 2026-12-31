@@ -1239,7 +1239,7 @@ if have != sys.argv[1]:
 # and every other distribution by hash, so nothing is built on the volume. The lock leaves out Pipecat's
 # two LGPL dependencies (soxr; num2words and its docopt), which the harness does not use (its README,
 # "License"), so the venv holds none of them.
-REALTIME_PIN="${HR_REALTIME_VERSION:-0.4.23}"; REALTIME_PIN="${REALTIME_PIN#v}"
+REALTIME_PIN="${HR_REALTIME_VERSION:-0.4.26}"; REALTIME_PIN="${REALTIME_PIN#v}"
 # HR_REALTIME_SPEC overrides where pip takes the package from (a mirror, a fork, a local tree
 # copied into a derived image), unlocked.
 # The gemini extra: Google's client library, which a call on a Gemini Live model runs on (0.2.0 and later).
@@ -3071,7 +3071,7 @@ console_no_proxy() {
   while :; do
     HR_SESSION_KEY="$(hr_session_key)" \
     HR_AUTH_USER="$(hr_stored_user)" \
-      $AS_PRODUCT sh -c 'umask 077; exec node server.js'
+      $AS_PRODUCT sh -c 'umask 077; exec node --require /app/console-peer.cjs server.js'
     status=$?
     # A clean exit is the credential change asking for a restart. Anything else is a real
     # failure, and repeating it forever would hide it — so give up and let the container die.

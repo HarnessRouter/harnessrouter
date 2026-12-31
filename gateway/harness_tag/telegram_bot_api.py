@@ -390,12 +390,14 @@ def chunk(text: str, limit: int = MAX_TEXT) -> list[str]:
     return delivery.chunk(text, limit, text_length)
 
 
-_FENCE = re.compile(r"```[^\n]*\n(.*?)```", re.S)
+# Two ``` on one line are inline code (group 1), as delivery.chunk reads them; one alone opens a block (group 2).
+_FENCE = re.compile(r"```([^`\n]+)```|```[^`\n]*\n(.*?)```", re.S)
 _INLINE_CODE = re.compile(r"`([^`\n]+)`")
 # a URL may hold balanced parentheses (Wikipedia's Mercury_(planet)), one level deep, as CommonMark reads them
 _LINK = re.compile(r"\[([^\]\n]+)\]\((https?://(?:[^\s()]|\([^\s()]*\))+)\)")
 # The closing pair is the last one of its run: `***x***` is italic inside bold, and tags that cross are refused.
-_BOLD = re.compile(r"\*\*(.+?)\*\*(?!\*)|__(.+?)__(?!_)", re.S)
+# `__` inside a word is part of a name (mcp__github__create_issue), as CommonMark reads it.
+_BOLD = re.compile(r"\*\*(.+?)\*\*(?!\*)|(?<!\w)__(.+?)__(?!\w)", re.S)
 _ITALIC = re.compile(r"(?<![\w*])\*(?!\s)([^*\n]+?)(?<!\s)\*(?![\w*])|(?<![\w_])_(?!\s)([^_\n]+?)(?<!\s)_(?![\w_])")
 _STRIKE = re.compile(r"~~(.+?)~~", re.S)
 _HEADING = re.compile(r"^#{1,6}\s+(.+)$", re.M)
@@ -411,7 +413,12 @@ def to_html(markdown: str) -> str:
         held.append(s)
         return f"\x00{len(held) - 1}\x00"
 
-    text = _FENCE.sub(lambda m: hold(f"<pre>{html.escape(m.group(1).rstrip(), quote=False)}</pre>"), markdown or "")
+    def fence(m: re.Match) -> str:
+        if m.group(1) is not None:
+            return hold(f"<code>{html.escape(m.group(1).strip(), quote=False)}</code>")
+        return hold(f"<pre>{html.escape(m.group(2).rstrip(), quote=False)}</pre>")
+
+    text = _FENCE.sub(fence, markdown or "")
     text = _INLINE_CODE.sub(lambda m: hold(f"<code>{html.escape(m.group(1), quote=False)}</code>"), text)
 
     def link(m: re.Match) -> str:
@@ -421,6 +428,7 @@ def to_html(markdown: str) -> str:
         return hold(f'<a href="{html.escape(m.group(2), quote=True)}">{label}</a>')
 
     text = _LINK.sub(link, text)
+    text = delivery.keep_addresses(text, lambda a: hold(html.escape(a, quote=False)))
     text = html.escape(text, quote=False)
     text = _HEADING.sub(lambda m: f"<b>{m.group(1).strip()}</b>", text)
     text = _BOLD.sub(lambda m: f"<b>{m.group(1) or m.group(2)}</b>", text)

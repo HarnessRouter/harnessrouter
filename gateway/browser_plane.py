@@ -667,6 +667,9 @@ def find(name: str) -> dict | None:
 _SNAPSHOT_JS = """
 (max) => {
   const out = []; let n = 0;
+  // A ref belongs to the last snapshot only. One left on an element that is hidden by now would stand on two
+  // elements, and a click on it takes the first of them in the page.
+  for (const el of document.querySelectorAll('[data-hr-ref]')) el.removeAttribute('data-hr-ref');
   const seen = new Set();
   // Visible to a person: laid out, not hidden, and at least 8 px each way. Sites keep tiny proxy
   // controls (DuckDuckGo's 4 x 4 search input beside the field people see); an agent that types
@@ -791,7 +794,8 @@ async def call(s: Session, name: str, args: dict):
         url = str(args.get("url") or "").strip()
         if not url:
             raise BrowserToolError("Give a web address to open.")
-        if "://" not in url:
+        head, sep, _ = url.partition("://")
+        if not sep or not re.fullmatch(r"[A-Za-z][A-Za-z0-9+.-]*", head):   # at the start only: a query may hold an address too
             url = "https://" + url
         why = await _allowed(s, url)
         if why:
