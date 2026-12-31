@@ -77,6 +77,7 @@ STREAM_BYTES = 4 * ANSWER_CHARS      # kept of a stream's beginning and of its e
 NOT_HERE = ("\n[... {n:,} bytes of the output are not here: one answer carries {most:,} characters in all. To read them, "
             "run the command again with its output sent to a file in the workspace (`... > out.txt 2>&1`) and read the file "
             "in pieces (`tail -c +1 out.txt | head -c 20000`, then from +20001, and so on) ...]\n")
+HIDDEN = "[redacted]"        # what stands for a value the answer may not show
 TERM_GRACE_S = 2.0          # SIGTERM, then this long, then SIGKILL
 DRAIN_S = 0.5               # after the command ends, how long its output is still read (a process outside its group may hold it)
 PER_MINUTE = 30
@@ -157,21 +158,42 @@ def _size(c: str) -> int:
     return 2 if c in "\n\r\t\b\f" else 6
 
 
-def _fits(chars, room: int) -> int:
-    """How many of `chars`, from the first on, `room` characters of the answer's JSON hold."""
-    n = 0
-    for c in chars:
-        room -= _size(c)
-        if room < 0:
+def _units(text: str, hide) -> list[tuple[str, int, int]]:
+    """`text` as (what is shown, how many characters of the answer's JSON that takes, how many bytes it was): a character
+    each, and each value of `hide`, whole, as one HIDDEN, so that no cut ever leaves a part of one."""
+    out, at = [], 0
+    found = re.finditer("|".join(re.escape(v) for v in hide), text) if hide else ()
+    for m in found:
+        out += [(c, _size(c), len(c.encode("utf-8", "surrogateescape"))) for c in text[at:m.start()]]
+        out.append((HIDDEN, len(HIDDEN), len(m.group().encode("utf-8", "surrogateescape"))))
+        at = m.end()
+    return out + [(c, _size(c), len(c.encode("utf-8", "surrogateescape"))) for c in text[at:]]
+
+
+def _taken(units, room: int, most: int) -> tuple[list[str], int]:
+    """(what is shown of `units`, from the first on, while `room` characters of the answer and `most` bytes of the stream
+    hold it; the bytes it was)."""
+    shown, was = [], 0
+    for text, size, n in units:
+        room -= size
+        if room < 0 or was + n > most:
             break
-        n += 1
-    return n
+        shown.append(text)
+        was += n
+    return shown, was
+
+
+def _said(shown) -> str:
+    """The text of these parts, a byte that is no character as U+FFFD."""
+    return "".join(shown).encode("utf-8", "surrogateescape").decode("utf-8", "replace")
 
 
 class _Kept:
     """One stream while the command prints: its first STREAM_BYTES bytes, its last, and how many came in all."""
 
-    def __init__(self):
+    def __init__(self, hide=()):
+        # longest first, so a value that contains another is hidden whole
+        self.hide = sorted({str(v) for v in hide if v}, key=len, reverse=True)
         self.head = bytearray()
         self.tail = bytearray()
         self.total = 0
@@ -183,27 +205,33 @@ class _Kept:
         if len(self.tail) > 2 * STREAM_BYTES:
             del self.tail[:-STREAM_BYTES]
 
+    def _parts(self) -> tuple[list, list]:
+        """The stream's beginning and its end as _units. A byte that is no character stands for itself (surrogateescape),
+        so every part counts its own bytes."""
+        first = _units(bytes(self.head).decode("utf-8", "surrogateescape"), self.hide)
+        if self.total <= len(self.head):
+            return first, first
+        return first, _units(bytes(self.tail).decode("utf-8", "surrogateescape"), self.hide)
+
     def size(self) -> int:
         """How many characters the whole stream takes in the answer; ANSWER_CHARS + 1 for one no answer carries whole."""
-        if self.total > len(self.head):
-            return ANSWER_CHARS + 1
-        return sum(map(_size, self.head.decode("utf-8", "surrogateescape")))
+        return ANSWER_CHARS + 1 if self.total > len(self.head) else sum(u[1] for u in self._parts()[0])
 
     def text(self, room: int) -> tuple[str, int]:
         """(the stream as `room` characters of the answer carry it, how many of its bytes are not there): whole where it
         fits, else its beginning, the sentence that says what is missing, and its end, whole characters only."""
-        if self.total <= len(self.head) and self.size() <= room:
-            return bytes(self.head).decode("utf-8", "replace"), 0
-        # a byte that is no character stands for itself here (surrogateescape), so every part counts its own bytes
-        first = bytes(self.head).decode("utf-8", "surrogateescape")
-        last = bytes(self.tail).decode("utf-8", "surrogateescape")
-        n = _fits(first, int(room * HEAD_SHARE))
-        begin = first[:n].encode("utf-8", "surrogateescape")
-        n = _fits(reversed(last), room - int(room * HEAD_SHARE))
-        end = last[len(last) - n:].encode("utf-8", "surrogateescape")
-        gone = self.total - len(begin) - len(end)
-        return (begin.decode("utf-8", "replace") + NOT_HERE.format(n=gone, most=ANSWER_CHARS)
-                + end.decode("utf-8", "replace")), gone
+        first, last = self._parts()
+        if self.total <= len(self.head) and sum(u[1] for u in first) <= room:
+            return _said(u[0] for u in first), 0
+        # A value of `hide` may lie across the kept bytes' own edge, where only a part of it is seen: that far from the
+        # edge nothing is taken. Hidden values are shorter than they were, so a cut can come near it.
+        edge = max((len(v.encode("utf-8", "surrogatepass")) for v in self.hide), default=0)
+        whole = self.total <= len(self.head)
+        begin, b = _taken(first, int(room * HEAD_SHARE), self.total if whole else len(self.head) - edge)
+        end, e = _taken(reversed(last), room - int(room * HEAD_SHARE),
+                        self.total - b if whole else min(len(self.tail) - edge, self.total - b))
+        gone = self.total - b - e
+        return _said(begin) + NOT_HERE.format(n=gone, most=ANSWER_CHARS) + _said(reversed(end)), gone
 
 
 def _shares(out: int, err: int) -> tuple[int, int]:
@@ -296,12 +324,13 @@ def _kill_group(pgid: int) -> None:
 
 
 def run(command: str, *, cwd: str, env: dict, timeout_s: float, stop: threading.Event | None = None,
-        wrap=None) -> dict:
+        wrap=None, hide=()) -> dict:
     """Run one command and say how it went: {exit_code, duration_ms, stdout, stderr, timed_out, stopped, cut}, where
     `cut` names, per stream, the bytes the answer does not carry (ANSWER_CHARS), said in the stream where they are missing.
 
     `wrap(argv) -> argv` makes the command line the caller's process runs as the session (the runner's _in_session),
-    never a shell of its own. `stop` ends the command early (the turn was stopped). Raises OSError when the command
+    never a shell of its own. `stop` ends the command early (the turn was stopped). `hide`: the values the streams never
+    show, not in part either: they are taken out before a long stream is shortened. Raises OSError when the command
     could not be started at all."""
     started = time.monotonic()
     argv = confine([shell(), "-c", command])
@@ -309,7 +338,7 @@ def run(command: str, *, cwd: str, env: dict, timeout_s: float, stop: threading.
         argv = wrap(argv)
     proc = subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                             stderr=subprocess.PIPE, start_new_session=True, close_fds=True)
-    out, err = _Kept(), _Kept()
+    out, err = _Kept(hide), _Kept(hide)
     streams = {proc.stdout.fileno(): out, proc.stderr.fileno(): err}
     open_fds = set(streams)
     deadline = started + max(float(timeout_s), 0.0)
@@ -381,6 +410,18 @@ def text(result: dict, timeout_s: float | None = None) -> str:
     return json.dumps(doc, ensure_ascii=False)
 
 
+def values_of(env: dict, names) -> list[str]:
+    """The values of `names` in a turn's environment, each also as JSON writes it inside a string: what a command's output
+    never shows, wherever the command found it. One under 8 characters is left, except an answer to a secret question
+    (the rule of the runner's _turn_secrets)."""
+    out: set[str] = set()
+    for n in names or ():
+        v = str(env.get(n) or "")
+        if len(v) >= 8 or (v and str(n).startswith("HR_INPUT_")):
+            out |= {v, json.dumps(v)[1:-1], json.dumps(v, ensure_ascii=False)[1:-1]}
+    return sorted(out, key=len, reverse=True)
+
+
 def env_for(env: dict, withhold=()) -> dict:
     """A typed turn's command's environment: the driver's own (the one the runner gave the turn), scrubbed: no relay
     placeholder, no platform token, no job, none of the setup's secret variables."""
@@ -421,6 +462,7 @@ class ShellTools:
                  left=None, pace: Pace | None = None, withhold=()):
         self._inner = inner
         self.cwd, self.env = cwd, env_for(env, withhold)
+        self.hide = values_of(env, withhold)
         self.disabled = TOOL in {str(t) for t in disabled or []}
         self.offered = bool(offered) and not self.disabled
         # said on the turn: the runner's reason when it is not offered for one; nothing when the setup disabled it,
@@ -466,7 +508,8 @@ class ShellTools:
         command, seconds = got
         stop = threading.Event()
         try:
-            result = await asyncio.to_thread(run, command, cwd=self.cwd, env=self.env, timeout_s=seconds, stop=stop)
+            result = await asyncio.to_thread(run, command, cwd=self.cwd, env=self.env, timeout_s=seconds, stop=stop,
+                                             hide=self.hide)
         except asyncio.CancelledError:
             stop.set()                         # the turn was stopped: the command's group is ended by its own thread
             raise

@@ -224,6 +224,56 @@ def test_a_command_that_prints_without_end_costs_a_fixed_amount(tmp_path):
     assert kept.total == 400 * 65536
 
 
+SECRET = "Zq7-kR2v\u4e2d9xLw\"Tn4"
+
+
+def _no_part_of(secret: str, shown: str, least: int = 4) -> bool:
+    return not any(secret[i:i + least] in shown for i in range(len(secret) - least + 1))
+
+
+@pytest.mark.parametrize("shift", range(0, 24, 3))
+@pytest.mark.parametrize("edge", ["beginning", "end"])
+def test_a_hidden_value_across_the_edge_of_the_gap_leaves_no_part_of_itself(edge, shift):
+    head = int(sh.ANSWER_CHARS * sh.HEAD_SHARE)
+    at = head - shift if edge == "beginning" else 200_000 - (sh.ANSWER_CHARS - head) - len(SECRET) + shift
+    text = "." * at + SECRET + "." * (200_000 - at - len(SECRET))
+    kept = sh._Kept([SECRET])
+    kept.add(text.encode())
+    out, gone = kept.text(sh.ANSWER_CHARS)
+    begin, end = _parts(out, gone)
+    assert _no_part_of(SECRET, out) and set((begin + end).replace(sh.HIDDEN, "")) == {"."}
+    assert len(json.dumps(begin + end)) - 2 <= sh.ANSWER_CHARS
+    shown = begin.count(".") + end.count(".") + (begin + end).count(sh.HIDDEN) * len(SECRET.encode())
+    assert shown + gone == len(text.encode())                 # what is missing is counted as it was printed
+
+
+@pytest.mark.parametrize("pad", range(0, 21, 4))
+def test_hidden_values_that_bring_the_cut_to_the_kept_bytes_own_edge_leave_no_part_either(pad):
+    """Long values shown as one short word each: the answer reaches as far as what is kept, where one is seen only in part."""
+    secret = SECRET + "k7Q" * 300
+    kept = sh._Kept([secret])
+    kept.add(("." * pad + secret * 400 + "." * pad).encode())
+    out, gone = kept.text(sh.ANSWER_CHARS)
+    begin, end = _parts(out, gone)
+    assert _no_part_of(secret, begin + end) and begin.count(sh.HIDDEN) > 50 and end.count(sh.HIDDEN) > 50
+    assert gone == 2 * pad + 400 * len(secret.encode()) - (begin + end).count(".") - (
+        begin + end).count(sh.HIDDEN) * len(secret.encode())
+
+
+def test_a_short_output_with_a_hidden_value_is_whole_but_for_it(tmp_path):
+    r = run("printf 'a abcdefgh-1 b abcdefgh c\\n'", tmp_path, hide=["abcdefgh", "abcdefgh-1"])
+    assert r["stdout"] == "a [redacted] b [redacted] c\n" and r["cut"] == {}
+
+
+def test_a_typed_turns_command_shows_no_withheld_value(tmp_path):
+    env = {"PATH": os.environ["PATH"], "THE_REF": "ref-value-123", "SHORT": "yes", "HR_INPUT_CODE": "482913"}
+    (tmp_path / "f").write_text("ref-value-123 yes 482913")
+    tools = sh.ShellTools(types.SimpleNamespace(tools={}), cwd=str(tmp_path), env=env, offered=True,
+                          withhold=["THE_REF", "SHORT", "HR_INPUT_CODE"])
+    got = asyncio.run(tools.call(sh.TOOL, {"command": "cat f"}))
+    assert json.loads(got["output"])["stdout"] == "[redacted] yes [redacted]"
+
+
 def test_a_command_the_session_cannot_start_raises_for_the_caller_to_say(tmp_path):
     with pytest.raises(OSError):
         run("true", tmp_path / "missing")
