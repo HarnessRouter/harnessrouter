@@ -428,6 +428,7 @@ def to_html(markdown: str) -> str:
         return hold(f'<a href="{html.escape(m.group(2), quote=True)}">{label}</a>')
 
     text = _LINK.sub(link, text)
+    text = delivery.keep_addresses(text, lambda a: hold(html.escape(a, quote=False)))
     text = html.escape(text, quote=False)
     text = _HEADING.sub(lambda m: f"<b>{m.group(1).strip()}</b>", text)
     text = _BOLD.sub(lambda m: f"<b>{m.group(1) or m.group(2)}</b>", text)
