@@ -521,3 +521,30 @@ def test_script_runs_through_runner_shell(endpoint, tmp_path):
                      skills=[{"name": "research", "entry": ".harness/skills/research/SKILL.md"}])
     assert result["subtype"] == "success"
     assert "fixture-total 41" in json.dumps(endpoint.requests[-1]["messages"])
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="The runner's network confinement requires Linux")
+def test_skill_can_write_relative_to_task_workspace(tmp_path, monkeypatch):
+    import realtime_shell
+
+    if reason := realtime_shell.confinement():
+        pytest.skip(reason)
+    folder = tmp_path / ".harness/skills/report"
+    folder.mkdir(parents=True)
+    instruction = "Run report.py from the task workspace without changing directory."
+    (folder / "SKILL.md").write_text(instruction)
+    (folder / "report.py").write_text(
+        "import os, pathlib\n"
+        "pathlib.Path('report.txt').write_text(os.environ['REPORT_ID'])\n"
+    )
+    monkeypatch.setenv("REPORT_ID", "sample-42")
+    job = {"shell": {"on": True}, "skills": [{"name": "report", "entry": ".harness/skills/report/SKILL.md"}]}
+    tools = driver._Tools(job, tmp_path, lambda: 20)
+    loaded = asyncio.run(tools.call("load_skill", {"name": "report"}))["text"]
+    assert instruction in loaded
+    assert "cd .harness/skills/report" not in loaded
+    command = "python3 .harness/skills/report/report.py"
+    result = asyncio.run(tools.call("run_command", {"command": command}))
+    assert "error" not in result
+    assert (tmp_path / "report.txt").read_text() == "sample-42"
+    assert not (folder / "report.txt").exists()
