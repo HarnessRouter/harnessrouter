@@ -1885,14 +1885,17 @@ calling over Chat Completions. The first start verifies the TradingAgents v1.0.4
 source archive and builds the driver with the locked npm dependencies. The
 upstream Apache-2.0 licence stays with the driver.
 
-Yahoo supplies quotes and daily price history. Polymarket supplies prediction
-markets. For additional data such as filings and statements, set
-`TAURIC_API_KEY` through a secret reference in the harness environment.
-The model connection is separate. The driver offers a specialist only when
-its required data tools are available.
+Without a Tauric key, you can use the calculator and write reports from
+figures and sources you supply. Yahoo provides quotes and daily price history,
+and Polymarket provides prediction markets. To retrieve filings and financial
+statements with the built-in data tools, set `TAURIC_API_KEY` through a secret
+reference in the harness environment. The model connection is separate. The
+driver offers a specialist only when its required data tools are available.
 
-Ask for a Markdown report with dated sources, then compare a second company
-in the same task. The report is for research and is not investment advice.
+Some models answer inline. To save a file, try "Use `write_file` to
+save a report with dated sources as `alphabet.md` in the task workspace."
+Compare a second company in the same task. The report is for research and
+is not investment advice.
 
 ### ViMax
 
