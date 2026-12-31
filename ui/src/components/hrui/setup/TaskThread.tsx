@@ -4,6 +4,7 @@
 import { useEffect, useMemo, useRef, type MouseEvent } from 'react';
 import ReactMarkdown, { defaultUrlTransform, type Components, type UrlTransform } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import { ReplyPicture } from './ReplyPicture';
 import { isSandboxHref, pathSegments, replyFilePath } from '@/lib/reply-links';
 
 // Agent replies name workspace files as /workspace/... or sandbox: links, which point nowhere as
@@ -17,7 +18,7 @@ import { isSandboxHref, pathSegments, replyFilePath } from '@/lib/reply-links';
 
 /** Markdown blanks a `sandbox:` link before a surface's own `a` sees it; this keeps it so it can resolve
  *  (the share page draws its replies with it too). */
-export const keepSandbox: UrlTransform = (url, key) => (key === 'href' && isSandboxHref(url) ? url : defaultUrlTransform(url));
+export const keepSandbox: UrlTransform = (url, key) => ((key === 'href' || key === 'src') && isSandboxHref(url) ? url : defaultUrlTransform(url));
 const asked = (e: MouseEvent) => e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey;
 
 export function Md({ text, sid, harnessId, produced, onOpen }: {
@@ -46,6 +47,17 @@ export function Md({ text, sid, harnessId, produced, onOpen }: {
       }
       if (href && isSandboxHref(href)) return <>{children}</>;   // no task to resolve it against
       return <a href={href} target="_blank" rel="noreferrer">{children}</a>;
+    },
+    img: ({ src, alt }) => {
+      const from = typeof src === 'string' ? src : '';
+      const path = sid && harnessId ? replyFilePath(from, produced) : null;
+      if (path && sid) {
+        return <ReplyPicture sid={sid} path={path} alt={alt} made={!!produced?.includes(path)}
+          onOpen={canOpen ? () => open.current?.(path) : undefined} />;
+      }
+      if (path === '' || !from || isSandboxHref(from)) return <>{alt}</>;
+      // a picture elsewhere is a link: drawn, it would tell that server who reads the answer, and when
+      return <a href={from} target="_blank" rel="noreferrer">{alt || from}</a>;
     },
   }), [sid, harnessId, produced, canOpen]);
   return <ReactMarkdown remarkPlugins={[remarkGfm]} urlTransform={keepSandbox} components={components}>{text}</ReactMarkdown>;

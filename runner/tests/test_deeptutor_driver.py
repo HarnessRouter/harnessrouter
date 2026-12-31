@@ -1367,3 +1367,88 @@ def test_a_command_sees_only_the_runners_names_it_has_a_use_for():
     seen = dd._exec_env({**given, "PATH": "/usr/bin", "STAMP_NONCE": "n", "MY_SECRET": "s"}, ["MY_SECRET"])
     assert {n for n in seen if n.startswith(("HR_", "DEEPTUTOR"))} == {"HR_INPUT_INREQ_1", "HR_ENV_ROOT", "HR_ENV_MOUNT"}
     assert seen["PATH"] and seen["STAMP_NONCE"] == "n" and "MY_SECRET" not in seen
+
+
+PNG = b"\x89PNG\r\n\x1a\n" + b"0" * 40
+
+
+def test_a_made_picture_becomes_a_file_of_the_task_once(tmp_path):
+    asked = []
+    files = dd._MediaFiles(tmp_path, lambda med: asked.append(med) or PNG)
+    row = {"job_id": "mjob_1", "status": "succeeded", "media_id": "med_352939bfecbd430b"}
+    out = json.loads(files.answer(json.dumps(row)))
+    assert out["saved_as"] == "pictures/picture.png"
+    assert out["saved_as"] in out["show_it"] and out["media_id"] == row["media_id"]
+    assert (tmp_path / out["saved_as"]).read_bytes() == PNG
+    again = json.loads(files.answer(json.dumps({"jobs": [row]})))
+    assert again["jobs"][0]["saved_as"] == out["saved_as"] and asked == [row["media_id"]]
+
+
+def test_a_picture_ready_later_takes_no_other_files_place(tmp_path):
+    (tmp_path / "pictures").mkdir()
+    (tmp_path / "pictures" / "picture.png").write_bytes(b"mine")
+    files = dd._MediaFiles(tmp_path, lambda med: PNG)
+    waiting = json.dumps({"job_id": "mjob_2", "status": "running"})
+    assert files.answer(waiting) == waiting
+    row = {"job_id": "mjob_2", "status": "succeeded", "media_id": "med_00000000000000aa"}
+    out = json.loads(files.answer(json.dumps({"jobs": [row]})))["jobs"][0]
+    assert out["saved_as"] == "pictures/picture-2.png"
+    assert (tmp_path / "pictures" / "picture.png").read_bytes() == b"mine"
+
+
+def test_a_picture_is_never_written_through_a_link(tmp_path):
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    task = tmp_path / "task"
+    task.mkdir()
+    (task / "pictures").symlink_to(elsewhere)
+    files = dd._MediaFiles(task, lambda med: PNG)
+    row = {"job_id": "j", "status": "succeeded", "media_id": "med_00000000000000aa"}
+    out = json.loads(files.answer(json.dumps(row)))
+    assert "saved_as" not in out and "could not be saved" in out["not_saved"]
+    assert list(elsewhere.iterdir()) == []
+
+
+@pytest.mark.parametrize("text", ["not json", "[1]", '{"status": "succeeded", "media_id": "../x"}', '{"status": "failed"}'])
+def test_an_answer_that_names_no_finished_picture_is_passed_on_as_it_is(tmp_path, text):
+    def never(med):
+        raise AssertionError("nothing to fetch")
+    assert dd._MediaFiles(tmp_path, never).answer(text) == text
+    assert not (tmp_path / "pictures").exists()
+
+
+def test_the_turns_credential_never_follows_a_redirect(monkeypatch):
+    import http.server
+    import threading
+    seen = []
+
+    class Server(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            seen.append((self.path, self.headers.get("authorization")))
+            if self.path.endswith("a"):
+                self.send_response(302)
+                self.send_header("location", "/elsewhere")
+                self.end_headers()
+                return
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(PNG)
+
+        def log_message(self, *_a):
+            pass
+
+    monkeypatch.setenv("no_proxy", "127.0.0.1")
+    server = http.server.HTTPServer(("127.0.0.1", 0), Server)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    at = {"url": f"http://127.0.0.1:{server.server_port}/m", "headers": {"Authorization": "Bearer t"}}
+    try:
+        with pytest.raises(RuntimeError, match="HTTP 302"):
+            dd._fetch_made(at, "med_a")
+        assert dd._fetch_made(at, "med_b") == PNG
+        monkeypatch.setattr(dd, "_MEDIA_MAX", 10)
+        with pytest.raises(RuntimeError, match="larger than"):
+            dd._fetch_made(at, "med_b")
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert [p for p, _ in seen] == ["/m/files/med_a", "/m/files/med_b", "/m/files/med_b"]

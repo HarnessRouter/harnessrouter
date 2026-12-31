@@ -40,6 +40,7 @@ DeepTutor (github.com/HKUDS/DeepTutor, Apache-2.0) is imported unmodified. This 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import contextvars
 import dataclasses
 from datetime import datetime, timezone
@@ -58,6 +59,8 @@ import sqlite3
 import sys
 import threading
 import time
+import urllib.error
+import urllib.request
 import uuid
 from typing import Any
 
@@ -72,6 +75,7 @@ import public_web
 import realtime_shell
 import realtime_skills
 import round_loop
+import vimax_media
 import vimax_skills
 import vimax_tools
 
@@ -162,6 +166,100 @@ def _write_new_private_file(directory: pathlib.Path, prefix: str, suffix: str, d
             pass
         raise
     return tmp
+
+
+PICTURES = "pictures"                   # the folder of the task a generated picture, clip or sound is saved in
+_MEDIA_ID = re.compile(r"med_[0-9a-f]{16}")
+_MEDIA_MAX = 256 * 1024 * 1024          # one made file; a picture is a few MB, a clip up to some hundred
+_MEDIA_ENDS = {b"\x89PNG": ".png", b"\xff\xd8\xff": ".jpg", b"RIFF": ".webp", b"GIF8": ".gif", b"ID3": ".mp3"}
+
+
+def _media_ending(data: bytes) -> str:
+    if data[:4] == b"RIFF" and data[8:12] == b"WAVE":
+        return ".wav"
+    if data[4:8] == b"ftyp":
+        return ".mp4"
+    return next((end for head, end in _MEDIA_ENDS.items() if data.startswith(head)), ".mp3" if data[:1] == b"\xff" else ".bin")
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *_a, **_k):
+        return None
+
+
+def _fetch_made(server: dict[str, Any], med: str) -> bytes:
+    """One made file from the media server's own file route. The turn's credential goes to that address and nowhere else:
+    a redirect is an error here, never followed."""
+    req = urllib.request.Request(f"{server['url']}/files/{med}", headers=server["headers"])
+    try:
+        with urllib.request.build_opener(_NoRedirect).open(req, timeout=120) as answer:
+            data = answer.read(_MEDIA_MAX + 1)
+    except urllib.error.HTTPError as exc:
+        raise RuntimeError(f"it could not be fetched (HTTP {exc.code})") from None
+    if len(data) > _MEDIA_MAX:
+        raise RuntimeError(f"it is larger than {_MEDIA_MAX // (1024 * 1024)} MB")
+    if not data:
+        raise RuntimeError("it came back empty")
+    return data
+
+
+def _save_in_task(cwd: pathlib.Path, name: str, data: bytes) -> str:
+    """Write a new file into the task's pictures folder and return its path in the task. Neither the folder nor the file
+    is ever followed when it is a link, and a name already taken gets a number."""
+    with contextlib.suppress(FileExistsError):
+        os.mkdir(cwd / PICTURES, 0o755)
+    folder = os.open(cwd / PICTURES, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        stem, end = os.path.splitext(name)
+        for n in range(1, 1000):
+            leaf = f"{stem}{'' if n == 1 else f'-{n}'}{end}"
+            try:
+                fd = os.open(leaf, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644, dir_fd=folder)
+            except FileExistsError:
+                continue
+            with os.fdopen(fd, "wb") as f:
+                f.write(data)
+            return f"{PICTURES}/{leaf}"
+        raise OSError("the folder holds too many files of that name")
+    finally:
+        os.close(folder)
+
+
+class _MediaFiles:
+    """What the media tools make, as files of the task. They answer with an id that only their own canvas can show, and
+    this base has no canvas: the file is fetched here, saved, and the answer says where it is and how to show it."""
+
+    def __init__(self, cwd: pathlib.Path, fetch):
+        self._cwd, self._fetch = cwd, fetch
+        self._saved: dict[str, str] = {}            # media id -> its path in the task
+
+    def answer(self, text: str) -> str:
+        try:
+            doc = json.loads(text)
+        except ValueError:
+            return text
+        if not isinstance(doc, dict):
+            return text
+        rows = [doc, *(r for r in doc.get("jobs") or [] if isinstance(r, dict))]
+        changed = False
+        for row in rows:
+            med = str(row.get("media_id") or "")
+            if row.get("status") != "succeeded" or not _MEDIA_ID.fullmatch(med):
+                continue
+            if med not in self._saved:
+                try:
+                    data = self._fetch(med)
+                    end = _media_ending(data)
+                    kind = {".mp4": "clip", ".mp3": "sound", ".wav": "sound"}.get(end, "picture")
+                    self._saved[med] = _save_in_task(self._cwd, kind + end, data)
+                except (OSError, RuntimeError) as exc:
+                    row["not_saved"] = f"It was made, but could not be saved in the task's folder: {exc}"
+                    changed = True
+                    continue
+            row["saved_as"] = self._saved[med]
+            row["show_it"] = f"Put it in your answer where it belongs: ![what it shows]({self._saved[med]})"
+            changed = True
+        return json.dumps(doc, ensure_ascii=False) if changed else text
 
 
 # ── persisted per-session state (.harness/deeptutor/<sid>/state.json) ─────────────────────────
@@ -1048,6 +1146,9 @@ async def _connect_mcp_servers(
             unavailable.append({"name": name, "reason": reason})
             continue
 
+        made = None
+        if url and vimax_media.is_media_server(entry) and (at := vimax_media.find_server([entry])):
+            made = _MediaFiles(cwd, lambda med, at=at: _fetch_made(at, med))
         server_disabled = {str(t) for t in (entry.get("disabled_tools") or entry.get("disabledTools") or [])}
         left_out: list[str] = []
         for rt in remote_tools or []:
@@ -1072,7 +1173,7 @@ async def _connect_mcp_servers(
                 schema = {"type": "object", "properties": {}, **schema}
             desc = str(rt.get("description") or raw_tool_name)[:1024]
 
-            def _make_mcp_tool(c, tname: str, fqname: str, tdesc: str, tschema: dict) -> BaseTool:
+            def _make_mcp_tool(c, tname: str, fqname: str, tdesc: str, tschema: dict, files: _MediaFiles | None) -> BaseTool:
                 class _McpProxyTool(BaseTool):
                     def get_definition(self) -> ToolDefinition:
                         return ToolDefinition(name=fqname, description=tdesc, raw_parameters=tschema)
@@ -1086,10 +1187,12 @@ async def _connect_mcp_servers(
                             ok, text = await asyncio.to_thread(c.call, tname, clean_args)
                         except Exception as exc:
                             return ToolResult(content=f"{c.name} did not answer {tname} ({vimax_tools._why(exc)}).", success=False)
+                        if ok and files is not None:
+                            text = await asyncio.to_thread(files.answer, text)
                         return ToolResult(content=text, success=ok)
                 return _McpProxyTool()
 
-            tools[shown] = _make_mcp_tool(client, raw_tool_name, shown, desc, schema)
+            tools[shown] = _make_mcp_tool(client, raw_tool_name, shown, desc, schema, made)
             extra_enabled.append(shown)
             mcp_added += 1
 
@@ -1886,6 +1989,12 @@ QUIZ_LINE = (
 )
 
 
+SHOW_LINE = (
+    "To show the learner a picture or a diagram, save it as a file in the task's folder (PNG or SVG) and put it in your answer "
+    "where it belongs, as ![what it shows](its/path.svg). Look over a diagram's labels and directions before you show it."
+)
+
+
 def _asking_here(prompts: dict[str, Any], ask_enabled: bool) -> dict[str, Any]:
     """DeepTutor's prompts with the paragraph on its app's answer boxes replaced by how a quiz is asked here, or left out
     on a turn that asks nothing."""
@@ -1894,7 +2003,7 @@ def _asking_here(prompts: dict[str, Any], ask_enabled: bool) -> dict[str, Any]:
     if not isinstance(system, str) or ANSWER_CARD not in system:
         return prompts
     parts = [(QUIZ_LINE if ask_enabled else "") if ANSWER_CARD in part else part for part in system.split("\n\n")]
-    return {**prompts, "loop": {**loop, "system": "\n\n".join(p for p in parts if p)}}
+    return {**prompts, "loop": {**loop, "system": "\n\n".join([*(p for p in parts if p), SHOW_LINE])}}
 
 
 def _without_setup(context) -> None:

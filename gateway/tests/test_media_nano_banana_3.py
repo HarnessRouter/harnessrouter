@@ -39,7 +39,7 @@ def test_it_is_second_in_both_chains_on_vercel_and_never_the_head():
         chain = _chain(cap)
         assert chain[0]["model"] == head, f"{cap}: the frame default is unchanged"
         assert (chain[1]["model"], chain[1]["provider"]) == (NB3, "vercel"), cap
-        assert [c["model"] for c in chain].count(NB3) == 1, cap
+        assert [c["provider"] for c in chain if c["model"] == NB3] == ["vercel", "openrouter"], cap
         assert chain[1]["verification"] == "verified" and chain[1]["quota_measured"] is True
 
 

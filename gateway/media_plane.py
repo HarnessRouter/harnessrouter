@@ -1241,8 +1241,13 @@ def build_submit(cand: dict, base_url: str, params: dict) -> Submit:
         body = {"model": model, "messages": [{"role": "user", "content": content}]}
         asp = take("aspect", image_aspect(cand, params) or None)
         if asp is not None:
-            # Vercel's own field for Google's image shape (measured: 9:16 -> 768x1376; `image_config` is ignored)
-            body["providerOptions"] = {"google": {"imageConfig": {"aspectRatio": asp}}}
+            if cand.get("aspect_field") == "image_config":      # OpenRouter's field for the shape
+                body["image_config"] = {"aspect_ratio": asp}
+            else:
+                # Vercel's own field for Google's image shape (measured: 9:16 -> 768x1376; `image_config` is ignored)
+                body["providerOptions"] = {"google": {"imageConfig": {"aspectRatio": asp}}}
+        if cand.get("modalities"):      # OpenRouter answers with text alone unless told a picture is wanted
+            body["modalities"] = list(cand["modalities"])
         return Submit("POST", f"{base}/chat/completions", body, tun, timeout=_timeout_for(cand))
 
     if shape == "gemini":

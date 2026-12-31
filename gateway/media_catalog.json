@@ -54,6 +54,14 @@
         "header": "authorization",
         "prefix": "Bearer "
       }
+    },
+    "openrouter": {
+      "integration_provider": "openrouter",
+      "base_url": "https://openrouter.ai/api/v1",
+      "auth": {
+        "header": "authorization",
+        "prefix": "Bearer "
+      }
     }
   },
   "capabilities": {
@@ -1040,6 +1048,70 @@
         },
         {
           "model": "google/gemini-3.1-flash-lite-image",
+          "provider": "openrouter",
+          "shape": "openai",
+          "params": [
+            "prompt",
+            "aspect"
+          ],
+          "in": [
+            "text"
+          ],
+          "out": [
+            "image",
+            "text"
+          ],
+          "accepts_input_image": false,
+          "quota_measured": true,
+          "usd": 0.034,
+          "aspects": [
+            "9:16",
+            "16:9",
+            "1:1"
+          ],
+          "modalities": [
+            "image",
+            "text"
+          ],
+          "aspect_field": "image_config",
+          "price": "Google's list, which OpenRouter's models API gives for this model too (read 2026-12-31): the estimate quoted before the call. OpenRouter reports the render's own cost as usage.cost.",
+          "measured": "PENDING",
+          "verification": "inferred"
+        },
+        {
+          "model": "google/gemini-nano-banana-3",
+          "provider": "openrouter",
+          "shape": "openai",
+          "params": [
+            "prompt",
+            "aspect"
+          ],
+          "in": [
+            "text"
+          ],
+          "out": [
+            "image",
+            "text"
+          ],
+          "accepts_input_image": false,
+          "quota_measured": true,
+          "usd": 0.043,
+          "aspects": [
+            "9:16",
+            "16:9",
+            "1:1"
+          ],
+          "modalities": [
+            "image",
+            "text"
+          ],
+          "aspect_field": "image_config",
+          "price": "Google's list, which OpenRouter's models API gives for this model too (read 2026-12-31): the estimate quoted before the call. OpenRouter reports the render's own cost as usage.cost.",
+          "measured": "PENDING",
+          "verification": "inferred"
+        },
+        {
+          "model": "google/gemini-3.1-flash-lite-image",
           "provider": "tokenrouter",
           "shape": "gemini",
           "params": [
@@ -1410,6 +1482,76 @@
           "price": "OpenAI's list through Vercel: $30 per 1M image output tokens, $8 per 1M image input and $5 per 1M text input. The estimate is the generation's size price plus the largest starting picture measured (1508 image tokens, $0.0121), rounded up to the tenth of a cent.",
           "measured": "verified e2e 2026-12-06 00:11Z and 00:16Z: images/edits with the picture as a data: URL answered 200 with b64_json. A 1280x853 JPEG to 1024x1536: 720 image + 18 text in, 1372 out, $0.04701 reported; a 4032x1812 JPEG to 1152x2048: 1508 image in, 1413 out, $0.054544 reported (26 s). Output tokens per size as text_to_image's entry.",
           "verification": "verified"
+        },
+        {
+          "model": "google/gemini-3.1-flash-lite-image",
+          "provider": "openrouter",
+          "shape": "openai",
+          "params": [
+            "prompt",
+            "image",
+            "aspect"
+          ],
+          "in": [
+            "text",
+            "image"
+          ],
+          "out": [
+            "image",
+            "text"
+          ],
+          "accepts_input_image": true,
+          "max_input_images": 6,
+          "input_method": "an image_url content part in the user message, one part for each image",
+          "quota_measured": true,
+          "usd": 0.034,
+          "aspects": [
+            "9:16",
+            "16:9",
+            "1:1"
+          ],
+          "modalities": [
+            "image",
+            "text"
+          ],
+          "aspect_field": "image_config",
+          "price": "Google's list, which OpenRouter's models API gives for this model too (read 2026-12-31): the estimate quoted before the call. OpenRouter reports the render's own cost as usage.cost.",
+          "measured": "PENDING",
+          "verification": "inferred"
+        },
+        {
+          "model": "google/gemini-nano-banana-3",
+          "provider": "openrouter",
+          "shape": "openai",
+          "params": [
+            "prompt",
+            "image",
+            "aspect"
+          ],
+          "in": [
+            "text",
+            "image"
+          ],
+          "out": [
+            "image",
+            "text"
+          ],
+          "accepts_input_image": true,
+          "quota_measured": true,
+          "usd": 0.045,
+          "aspects": [
+            "9:16",
+            "16:9",
+            "1:1"
+          ],
+          "modalities": [
+            "image",
+            "text"
+          ],
+          "aspect_field": "image_config",
+          "price": "Google's list, which OpenRouter's models API gives for this model too (read 2026-12-31): the estimate quoted before the call. OpenRouter reports the render's own cost as usage.cost.",
+          "measured": "PENDING",
+          "verification": "inferred"
         },
         {
           "model": "google/gemini-3.1-flash-lite-image",
