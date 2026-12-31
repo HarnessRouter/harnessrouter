@@ -346,6 +346,16 @@ def test_check_passes_and_pyte_is_absent():
 
 
 @needs_deeptutor
+@pytest.mark.parametrize("name", ("search_fallback_candidates", "_credentials_for"))
+def test_check_fails_when_deeptutors_search_loses_a_name_the_driver_replaces(monkeypatch, name):
+    import deeptutor.services.search as search
+
+    monkeypatch.delattr(search, name)
+    with pytest.raises(RuntimeError, match=name):
+        dd.check()
+
+
+@needs_deeptutor
 def test_turn_uses_round_loop_and_never_starts_cron_or_deeptutor_schedulers(tmp_path, monkeypatch):
     called_round_loop = []
     real_run = round_loop.run_round_loop

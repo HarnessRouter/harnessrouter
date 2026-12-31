@@ -487,7 +487,7 @@ def _web_tools() -> dict[str, Any]:
     from deeptutor.tools.builtin import WebFetchTool, WebSearchTool
     from deeptutor.tools.web_fetch import DEFAULT_MAX_CHARS, fetch_url_as_markdown
 
-    # DuckDuckGo needs no key and no address of its own. Nothing else is tried after it.
+    # DuckDuckGo needs no key and no address of its own. Nothing else is tried after it. check() holds these names.
     search.search_fallback_candidates = lambda requested, catalog=None: []
     search._credentials_for = lambda *_a, **_k: ("", "")
 
@@ -1785,6 +1785,13 @@ def check() -> str:
     from deeptutor.tools.file_tools import EditFileTool, ListDirTool, ReadFileTool, WriteFileTool  # noqa: F401
     from deeptutor.tools.learning_journal_tools import LearningStatusTool, LearningUpdateTool  # noqa: F401
     from deeptutor.tools.workspace import WorkspaceSearchTool  # noqa: F401
+
+    # _web_tools replaces these two by name: a version whose search no longer asks for them would read its settings again.
+    import deeptutor.services.search as search
+
+    gone = {"search_fallback_candidates", "_credentials_for"} - (set(vars(search)) & set(search.web_search.__code__.co_names))
+    if gone:
+        raise RuntimeError(f"DeepTutor's search no longer uses {', '.join(sorted(gone))}")
 
     assert hasattr(round_loop, "run_round_loop")
     ver = version("deeptutor")
