@@ -2,7 +2,7 @@
 (#476, UEP #944, contract §4 and §5).
 
 Asking: every base that takes MCP servers gets the question server as one more stdio server, with the turn's nonce,
-and the configuration its CLI reads (or its driver's job) carries it; realtime and vimax have the tool built in; the
+and the configuration its CLI reads (or its driver's job) carries it; realtime, vimax and tradingagents have the tool built in; the
 bases in _CANNOT_ASK take none. The base's own question tool is withheld. Off: nothing of the kind. Autonomous: no
 question server whatever else the request says, the own question tool withheld all the same, and one line in the
 instructions the base already reads. Each turn is started for real through _start_turn; nothing runs."""
@@ -19,7 +19,7 @@ import yaml
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 import server  # noqa: E402
 
-BUILTIN = {"realtime", "vimax", "deeptutor"}
+BUILTIN = {"realtime", "vimax", "deeptutor", "tradingagents"}
 SERVED = sorted(set(server.BACKENDS) - set(server._CANNOT_ASK) - BUILTIN)
 AUTONOMOUS = server._AUTONOMOUS_LINE
 
@@ -37,12 +37,15 @@ def _jw_template() -> str:
 
 
 @pytest.fixture
-def start(tmp_path, monkeypatch):
+def start(tmp_path, tmp_path_factory, monkeypatch):
     """Start a turn of a base; nothing runs. → (the turn's record, every text the base would read: the files the
     runner wrote into the session, its command line and its environment, where a driver's job travels), and the
     withheld tools as the builders were given them (_disabled_tools_note sees the final list for every base)."""
     monkeypatch.setattr(server, "_SESSION_UIDS", False)
     monkeypatch.setenv("HR_JIUWENSWARM_CONFIG_TEMPLATE", _jw_template())
+    bundle = tmp_path_factory.mktemp("tradingagents") / "driver.cjs"
+    bundle.touch()
+    monkeypatch.setattr(server.tradingagents_backend, "BUNDLE", str(bundle))
     seen: dict = {}
 
     def fake_bg(turn_id, cmd, *a, **k):
@@ -122,7 +125,7 @@ def test_an_autonomous_turn_asks_nothing_and_is_told_to_choose(start, backend):
 
 @pytest.mark.parametrize("backend", sorted(BUILTIN))
 def test_an_autonomous_turn_of_a_built_in_driver_is_told_so_in_its_job(start, backend):
-    """realtime and vimax add the line themselves (test_realtime_driver.py, test_vimax_tools.py), so the runner says
+    """Built-in drivers add the line themselves, so the runner says
     `autonomous` in the job and does not add it to the agent doc as well."""
     rec, text, _ = start(backend, input_requests=True, autonomous=True)
     assert rec["asks"] is False

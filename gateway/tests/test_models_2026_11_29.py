@@ -158,6 +158,7 @@ DEFAULTS = {
     "vibe": "claude-sonnet-5.5", "docker-agent": "claude-sonnet-5.5", "fast-agent": "claude-sonnet-5.5", "dcode": "gpt-6.1-sol",
     "systemone": "jev-latest", "qoder": "ultimate",
     "realtime": "gpt-realtime-2.1",  # the Realtime base (voice calls), its own speech model
+    "tradingagents": "gpt-5.5",
     "vimax": "gpt-5.5",  # ViMax, still qualifying: ViMax's own default, one of the 68 its column passed
     "dassi": "claude-sonnet-5.5",      # opt-in (2026-12-28), on the chat bases' shared default
     "deeptutor": "claude-sonnet-5.5",  # opt-in, on the chat bases' shared default

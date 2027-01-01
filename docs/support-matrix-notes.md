@@ -7094,3 +7094,18 @@ Read the first as a provider limit and the other two as what each run measured.
   (`setup_builder.BASE`), which an instance started with `HR_BACKENDS=fx` does not install. The
   gate says "Connect a model key first", which is not what stopped it. Same for every base on a
   one-base instance; nothing in fx's path.
+
+## TradingAgents qualification via a custom OpenRouter connection
+
+On self-hosted 41df0c36, Particle-1 and Nemotron 3.5 Lightning each passed
+the first turn, follow-up, switch to the other model, artifact and recycle
+checks through an OpenAI-compatible custom connection. The column covers
+only those two free models. Gemma 4 26B and 31B returned HTTP 429 on the
+first turn, so those attempts are inconclusive and excluded from the counts.
+
+In a separate custom harness check, changing into the skill directory left
+no stamp.txt in the workspace listing. With the revised working directory
+guidance mounted on the same base image, Nemotron ran the skill script
+and produced a stamp.txt containing the expected environment nonce.
+The disabled calculator stayed unused. The next turn in the same session
+called DeepWiki's read_wiki_structure tool.

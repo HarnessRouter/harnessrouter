@@ -85,6 +85,14 @@ def _jiuwenswarm_has_its_template(monkeypatch, tmp_path_factory):
     monkeypatch.setenv("HR_JIUWENSWARM_CONFIG_TEMPLATE", str(d / "config.yaml"))
 
 
+@pytest.fixture(autouse=True)
+def _tradingagents_has_its_bundle(monkeypatch, tmp_path_factory):
+    # The builder checks for the optional bundle before the intercepted process starts.
+    bundle = tmp_path_factory.mktemp("tradingagents") / "driver.cjs"
+    bundle.touch()
+    monkeypatch.setattr(server.tradingagents_backend, "BUNDLE", str(bundle))
+
+
 class _Proc:
     """A process that starts, says nothing and exits: what the turn would have run, recorded."""
     def __init__(self, cmd, **kw):
