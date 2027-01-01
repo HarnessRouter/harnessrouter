@@ -10,9 +10,11 @@ import { useEffect, useMemo, useState } from 'react';
 import { useParams } from 'next/navigation';
 import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import { CodeOrFormula } from '@/components/formula/Formula';
 import { FileTypeIcon } from '@/components/FileTypeIcon';
 import { keepSandbox } from '@/components/hrui/setup/TaskThread';
 import { minutesAndSeconds } from '@/lib/duration';
+import { withFormulas } from '@/lib/formulas';
 import { isSandboxHref, pathSegments, replyFilePath } from '@/lib/reply-links';
 
 interface ShareMeta { session_id?: string; title?: string; status?: string; model?: string;
@@ -91,12 +93,22 @@ export default function SharePage() {
     return Array.from(out);
   }, [files, turns]);
   const replyParts = useMemo<Components>(() => ({
+    code: CodeOrFormula,
     a: ({ href, title, children }) => {
       const path = replyFilePath(href, made);
       if (path === '') return <>{children}</>;
       if (path) return <a href={fileUrl(path)} target="_blank" rel="noreferrer">{children}</a>;
       if (href && isSandboxHref(href)) return <>{children}</>;
       return <a href={href} title={title}>{children}</a>;
+    },
+    img: ({ src, alt }) => {
+      const from = typeof src === 'string' ? src : '';
+      const path = replyFilePath(from, made);
+      if (path === '' || !from || (!path && isSandboxHref(from))) return <>{alt}</>;
+      // a picture elsewhere is a link: drawn, it would tell that server who reads the page, and when
+      if (!path) return <a href={from} target="_blank" rel="noreferrer">{alt || from}</a>;
+      // eslint-disable-next-line @next/next/no-img-element -- the task's own file
+      return <img className="reply-pic" src={fileUrl(path)} alt={alt || ''} />;
     },
   }), [made, fileUrl]);
 
@@ -153,7 +165,7 @@ export default function SharePage() {
               {t.user && <div className="share-user"><div className="share-user-bubble">{t.user}</div></div>}
               {t.assistant && (
                 <div className="share-asst">
-                  <ReactMarkdown remarkPlugins={[remarkGfm]} urlTransform={keepSandbox} components={replyParts}>{t.assistant}</ReactMarkdown>
+                  <ReactMarkdown remarkPlugins={[remarkGfm]} urlTransform={keepSandbox} components={replyParts}>{withFormulas(t.assistant)}</ReactMarkdown>
                 </div>
               )}
             </div>

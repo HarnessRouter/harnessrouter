@@ -82,8 +82,9 @@ def folder_of(name: str) -> str:
 
 def folder_line(folder: str) -> str:
     """What load_skill says of where a skill is, on a call that runs commands (the typed turn's words)."""
-    return (f"\n\nThis skill's files are in the folder `{folder}` of the workspace. Run its scripts with "
-            f"`run_command`, from that folder: `cd {folder} && ...`.")
+    return (f"\n\nThis skill's files are in the folder `{folder}` of the workspace. "
+            "Use `run_command` and follow the skill's working directory instructions. "
+            "For workspace outputs, run the script by its workspace-relative path without changing directory.")
 
 
 def _files_of(sk: dict) -> list[dict]:
@@ -106,7 +107,7 @@ def _text(f: dict) -> str | None:
     """A file's text, or None when it is not text."""
     if f.get("content_b64") is not None:
         try:
-            raw = base64.b64decode(str(f["content_b64"]), validate=False)
+            raw = base64.b64decode("".join(str(f["content_b64"]).split()), validate=True)
         except (binascii.Error, ValueError):
             return None
     elif isinstance(f.get("content"), str):

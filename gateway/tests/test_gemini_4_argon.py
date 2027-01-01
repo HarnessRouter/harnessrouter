@@ -51,7 +51,7 @@ def test_its_successor_is_carbon_and_carbon_is_offered_where_argon_was_and_on_fa
     # and zcode and jiuwenswarm (0.44.0) and fx (2026-12-09), which take kimi's list, and vimax, whose own column
     # passed it (2026-12-08)
     bases = {b for b, c in gw._MODEL_CATALOG.items() if CARBON in c["models"]}
-    assert len(bases) == 31 and {"gemini", "fast-agent", "hermes", "opencode", "fx", "vimax", "dassi"} <= bases
+    assert len(bases) == 33 and {"gemini", "fast-agent", "hermes", "opencode", "fx", "vimax", "dassi", "deeptutor", "tradingagents"} <= bases
     # the newest Gemini 4 ids lead the family on every base that offers the pro model
     for b, c in gw._MODEL_CATALOG.items():
         if "gemini-3.1-pro-preview" in c["models"]:

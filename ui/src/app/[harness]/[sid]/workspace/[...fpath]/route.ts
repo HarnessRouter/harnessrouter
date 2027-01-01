@@ -21,6 +21,7 @@
 import type { NextRequest } from 'next/server';
 import { LOCAL_MEMBER, LOCAL_ORG, SELF_HOSTED } from '@/lib/edition';
 import { AUTH_DISABLED, SESSION_COOKIE, TRY_AGAIN, type SignedIn } from '@/lib/selfhost-auth';
+import { consoleOpenTo } from '@/lib/selfhost-open';
 import { signedIn } from '@/lib/selfhost-session';
 import { notFoundResponse, plainSegments, publicShareResponseHeaders } from '@/lib/public-artifact-response';
 
@@ -31,7 +32,8 @@ const INTERNAL_KEY = process.env.HARNESS_INTERNAL_KEY || '';
 
 async function memberOf(req: NextRequest): Promise<SignedIn> {
   if (!SELF_HOSTED || !INTERNAL_KEY) return 'no';
-  return AUTH_DISABLED ? 'yes' : signedIn(req.cookies?.get(SESSION_COOKIE)?.value);
+  if (AUTH_DISABLED) return consoleOpenTo(req) === 'yes' ? 'yes' : 'no';
+  return signedIn(req.cookies?.get(SESSION_COOKIE)?.value);
 }
 
 export async function GET(req: NextRequest,

@@ -1345,12 +1345,13 @@ main .hr-wrap { max-width: 1320px; margin: 0 auto; padding: 28px 32px 64px; }
 .share-link-row input { flex: 1; min-width: 0; border: 1px solid var(--line-strong); border-radius: 8px;
   padding: 8px 10px; font: 12.5px/1.4 ui-monospace, monospace; color: var(--ink); background: var(--surface-subtle); }
 .share-brand { display: flex; align-items: center; gap: 7px; margin: 0 0 10px; color: var(--muted); font-size: 12.5px; }
-.share-conv { display: grid; gap: 18px; }
-.share-turn { display: grid; gap: 12px; }
+.share-conv { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; }
+.share-turn { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
 .share-user { display: flex; justify-content: flex-end; }
 .share-user-bubble { max-width: 80%; padding: 10px 14px; border-radius: 14px 14px 4px 14px;
   background: var(--accent-soft); color: var(--ink); font-size: 13.5px; line-height: 1.55; white-space: pre-wrap; }
 .share-asst { font-size: 13.5px; line-height: 1.6; color: var(--ink); overflow-wrap: anywhere; }
+.share-asst .reply-pic { display: block; max-width: 100%; max-height: 480px; width: auto; height: auto; border-radius: 10px; }
 .share-asst pre { overflow-x: auto; padding: 12px; border-radius: 8px; background: #f5f5f4; font-size: 12px; }
 .share-asst code { background: #f2f2f5; border-radius: 4px; padding: 1px 4px; font-size: 12px; }
 .share-asst pre code { background: transparent; padding: 0; }

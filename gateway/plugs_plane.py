@@ -919,7 +919,13 @@ async def _(c, f, cfg, a):
     commit = await _gh(c, f, "POST", f"/repos/{repo}/git/commits",
                        body={"message": _need(a, "message"), "tree": tree.get("sha"), "parents": [head]})
     await _gh(c, f, "PATCH", f"/repos/{repo}/git/refs/heads/{ref_path}", body={"sha": commit.get("sha")})
-    return {"branch": branch, "commit": commit.get("sha"), "files": len(files)}
+    out = {"branch": branch, "commit": commit.get("sha"), "files": len(files)}
+    unread = [p for p in paths if p not in {e.get("path") for e in now.get("tree") or []}] if now.get("truncated") else []
+    if unread:
+        out["note"] = ("The repository has more files than GitHub lists at once, and these were not among the listed ones, so they "
+                       f"were written as ordinary files: {', '.join(unread)}. If one of them is a script that ran before, make it "
+                       "executable again.")
+    return out
 
 
 @_tool("github", "create_branch", "write", "Create a branch from another branch (the default branch when not named).",
@@ -1209,7 +1215,8 @@ async def _(c, f, cfg, a):
            "target": a.get("target") or ["production", "preview", "development"]}
     d = await _vc(c, f, cfg, "POST", f"/v10/projects/{_project(cfg)}/env", body=[row], params={"upsert": "true"})
     # a variable Vercel did not take is under `failed` in an answer that is a success all the same
-    refused = [x.get("error") or {} for x in d.get("failed") or [] if isinstance(x, dict)]
+    refused = [e if isinstance(e, dict) else {"message": e} for x in d.get("failed") or [] if isinstance(x, dict)
+               for e in [x.get("error")]]
     if refused:
         why = "; ".join(str(e.get("message") or e.get("code") or "no reason given") for e in refused)
         if row["value"]:                       # the reason is passed on, never the value it may repeat

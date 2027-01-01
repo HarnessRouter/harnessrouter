@@ -106,7 +106,7 @@ def test_what_the_runner_reports_is_kept_to_the_fields_and_types_a_client_reads(
 def test_the_last_message_lists_every_question_for_a_client_that_reads_only_messages():
     text = gw._input_request_text(gw._ir_clean(FORM))
     assert text.splitlines()[0] == FORM["title"]
-    assert "1. Which kind of project next?" in text and "- Design (design)" in text and "4. How detailed" in text
+    assert "1. Which kind of project next?" in text and "- Design: Mockups, posters, slides (design)" in text and "4. How detailed" in text
 
 
 # ── the answers, checked ─────────────────────────────────────────────────────────────────────────
@@ -115,11 +115,11 @@ def test_a_form_answered_with_labels_own_words_skips_and_a_number():
     _, pend = _asked(FORM)
     acc = _accept(pend, answers={"q1": "design", "q2": ["decks", "sheets", "Charts for the board"], "q4": "7"})
     by = {a["qid"]: a for a in acc["answers"]}
-    assert by["q1"]["shown"] == "Design" and by["q3"]["skipped"] is True and by["q4"]["value"] == 7
+    assert by["q1"]["shown"] == "Design: Mockups, posters, slides" and by["q3"]["skipped"] is True and by["q4"]["value"] == 7
     assert by["q2"]["value"] == ["decks", "sheets", "Charts for the board"] and by["q2"]["own"] is True
     line = gw._answer_prompt(acc, None)
     assert line.splitlines()[0] == f'The person answered your questions "{FORM["title"]}":'
-    assert '1. "Which kind of project next?": Design' in line
+    assert '1. "Which kind of project next?": Design: Mockups, posters, slides' in line
     assert '2. "Which formats do you use?": Slide decks, Spreadsheets, (in their own words) "Charts for the board"' in line
     assert '3. "One task you wish took less time?": skipped' in line and '4. "How detailed, from 1 to 10?": 7' in line
 

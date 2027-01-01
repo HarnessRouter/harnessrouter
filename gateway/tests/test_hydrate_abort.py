@@ -142,3 +142,73 @@ def test_a_raise_without_a_checkpoint_is_not_retried_and_a_pool_refusal_reads_as
     assert rec["hydrate_error"] == "RuntimeError: hydrate blob GET failed: HTTP 503"
     assert gw._hydrate_reason({"hydrate_error": "HTTP 429 Error happened when allocating pod for identifier x in pool y"}) \
         == "the sandbox could not be started right now (busy); try again in a minute"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("source", ["local", "stream_404", "stream_empty"])
+@pytest.mark.parametrize("case", ["fresh", "missing", "lost_vertex", "retry"])
+async def test_an_absent_archive_only_starts_a_fresh_session(monkeypatch, source, case):
+    """A legacy save has a sha but no key. Missing bytes must never reach the runner as a fresh start."""
+    import httpx
+    reads, sent, probes = [], [], []
+
+    async def vertex(sid):
+        if case == "fresh" or (case == "lost_vertex" and probes):
+            return {}
+        return {"ws_sha": "saved"}
+
+    async def probe(path, sid, method, content, params):
+        probes.append(params["probe"])
+        return httpx.Response(200, json={"skipped": False})
+
+    async def archive(key, **kwargs):
+        reads.append(key)
+        data = b"archive" if case == "retry" and len(reads) == 2 else None
+        if source == "local":
+            return data
+        return httpx.Response(404 if not data and source == "stream_404" else 200, content=data or b"")
+
+    class Relay:
+        async def request(self, *args, params, content, **kwargs):
+            assert params == {"identifier": "s"}
+            sent.append(content if isinstance(content, bytes) else b"".join([chunk async for chunk in content]))
+            return httpx.Response(200, json={"restored": bool(sent[-1])})
+
+    async def reapply(*args):
+        return 0
+
+    monkeypatch.setattr(gw, "_HYDRATE_PAUSES", (0, None))
+    monkeypatch.setattr(gw, "_vertex_get", vertex)
+    monkeypatch.setattr(gw, "_sandbox", probe)
+    monkeypatch.setattr(gw, "_blob_streaming", lambda: source != "local")
+    monkeypatch.setattr(gw, "_blob_get_or_raise", archive)
+    monkeypatch.setattr(gw, "_blob_open_stream", archive)
+    monkeypatch.setattr(gw, "_relay_client", Relay)
+    monkeypatch.setattr(gw, "_reapply_app_writes", reapply)
+    rec = {}
+    await gw._hydrate("s", rec)
+    assert probes == ["fresh" if case == "fresh" else "saved"]
+    assert sent == ({"fresh": [b""], "retry": [b"archive"]}.get(case, []))
+    assert reads == [gw._ws_blob("s")] * (1 if case == "fresh" else 2)
+    if case in ("fresh", "retry"):
+        assert rec["hydrated"] and not rec.get("hydrate_failed_with_checkpoint")
+    else:
+        assert not rec["hydrated"] and rec["hydrate_failed_with_checkpoint"]
+        assert "checkpoint" in rec["hydrate_error"]
+
+
+def test_a_successful_http_reply_that_restored_nothing_cannot_replace_a_checkpoint(monkeypatch):
+    import httpx
+
+    async def vertex(sid):
+        return {"ws_sha": "saved"}
+
+    async def relay(sid, params):
+        return httpx.Response(200, json={"ok": True, "restored": False, "bytes_in": 0})
+
+    monkeypatch.setattr(gw, "_vertex_get", vertex)
+    monkeypatch.setattr(gw, "_hydrate_relay", relay)
+    monkeypatch.setattr(gw, "_HYDRATE_PAUSES", (None,))
+    rec = {}
+    asyncio.run(gw._hydrate("s", rec, force=True))
+    assert not rec["hydrated"] and rec["hydrate_failed_with_checkpoint"]

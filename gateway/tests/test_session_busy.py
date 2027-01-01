@@ -17,6 +17,7 @@ import subprocess
 import sys
 import time
 import uuid
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -1125,7 +1126,8 @@ def test_a_server_that_shuts_down_gives_back_a_turn_that_never_got_its_slot(play
 # ── a cancel, and whatever comes late, stays with its own turn ───────────────────────────────────
 
 @pytest.mark.parametrize("route", ["response", "session"])
-def test_stop_then_send_waits_for_the_cancelled_turns_checkpoint(play, monkeypatch, route):
+@pytest.mark.parametrize("elapsed", [0, 9])
+def test_stop_then_send_waits_for_the_cancelled_turns_checkpoint(play, monkeypatch, route, elapsed):
     async def scenario(g):
         sid, _ = await g.idle_session()
         _, old = await g.running("one", sid)
@@ -1141,6 +1143,11 @@ def test_stop_then_send_waits_for_the_cancelled_turns_checkpoint(play, monkeypat
         async def take(*a, **kw):
             got = await admit(*a, **kw)
             if REQUEST.get() == "two" and got["rejected"]:
+                if elapsed and not tried.is_set():
+                    # Advance only the gateway's clock while the save is pending. asyncio keeps real time.
+                    clock = SimpleNamespace(**vars(time))
+                    clock.monotonic = lambda: time.monotonic() + elapsed
+                    monkeypatch.setattr(gw, "time", clock)
                 tried.set()
             return got
 
@@ -1220,13 +1227,27 @@ def test_stop_wait_is_bounded_and_never_takes_a_fresh_lease(play, monkeypatch):
     play(scenario)
 
 
+async def _stop_during_a_poll(g, sid, route):
+    # The turn can see the cancel flag and stop itself before the route reaches the runner.
+    # Hold its poll until the runner has the route's cancel. Only its acknowledgement stays delayed.
+    poll = g.runner.stalls["poll", "one"] = asyncio.Event()
+    try:
+        _, old = await g.running("one", sid)
+        ack = g.runner.stalls["cancel", "stop"] = asyncio.Event()
+        stop = g.stop(f"/v1/responses/{old}/cancel" if route == "response" else f"/v1/sessions/{sid}/cancel")
+        while ("stop", old) not in g.runner.cancelled:
+            assert not stop.done(), stop.result().text
+            await asyncio.sleep(0.01)
+        return old, ack, stop
+    finally:
+        poll.set()
+
+
 @pytest.mark.parametrize("route", ["response", "session"])
 def test_a_cancel_acknowledged_after_the_next_turn_began_leaves_that_turn_alone(play, route):
     async def scenario(g):
         sid, _ = await g.idle_session()
-        _, old = await g.running("one", sid)
-        ack = g.runner.stalls["cancel", "stop"] = asyncio.Event()
-        stop = g.stop(f"/v1/responses/{old}/cancel" if route == "response" else f"/v1/sessions/{sid}/cancel")
+        old, ack, stop = await _stop_during_a_poll(g, sid, route)
         await g.free(sid)                                     # the turn has seen the cancel, ended and given the session back
         while (await g.response(old))["status"] != "cancelled":
             await asyncio.sleep(0.01)
@@ -1245,9 +1266,7 @@ def test_a_cancel_acknowledged_after_a_call_began_leaves_the_call_alone(play, ro
     """A call leaves the session's last response as it is, so that alone does not tell whose the session is."""
     async def scenario(g):
         sid, _ = await g.idle_session()
-        _, old = await g.running("one", sid)
-        ack = g.runner.stalls["cancel", "stop"] = asyncio.Event()
-        stop = g.stop(f"/v1/responses/{old}/cancel" if route == "response" else f"/v1/sessions/{sid}/cancel")
+        old, ack, stop = await _stop_during_a_poll(g, sid, route)
         await g.free(sid)
         while (await g.response(old))["status"] != "cancelled":
             await asyncio.sleep(0.01)
@@ -2091,6 +2110,110 @@ def test_a_typed_turns_files_saved_late_never_replace_a_calls(play, monkeypatch)
         await g.settle()
         assert await gw._ws_blob_now(sid) == key and await gw._blob_get(key) == b"voice"
         assert (await gw._vertex_get(sid))["turn_lease"] == "call:call_x"
+        await g.takes_another(sid)
+    play(scenario)
+
+
+@pytest.mark.parametrize("move", [False, True])
+def test_a_file_change_cannot_displace_a_live_calls_lapsed_save(play, monkeypatch, move):
+    """A lease can lapse while the call is saving. It still needs its mark for the next save."""
+    from test_session_file_changes import _files, _tar
+
+    async def scenario(g):
+        data = _tar({"x": b"first"})
+        _saves(g, monkeypatch, lambda: data)
+        sid, _ = await g.idle_session()
+        ws = gw.backing.CheckpointWorkspaceFiles(gw.BACKING.blob, gw.BLOB_KB, gw._ws_blob, gw._checkpoint_rewritten)
+        ws.key_now = gw._ws_blob_now
+        monkeypatch.setattr(gw.BACKING, "workspace", ws)
+        call = {**CALL, "tenant": g.world.org, "session_id": sid}
+        await gw._realtime_card(sid, call)
+
+        async def change():
+            path = f"/v1/sessions/{sid}/files/x"
+            return await g.api.post(path + ":move", json={"to": "y"}) if move else await g.api.delete(path)
+
+        data = _tar({"x": b"voice"})
+        saving, resume = _slow_put(g, monkeypatch, data)
+        voice = asyncio.create_task(gw._realtime_checkpoint("call_x", sid, {"tenant": g.world.org}))
+        try:
+            await saving.wait()
+            before = await g.lapsed(sid)
+            refused = await change()
+            assert refused.status_code == 409 and refused.json()["error"]["code"] == "session_busy", refused.text
+            assert await lease_of(g.world.org, sid) == before
+        finally:
+            resume.set()
+            await voice
+        data = _tar({"x": b"last", "other": b"kept"})
+        ended = {**call, "status": "ended"}
+        await gw._realtime_card(sid, ended)
+        await gw._realtime_workspace("call_x", ended)
+        assert _files(await gw._blob_get(await gw._ws_blob_now(sid)))["x"] == b"last"
+        assert (await change()).status_code == 200
+        assert _files(await gw._blob_get(await gw._ws_blob_now(sid))) == {"other": b"kept", **({"y": b"last"} if move else {})}
+    play(scenario)
+
+
+@pytest.mark.parametrize("move", [False, True])
+@pytest.mark.parametrize("lapsed", [False, True])
+def test_file_removal_and_the_last_save_cannot_overlap(play, monkeypatch, move, lapsed):
+    """The turn says done before its checkpoint lands. A file change must wait for the lease, and a
+    start on another gateway must not race the change either."""
+    from test_session_file_changes import _files, _tar
+
+    async def scenario(g):
+        data = _tar({"x": b"first", "other": b"keep"})
+        _saves(g, monkeypatch, lambda: data)
+        sid, _ = await g.idle_session()
+        old = await gw._ws_blob_now(sid)
+        ws = gw.backing.CheckpointWorkspaceFiles(gw.BACKING.blob, gw.BLOB_KB, gw._ws_blob, gw._checkpoint_rewritten)
+        ws.key_now = gw._ws_blob_now
+        monkeypatch.setattr(gw.BACKING, "workspace", ws)
+
+        async def change():
+            path = f"/v1/sessions/{sid}/files/x"
+            return await g.api.post(path + ":move", json={"to": "y"}) if move else await g.api.delete(path)
+
+        data = _tar({"x": b"last", "other": b"keep"})
+        saving, publish = _slow_put(g, monkeypatch, data)
+        g.runner.finish.set()
+        last = (await g.accepted("last", sid))["id"]
+        await saving.wait()
+        try:
+            assert (await gw._vertex_get(sid))["status"] == "done"
+            if lapsed:
+                g.runner.gone.add(last)
+                await g.lapsed(sid)
+                changed = await change()
+                assert changed.status_code == 200, changed.text
+            else:
+                before = await lease_of(g.world.org, sid)
+                refused = await change()
+                assert refused.status_code == 409 and refused.json()["error"]["code"] == "session_busy", refused.text
+                assert await lease_of(g.world.org, sid) == before
+                assert _files(await gw._blob_get(old))["x"] == b"first"
+        finally:
+            publish.set()
+        await g.settle()
+        if lapsed:
+            assert await gw._ws_blob_now(sid) == old
+            assert _files(await gw._blob_get(old)) == {"other": b"keep", **({"y": b"first"} if move else {})}
+            await g.takes_another(sid)
+            return
+        assert await gw._ws_blob_now(sid) != old
+
+        retire = gw._retire_old_saves
+
+        async def while_changing(*a, **kw):
+            await g.refused("session_busy", "during change", sid)
+            return await retire(*a, **kw)
+        monkeypatch.setattr(gw, "_retire_old_saves", while_changing)
+        changed = await change()
+        assert changed.status_code == 200, changed.text
+        assert await gw._blob_get(old) is None
+        current = _files(await gw._blob_get(await gw._ws_blob_now(sid)))
+        assert current == {"other": b"keep", **({"y": b"last"} if move else {})}
         await g.takes_another(sid)
     play(scenario)
 

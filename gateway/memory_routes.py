@@ -176,13 +176,10 @@ async def _answer(org, m, pr, res: dict, places: dict | None = None) -> dict:
             **({"next_offset": res["next_offset"]} if "next_offset" in res else {})}
 
 
-# ── discovery (declared before /{mid} so the words are not read as ids) ──────────────────────────
-@router.get("/v1/memories/providers")
-@guarded
-async def providers(request: Request) -> dict:
-    """What each provider can do, as this workspace reaches it: a connection can change the answer
-    (mem0's own service and a mem0 server differ), and `connected` says whether it can be used yet."""
-    org, _, ws, _ = await _who(request)
+# ── what a route answers, shared with the MCP control plane ─────────────────────────────────────
+# Each of these is the whole of a route's answer, and the memory control plane's seam (memory_control_local) stands on
+# exactly the same functions: what an agent reaches through a tool is what the same key reaches on the route.
+async def providers_out(org: str, ws: str) -> dict:
     out = []
     for pid, p in sorted(mp.PROVIDERS.items()):
         try:
@@ -194,13 +191,67 @@ async def providers(request: Request) -> dict:
     return {"object": "list", "data": out}
 
 
+async def schema_out(org: str, pr: list[str], mid: str) -> dict:
+    m, _ = await mp.need(org, mid, pr, "read")
+    prov = await mp.provider_of(m)
+    return {"object": "memory.schema", "memory_id": mid, "applies": prov.capabilities().get("schema") or {"mode": "none"}, **mp.schema_of(m)}
+
+
+async def types_out() -> dict:
+    core = [{"type": t, "core": True} for t in mp.CORE_TYPES]
+    ext = [dict(t, provider=pid) for pid, p in sorted(mp.PROVIDERS.items()) for t in await p.types()]
+    return {"object": "list", "data": core + ext}
+
+
+async def memories_out(org: str, caller: dict, pr: list[str], parent: str = "", ancestor: str = "", granted: bool = False,
+                       counts: bool = True, q: str = "", sort: str = "") -> dict:
+    if sort not in ("", "name", "recent"):
+        raise mp.MemoryError(422, "memory_invalid", "`sort` is name or recent.", "sort")
+    if granted:
+        data = await mp.given(org, pr)
+    elif ancestor:
+        m, _ = await mp.need(org, ancestor, pr, "read")
+        data = []
+        for k in await mp._subtree(org, m["id"]):
+            kp = await mp.effective(org, k, pr)
+            if kp:
+                data.append(await mp.out(org, k, pr, kp))
+    else:
+        data = await (mp.children(org, parent, pr, counts) if parent else mp.roots(org, pr, counts))
+    words = " ".join(q.split()).casefold()
+    if words:
+        data = [x for x in data if words in f"{x.get('name') or ''}\n{x.get('description') or ''}".casefold()]
+    if sort == "recent":
+        data = sorted(data, key=lambda x: (-(x.get("last_used_at") or 0), str(x.get("name") or "").casefold(), x["id"]))
+    users = await _used_by(org, caller) if _used_by else {}
+    return {"object": "list", "data": [{**x, "used_by": users.get(str(x["id"]), [])} for x in data]}
+
+
+async def memory_out(org: str, caller: dict, pr: list[str], mid: str) -> dict:
+    m, privs = await mp.need(org, mid, pr, "read")
+    users = await _used_by(org, caller) if _used_by else {}
+    return {**await mp.out(org, m, pr, privs), "used_by": users.get(mid, [])}
+
+
+async def grants_out(org: str, pr: list[str], mid: str) -> dict:
+    return {"object": "list", "data": await mp.grants(org, mid, pr)}
+
+
+# ── discovery (declared before /{mid} so the words are not read as ids) ──────────────────────────
+@router.get("/v1/memories/providers")
+@guarded
+async def providers(request: Request) -> dict:
+    """What each provider can do, as this workspace reaches it: a connection can change the answer
+    (mem0's own service and a mem0 server differ), and `connected` says whether it can be used yet."""
+    org, _, ws, _ = await _who(request)
+    return await providers_out(org, ws)
+
+
 @router.get("/v1/memories/{mid}/schema")
 @guarded
 async def get_schema(mid: str, request: Request) -> dict:
     org, _, _, pr = await _who(request)
-    m, _ = await mp.need(org, mid, pr, "read")
-    prov = await mp.provider_of(m)
-    return {"object": "memory.schema", "memory_id": mid, "applies": prov.capabilities().get("schema") or {"mode": "none"}, **mp.schema_of(m)}
+    return await schema_out(org, pr, mid)
 
 
 @router.put("/v1/memories/{mid}/schema")
@@ -229,9 +280,7 @@ async def put_schema(mid: str, request: Request) -> dict:
 @guarded
 async def types(request: Request) -> dict:
     await _who(request)
-    core = [{"type": t, "core": True} for t in mp.CORE_TYPES]
-    ext = [dict(t, provider=pid) for pid, p in sorted(mp.PROVIDERS.items()) for t in await p.types()]
-    return {"object": "list", "data": core + ext}
+    return await types_out()
 
 
 @router.get("/v1/memories/choose")
@@ -347,35 +396,15 @@ async def list_memories(request: Request, parent: str = "", ancestor: str = "", 
     the never used after, by name. Each memory says its `engine`, `last_used_at` and `used_by`: the agents
     that hold a grant on it, as far as the caller may see them."""
     org, _, _, pr = await _who(request)
-    if sort not in ("", "name", "recent"):
-        raise _uhp_error(422, "memory_invalid", "`sort` is name or recent.", "sort")
-    if granted:
-        data = await mp.given(org, pr)
-    elif ancestor:
-        m, _ = await mp.need(org, ancestor, pr, "read")
-        data = []
-        for k in await mp._subtree(org, m["id"]):
-            kp = await mp.effective(org, k, pr)
-            if kp:
-                data.append(await mp.out(org, k, pr, kp))
-    else:
-        data = await (mp.children(org, parent, pr, counts) if parent else mp.roots(org, pr, counts))
-    words = " ".join(q.split()).casefold()
-    if words:
-        data = [x for x in data if words in f"{x.get('name') or ''}\n{x.get('description') or ''}".casefold()]
-    if sort == "recent":
-        data = sorted(data, key=lambda x: (-(x.get("last_used_at") or 0), str(x.get("name") or "").casefold(), x["id"]))
-    users = await _used_by(org, getattr(request.state, "hr_caller", {}) or {}) if _used_by else {}
-    return {"object": "list", "data": [{**x, "used_by": users.get(str(x["id"]), [])} for x in data]}
+    return await memories_out(org, getattr(request.state, "hr_caller", {}) or {}, pr, parent=parent, ancestor=ancestor,
+                              granted=granted, counts=counts, q=q, sort=sort)
 
 
 @router.get("/v1/memories/{mid}")
 @guarded
 async def get_memory(mid: str, request: Request) -> dict:
     org, _, _, pr = await _who(request)
-    m, privs = await mp.need(org, mid, pr, "read")
-    users = await _used_by(org, getattr(request.state, "hr_caller", {}) or {}) if _used_by else {}
-    return {**await mp.out(org, m, pr, privs), "used_by": users.get(mid, [])}
+    return await memory_out(org, getattr(request.state, "hr_caller", {}) or {}, pr, mid)
 
 
 @router.put("/v1/memories/{mid}")
@@ -403,7 +432,7 @@ async def delete_memory(mid: str, request: Request) -> dict:
 @guarded
 async def list_grants(mid: str, request: Request) -> dict:
     org, _, _, pr = await _who(request)
-    return {"object": "list", "data": await mp.grants(org, mid, pr)}
+    return await grants_out(org, pr, mid)
 
 
 @router.post("/v1/memories/{mid}/grants")

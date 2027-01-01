@@ -8,6 +8,7 @@ runner's file door is a stand-in.
 """
 from __future__ import annotations
 
+import base64
 import io
 import json
 import sys
@@ -267,6 +268,28 @@ async def test_a_file_an_app_wrote_during_a_turn_and_the_agent_then_changed_is_t
     assert {p: f["bytes"] for p, f in (await box.listed()).items()} == {p: len(d) for p, d in want.items()}
     assert await box.zipped() == want
     assert await box.shared() == {p: len(d) for p, d in want.items()} and await box.linked(name) == want[name]
+
+
+@pytest.mark.parametrize("sent", [
+    "____aGVsbG8=",                                        # the URL-safe alphabet: three bytes, then "hello"
+    "data:text/plain;base64,aGVsbG8=",                     # a data URL
+    "aGVsbG8gd29y...",                                     # shortened by whatever showed it
+])
+async def test_a_put_whose_content_is_not_base64_is_refused_and_writes_nothing(box, sent):
+    """The decoder passes over every character outside the alphabet unless it is told not to, so each of these was
+    written as bytes the caller never sent, over the file that was there, and answered `written: true`."""
+    box.live["notes.txt"] = b"as it was"
+    with pytest.raises(gw.HTTPException) as e:
+        await gw.write_session_file(box.sid, "notes.txt", gw.WorkspaceWrite(content_b64=sent), None)
+    assert e.value.status_code == 400 and "not valid base64" in e.value.detail["message"]
+    assert box.live == {"notes.txt": b"as it was"}
+
+
+async def test_a_put_takes_base64_in_lines_and_a_file_with_nothing_in_it(box):
+    data = bytes(range(256))
+    for sent, kept in ((base64.encodebytes(data).decode(), data), ("", b"")):      # in lines, as `base64` prints it
+        r = await gw.write_session_file(box.sid, "data.bin", gw.WorkspaceWrite(content_b64=sent), None)
+        assert r["bytes"] == len(kept) and box.live["data.bin"] == kept
 
 
 # What each route read from the store before files put since the turn were laid over the archive. One of them is the

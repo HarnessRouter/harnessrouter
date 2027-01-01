@@ -251,7 +251,9 @@ async def lease_admit(org: str, sid: str, owner: str, ttl_s: int, *, fresh_s: fl
             after = await lease_read(org, sid) or {}
             if int(after.get("fence") or 0) != fence or after.get("owner") != owner:
                 raise
-        return {"fence": fence, "rejected": False, "holder": said["holder"], "asked": {}}
+        # A lapsed holder, unlike one that gave its lease back, can still have a save in flight.
+        return {"fence": fence, "rejected": False, "holder": said["holder"], "asked": {},
+                "took_over": bool(held.get("expires"))}
     return {"fence": 0, "rejected": False, "holder": "", "asked": {}}
 
 

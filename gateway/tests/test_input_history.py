@@ -399,12 +399,15 @@ def test_the_runner_is_given_the_history_on_every_backend(monkeypatch, backend):
     async def nothing(*_a, **_kw):
         return None
 
-    # a provider the wiring says drives this backend (anthropic for claude, google for gemini ...)
+    # Prefer a named provider. Custom-only backends also need a supported wire format.
     provider = next((p for (p, b) in sorted(gw._INTEGRATION_WIRING) if b == backend and p in gw._PROVIDER_CATALOG
-                     and p != "custom"), "anthropic")
+                     and p != "custom"), "custom")
+    route = {"provider": provider}
+    if provider == "custom":
+        route["api_format"] = next(fmt for fmt, bases in gw._CUSTOM_FORMAT_BACKENDS.items() if backend in bases)
 
     async def get_connection(_org, name):
-        return ({"name": name, "backend": backend, "provider": provider, "model": "m", "_model_resolved": True,
+        return ({"name": name, "backend": backend, **route, "model": "m", "_model_resolved": True,
                  "api_key": "k", "base_url": "https://proxy.example/v1"}, "tenant-1")
 
     async def harness_plugins(*_a, **_kw):
@@ -413,7 +416,7 @@ def test_the_runner_is_given_the_history_on_every_backend(monkeypatch, backend):
     async def harness_env(*_a, **_kw):
         return ({}, [])
 
-    async def auth_from_conn(*_a, **_kw):
+    def auth_from_conn(*_a, **_kw):
         return {"token": "t", "base_url": "https://proxy.example/v1"}
 
     async def no(*_a, **_kw):

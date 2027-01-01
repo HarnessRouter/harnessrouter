@@ -20,7 +20,7 @@ SRC = open(ENTRYPOINT).read()
 SPECS = {
     "claude": "CLAUDE_SPEC", "qwen": "QWEN_SPEC", "gemini": "GEMINI_SPEC", "cline": "CLINE_SPEC",
     "codex": "CODEX_SPEC", "pi": "PI_SPEC", "pi-mcp-adapter": "PI_MCP_SPEC", "mimo": "MIMO_SPEC",
-    "minimax": "MINIMAX_SPEC",
+    "minimax": "MINIMAX_SPEC", "tradingagents": "TRADINGAGENTS_SPEC",
 }
 
 

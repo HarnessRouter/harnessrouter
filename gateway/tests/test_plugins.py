@@ -210,6 +210,31 @@ def test_a_component_collision_with_the_harness_is_refused(api):
     assert e["detail"] == {"component": "mcp_server", "name": "remote", "between": ["harness", "demo-plugin"]}
 
 
+@pytest.mark.parametrize(("harness_skill", "plugin_skill"), [
+    ("foo ", "foo"),
+    ("foo!", "foo"),
+    ("-foo", "foo"),
+    ("_foo_", "foo"),
+    ("!", "skill"),
+    ("---", "skill"),
+])
+def test_a_skill_collision_matching_runner_dir_name_is_refused(api, harness_skill, plugin_skill):
+    """_skill_key() must match runner/server.py's _skill_dir_name() so harness and plugin skills
+    that would land in the same directory are refused with 409 plugin_conflict."""
+    skill = [{"path": f"skills/{plugin_skill}/SKILL.md",
+              "content": f"---\nname: {plugin_skill}\ndescription: demo\n---\nBody\n"}]
+    r = api.post("/v1/harnesses", json={
+        "name": "x", "base": "claude-code",
+        "skills": [{"name": harness_skill, "enabled": True,
+                    "files": [{"path": "SKILL.md", "content": "---\ndescription: h\n---\nBody\n"}]}],
+        "plugins": [{"files": _package(manifest=MANIFEST, mcp=None, skill=False, extra=skill)}],
+    })
+    assert r.status_code == 409, f"expected 409 for harness={harness_skill!r} vs plugin={plugin_skill!r}, got {r.status_code}"
+    e = r.json()["error"]
+    assert e["code"] == "plugin_conflict"
+    assert e["detail"] == {"component": "skill", "name": plugin_skill, "between": ["harness", "demo-plugin"]}
+
+
 def test_two_plugins_with_one_name_are_refused(api):
     r = api.post("/v1/harnesses", json={"name": "x", "base": "claude-code",
                                         "plugins": [{"files": _package(manifest=MANIFEST, mcp=None)},
@@ -252,6 +277,26 @@ def test_a_stdio_server_installs_on_every_base(api):
         assert r.status_code == 200, r.text
         (pl,) = r.json()["plugins"]
         assert {s["name"]: s["transport"] for s in pl["mcpServers"]} == {"remote": "http", "local": "stdio"}
+
+
+def test_publishing_a_package_leaves_the_other_ones_as_on_or_off_as_they_were(api):
+    def package(name):
+        return _package(manifest={**MANIFEST, "name": name}, skill=False)
+    h = _create(api, plugins=[{"files": package("switched-off"), "enabled": False}, {"files": package("switched-on")}])
+
+    def states():
+        return {p["name"]: p["enabled"] for p in api.get(f"/v1/harnesses/{h['id']}").json()["plugins"]}
+    assert states() == {"switched-off": False, "switched-on": True}
+    r = api.put(f"/v1/harnesses/{h['id']}/plugin", json={"files": package("published")})
+    assert r.status_code == 200, r.text
+    assert states() == {"published": True, "switched-off": False, "switched-on": True}
+
+
+def test_a_switched_off_package_does_not_refuse_one_published_with_the_same_skill(api):
+    h = _create(api, plugins=[{"files": _package(manifest={**MANIFEST, "name": "before"}), "enabled": False}])
+    r = api.put(f"/v1/harnesses/{h['id']}/plugin", json={"files": _package(manifest={**MANIFEST, "name": "after"})})
+    assert r.status_code == 200, r.text
+    assert {p["name"]: p["enabled"] for p in r.json()["plugins"]} == {"after": True, "before": False}
 
 
 def test_export_is_a_package_that_installs_again_without_credentials(api):
