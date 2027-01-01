@@ -29,7 +29,12 @@ def test_the_request_asks_for_a_picture_in_openrouters_own_fields(cap):
         assert "providerOptions" not in sub.body
         kinds = [part["type"] for part in sub.body["messages"][0]["content"]]
         assert kinds == (["text", "image_url"] if cap == "image_to_image" else ["text"])
-        assert media_plane.estimated_usd(c, {"prompt": "x"}) > 0
+
+
+def test_only_a_measured_price_is_quoted():
+    quoted = {(cap, c["model"]): media_plane.estimated_usd(c, {"prompt": "x"}) for cap in ("text_to_image", "image_to_image") for c in _ours(cap)}
+    assert quoted.pop(("text_to_image", "google/gemini-3.1-flash-lite-image")) == 0.034
+    assert set(quoted.values()) == {None}
 
 
 def test_vercels_request_keeps_its_own_fields():

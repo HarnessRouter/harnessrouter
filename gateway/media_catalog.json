@@ -1075,7 +1075,7 @@
           ],
           "aspect_field": "image_config",
           "price": "Google's list, which OpenRouter's models API gives for this model too (read 2026-12-31): the estimate quoted before the call. OpenRouter reports the render's own cost as usage.cost.",
-          "measured": "PENDING",
+          "measured": "one picture over OpenRouter on 2026-12-31: usage.cost was $0.0342",
           "verification": "inferred"
         },
         {
@@ -1094,7 +1094,7 @@
             "text"
           ],
           "accepts_input_image": false,
-          "quota_measured": true,
+          "quota_measured": false,
           "usd": 0.043,
           "aspects": [
             "9:16",
@@ -1107,7 +1107,7 @@
           ],
           "aspect_field": "image_config",
           "price": "Google's list, which OpenRouter's models API gives for this model too (read 2026-12-31): the estimate quoted before the call. OpenRouter reports the render's own cost as usage.cost.",
-          "measured": "PENDING",
+          "measured": "not yet",
           "verification": "inferred"
         },
         {
@@ -1503,7 +1503,7 @@
           "accepts_input_image": true,
           "max_input_images": 6,
           "input_method": "an image_url content part in the user message, one part for each image",
-          "quota_measured": true,
+          "quota_measured": false,
           "usd": 0.034,
           "aspects": [
             "9:16",
@@ -1516,7 +1516,7 @@
           ],
           "aspect_field": "image_config",
           "price": "Google's list, which OpenRouter's models API gives for this model too (read 2026-12-31): the estimate quoted before the call. OpenRouter reports the render's own cost as usage.cost.",
-          "measured": "PENDING",
+          "measured": "not yet",
           "verification": "inferred"
         },
         {
@@ -1537,7 +1537,7 @@
             "text"
           ],
           "accepts_input_image": true,
-          "quota_measured": true,
+          "quota_measured": false,
           "usd": 0.045,
           "aspects": [
             "9:16",
@@ -1550,7 +1550,7 @@
           ],
           "aspect_field": "image_config",
           "price": "Google's list, which OpenRouter's models API gives for this model too (read 2026-12-31): the estimate quoted before the call. OpenRouter reports the render's own cost as usage.cost.",
-          "measured": "PENDING",
+          "measured": "not yet",
           "verification": "inferred"
         },
         {
