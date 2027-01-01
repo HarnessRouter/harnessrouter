@@ -39,24 +39,67 @@ ACCEPTED_PY = {
 }
 
 
-def _parts(expr: str) -> tuple[list[str], str]:
-    """An SPDX expression's alternatives: one permissive alternative is enough for OR, all must be for AND."""
-    e = expr.strip().strip("()").strip()
-    if re.search(r"\sOR\s", e):
-        return [p.strip(" ()") for p in re.split(r"\s+OR\s+", e)], "any"
-    if re.search(r"\sAND\s", e):
-        return [p.strip(" ()") for p in re.split(r"\s+AND\s+", e)], "all"
-    if ";" in e:
-        return [p.strip() for p in e.split(";")], "any"
-    return [e], "any"
+_SPDX_TOKEN = re.compile(r"[();]|[^\s();]+")
+
+
+def _eval_spdx(tokens: list[str]) -> bool:
+    """Evaluate a tokenized SPDX expression with standard precedence: () > AND > OR / ';'."""
+    pos = 0
+    n = len(tokens)
+
+    def parse_or() -> bool:
+        nonlocal pos
+        left = parse_and()
+        while pos < n and tokens[pos] in ("OR", ";"):
+            pos += 1
+            right = parse_and()
+            left = left or right
+        return left
+
+    def parse_and() -> bool:
+        nonlocal pos
+        left = parse_primary()
+        while pos < n and tokens[pos] == "AND":
+            pos += 1
+            right = parse_primary()
+            left = left and right
+        return left
+
+    def parse_primary() -> bool:
+        nonlocal pos
+        if pos >= n:
+            raise ValueError("unexpected end of SPDX expression")
+        if tokens[pos] == "(":
+            pos += 1
+            val = parse_or()
+            if pos >= n or tokens[pos] != ")":
+                raise ValueError("unclosed parenthesis in SPDX expression")
+            pos += 1
+            return val
+        words: list[str] = []
+        while pos < n and tokens[pos] not in ("(", ")", "OR", "AND", ";"):
+            words.append(tokens[pos])
+            pos += 1
+        if not words:
+            raise ValueError("expected licence identifier")
+        return bool(PERMISSIVE.match(" ".join(words)))
+
+    result = parse_or()
+    if pos != n:
+        raise ValueError("unexpected trailing token in SPDX expression")
+    return result
 
 
 def permissive(expr: str) -> bool:
-    if not expr:
+    e = (expr or "").strip()
+    if not e:
         return False
-    parts, how = _parts(expr)
-    ok = [bool(PERMISSIVE.match(p)) for p in parts]
-    return all(ok) if how == "all" else any(ok)
+    if PERMISSIVE.match(e):
+        return True
+    try:
+        return _eval_spdx(_SPDX_TOKEN.findall(e))
+    except ValueError:
+        return False
 
 
 def js(lock_path: str) -> list[str]:

@@ -480,18 +480,18 @@ offers you providers that work.
 
 | Connection `provider` | Backends that can use it |
 |---|---|
-| `anthropic` | Claude Code, Hermes, Pi, DeepSeek Harness, OpenCode, Kilo Code, Qwen Code, Cline, Oh My Pi, goose, Kimi Code CLI, MiniMax Code, Grok Build, Aider, OpenHands, Agent Zero, ZeroClaw, MiMo Code, jcode, OpenSquilla, nanobot, fast-agent, Docker Agent, Mistral Vibe, Z Code, JiuwenSwarm, ViMax, fx, Dassi |
-| `openai` | Codex, Hermes, Pi, DeepSeek Harness, OpenCode, Kilo Code, Qwen Code, Cline, Oh My Pi, goose, Kimi Code CLI, MiniMax Code, Grok Build, Aider, OpenHands, Agent Zero, ZeroClaw, MiMo Code, jcode, OpenSquilla, nanobot, Deep Agents Code, fast-agent, Docker Agent, Mistral Vibe, Z Code, JiuwenSwarm, ViMax, fx, Dassi |
-| `openrouter` | Codex, Hermes, Pi, DeepSeek Harness, OpenCode, Kilo Code, Qwen Code, Cline, Oh My Pi, goose, Kimi Code CLI, MiniMax Code, Grok Build, Aider, OpenHands, Agent Zero, System One, CheetahClaws, ZeroClaw, MiMo Code, jcode, OpenSquilla, nanobot, Deep Agents Code, fast-agent, Docker Agent, Mistral Vibe, Z Code, JiuwenSwarm, ViMax, Claude Code, fx, Dassi |
-| `azure-foundry` | Codex, Hermes, Pi, DeepSeek Harness, OpenCode, Kilo Code, Qwen Code, Cline, Oh My Pi, goose, Kimi Code CLI, MiniMax Code, Grok Build, Aider, OpenHands, Agent Zero, ZeroClaw, MiMo Code, jcode, OpenSquilla, nanobot, Deep Agents Code, fast-agent, Docker Agent, Mistral Vibe, Z Code, JiuwenSwarm, ViMax, Realtime Harness, fx, Dassi |
-| `google` | Hermes, Pi, DeepSeek Harness, OpenCode, Kilo Code, Qwen Code, Gemini CLI, Cline, Oh My Pi, Kimi Code CLI, MiniMax Code, Grok Build, Aider, OpenHands, Agent Zero, ZeroClaw, MiMo Code, jcode, OpenSquilla, nanobot, Mistral Vibe, Z Code, JiuwenSwarm, ViMax, Docker Agent, fast-agent, Realtime Harness, fx, Dassi |
+| `anthropic` | Claude Code, Hermes, Pi, DeepSeek Harness, OpenCode, Kilo Code, Qwen Code, Cline, Oh My Pi, goose, Kimi Code CLI, MiniMax Code, Grok Build, Aider, OpenHands, Agent Zero, ZeroClaw, MiMo Code, jcode, OpenSquilla, nanobot, fast-agent, Docker Agent, Mistral Vibe, Z Code, JiuwenSwarm, ViMax, fx, Dassi, DeepTutor |
+| `openai` | Codex, Hermes, Pi, DeepSeek Harness, OpenCode, Kilo Code, Qwen Code, Cline, Oh My Pi, goose, Kimi Code CLI, MiniMax Code, Grok Build, Aider, OpenHands, Agent Zero, ZeroClaw, MiMo Code, jcode, OpenSquilla, nanobot, Deep Agents Code, fast-agent, Docker Agent, Mistral Vibe, Z Code, JiuwenSwarm, ViMax, fx, Dassi, DeepTutor, TradingAgents |
+| `openrouter` | Codex, Hermes, Pi, DeepSeek Harness, OpenCode, Kilo Code, Qwen Code, Cline, Oh My Pi, goose, Kimi Code CLI, MiniMax Code, Grok Build, Aider, OpenHands, Agent Zero, System One, CheetahClaws, ZeroClaw, MiMo Code, jcode, OpenSquilla, nanobot, Deep Agents Code, fast-agent, Docker Agent, Mistral Vibe, Z Code, JiuwenSwarm, ViMax, Claude Code, fx, Dassi, DeepTutor, TradingAgents |
+| `azure-foundry` | Codex, Hermes, Pi, DeepSeek Harness, OpenCode, Kilo Code, Qwen Code, Cline, Oh My Pi, goose, Kimi Code CLI, MiniMax Code, Grok Build, Aider, OpenHands, Agent Zero, ZeroClaw, MiMo Code, jcode, OpenSquilla, nanobot, Deep Agents Code, fast-agent, Docker Agent, Mistral Vibe, Z Code, JiuwenSwarm, ViMax, Realtime Harness, fx, Dassi, DeepTutor |
+| `google` | Hermes, Pi, DeepSeek Harness, OpenCode, Kilo Code, Qwen Code, Gemini CLI, Cline, Oh My Pi, Kimi Code CLI, MiniMax Code, Grok Build, Aider, OpenHands, Agent Zero, ZeroClaw, MiMo Code, jcode, OpenSquilla, nanobot, Mistral Vibe, Z Code, JiuwenSwarm, ViMax, Docker Agent, fast-agent, Realtime Harness, fx, Dassi, DeepTutor |
 | `typesafe` | System One (Jev on TypeSafe's own API: `jev-latest`, `jev-preview`) |
 | `bedrock` | Claude Code, Hermes |
-| `tokenrouter` | Claude Code, Codex, Hermes, Pi, DeepSeek Harness, OpenCode, Kilo Code, Qwen Code, Gemini CLI, Cline, Oh My Pi, goose, Kimi Code CLI, MiniMax Code, Grok Build, Aider, OpenHands, Agent Zero, CheetahClaws, MiMo Code, jcode, OpenSquilla, nanobot, ZeroClaw, Deep Agents Code, fast-agent, Docker Agent, Mistral Vibe, Z Code, JiuwenSwarm, ViMax, fx, Dassi |
-| `harnessrouter` | Claude Code, Codex, Hermes, Pi, DeepSeek Harness, OpenCode, Kilo Code, Qwen Code, Gemini CLI, Cline, Oh My Pi, goose, Kimi Code CLI, MiniMax Code, Grok Build, Aider, OpenHands, Agent Zero, CheetahClaws, MiMo Code, jcode, OpenSquilla, nanobot, ZeroClaw, System One (the open-weight models `laya`, `openthai-systemone` and `system-one-phase2`, served by the hosted service and billed to the key's credits), Deep Agents Code, fast-agent, Docker Agent, Mistral Vibe, Z Code, JiuwenSwarm, ViMax, fx, Dassi |
-| `vercel` | Claude Code, Codex, Hermes, Pi, DeepSeek Harness, OpenCode, Kilo Code, Qwen Code, Cline, Oh My Pi, goose, Kimi Code CLI, MiniMax Code, Grok Build, Aider, OpenHands, Agent Zero, CheetahClaws, MiMo Code, jcode, OpenSquilla, nanobot, ZeroClaw, Deep Agents Code, fast-agent, Docker Agent, Mistral Vibe, Z Code, JiuwenSwarm, ViMax, fx, Dassi |
-| `llmtr` | Claude Code, Codex, Hermes, Pi, DeepSeek Harness, OpenCode, Kilo Code, Qwen Code, Cline, Oh My Pi, goose, Kimi Code CLI, MiniMax Code, Grok Build, Aider, OpenHands, Agent Zero, MiMo Code, jcode, OpenSquilla, nanobot, ZeroClaw, Deep Agents Code, fast-agent, Docker Agent, Mistral Vibe, Z Code, JiuwenSwarm, ViMax, fx, Dassi |
-| `custom` | Claude Code, Codex (Responses format), Hermes, Pi, DeepSeek Harness, OpenCode, Kilo Code, Qwen Code, Cline, Oh My Pi, goose, Kimi Code CLI, MiniMax Code, Grok Build, Aider, OpenHands, Agent Zero, MiMo Code, jcode, OpenSquilla, nanobot, ZeroClaw, CheetahClaws (OpenAI format), Deep Agents Code (Responses format), fast-agent (OpenAI format), Docker Agent (OpenAI format), Mistral Vibe (OpenAI format), Z Code, JiuwenSwarm, ViMax (OpenAI format), JiuwenSwarm (OpenAI format), fx (OpenAI format), Dassi (OpenAI format) |
+| `tokenrouter` | Claude Code, Codex, Hermes, Pi, DeepSeek Harness, OpenCode, Kilo Code, Qwen Code, Gemini CLI, Cline, Oh My Pi, goose, Kimi Code CLI, MiniMax Code, Grok Build, Aider, OpenHands, Agent Zero, CheetahClaws, MiMo Code, jcode, OpenSquilla, nanobot, ZeroClaw, Deep Agents Code, fast-agent, Docker Agent, Mistral Vibe, Z Code, JiuwenSwarm, ViMax, fx, Dassi, DeepTutor |
+| `harnessrouter` | Claude Code, Codex, Hermes, Pi, DeepSeek Harness, OpenCode, Kilo Code, Qwen Code, Gemini CLI, Cline, Oh My Pi, goose, Kimi Code CLI, MiniMax Code, Grok Build, Aider, OpenHands, Agent Zero, CheetahClaws, MiMo Code, jcode, OpenSquilla, nanobot, ZeroClaw, System One (the open-weight models `laya`, `openthai-systemone` and `system-one-phase2`, served by the hosted service and billed to the key's credits), Deep Agents Code, fast-agent, Docker Agent, Mistral Vibe, Z Code, JiuwenSwarm, ViMax, fx, Dassi, DeepTutor |
+| `vercel` | Claude Code, Codex, Hermes, Pi, DeepSeek Harness, OpenCode, Kilo Code, Qwen Code, Cline, Oh My Pi, goose, Kimi Code CLI, MiniMax Code, Grok Build, Aider, OpenHands, Agent Zero, CheetahClaws, MiMo Code, jcode, OpenSquilla, nanobot, ZeroClaw, Deep Agents Code, fast-agent, Docker Agent, Mistral Vibe, Z Code, JiuwenSwarm, ViMax, fx, Dassi, DeepTutor, TradingAgents |
+| `llmtr` | Claude Code, Codex, Hermes, Pi, DeepSeek Harness, OpenCode, Kilo Code, Qwen Code, Cline, Oh My Pi, goose, Kimi Code CLI, MiniMax Code, Grok Build, Aider, OpenHands, Agent Zero, MiMo Code, jcode, OpenSquilla, nanobot, ZeroClaw, Deep Agents Code, fast-agent, Docker Agent, Mistral Vibe, Z Code, JiuwenSwarm, ViMax, fx, Dassi, DeepTutor |
+| `custom` | Claude Code, Codex (Responses format), Hermes, Pi, DeepSeek Harness, OpenCode, Kilo Code, Qwen Code, Cline, Oh My Pi, goose, Kimi Code CLI, MiniMax Code, Grok Build, Aider, OpenHands, Agent Zero, MiMo Code, jcode, OpenSquilla, nanobot, ZeroClaw, CheetahClaws (OpenAI format), Deep Agents Code (Responses format), fast-agent (OpenAI format), Docker Agent (OpenAI format), Mistral Vibe (OpenAI format), Z Code, JiuwenSwarm, ViMax (OpenAI format), JiuwenSwarm (OpenAI format), fx (OpenAI format), Dassi (OpenAI format), DeepTutor (OpenAI format), TradingAgents (OpenAI format) |
 
 </details>
 
@@ -1733,8 +1733,11 @@ provider key.
 > **Set your own password before anyone else can reach the instance.** A fresh instance makes a
 > random one at its first start, and the log says where to read it. `HR_AUTH_DISABLED=1` switches
 > sign-in off.
-> With sign-in off, anyone who can reach this port has full control, including tasks running on this
-> instance: they can run tasks and place voice calls on your keys.
+> With sign-in off, anyone who can reach this port has full control: they can run tasks and place voice
+> calls on your keys. The console then answers at `localhost`, at an IP address, and at the names you
+> list in `HR_CONSOLE_HOSTS` (comma separated), for example behind a proxy. A task
+> that calls the console inside the container needs an API key; one that can reach it from outside, at a
+> published address or through your proxy, has the same control as anyone there.
 
 For TLS, keep the console on loopback and put a terminating proxy in front. With Caddy that is
 one file and a real certificate, automatically:
@@ -1874,6 +1877,26 @@ the task's sandbox with no network (offered where the runner's sandbox and its n
 [Realtime Harness setup and verification](realtime.md) for connections, installation, sessions
 and what is not measured yet.
 
+### TradingAgents
+
+Add `tradingagents` to `HR_BACKENDS`. Choose an OpenAI, OpenRouter, Vercel AI
+Gateway or custom OpenAI-format connection and a model that supports tool
+calling over Chat Completions. The first start verifies the TradingAgents v1.0.4
+source archive and builds the driver with the locked npm dependencies. The
+upstream Apache-2.0 licence stays with the driver.
+
+Without a Tauric key, you can use the calculator and write reports from
+figures and sources you supply. Yahoo provides quotes and daily price history,
+and Polymarket provides prediction markets. To retrieve filings and financial
+statements with the built-in data tools, set `TAURIC_API_KEY` through a secret
+reference in the harness environment. The model connection is separate. The
+driver offers a specialist only when its required data tools are available.
+
+Some models answer inline. To save a file, try "Use `write_file` to
+save a report with dated sources as `alphabet.md` in the task workspace."
+Compare a second company in the same task. The report is for research and
+is not investment advice.
+
 ### ViMax
 
 Add `vimax` to `HR_BACKENDS` to install ViMax, an agent that plans a short film from an idea or a
@@ -1881,6 +1904,19 @@ script and renders it. It is opt-in (656 MB in a venv of its own) and still qual
 and clips come from the media server, which a new ViMax harness is given when it is made, so a film
 spends from the session's media budget. See [ViMax setup and verification](vimax.md) for
 connections, installation, the limits on spending, tools and what is not measured yet.
+
+### DeepTutor
+
+Add `deeptutor` to `HR_BACKENDS` to install [DeepTutor](https://github.com/HKUDS/DeepTutor) (Apache-2.0), a tutoring and
+study agent: it explains a topic, writes study notes and practice quizzes, checks answers and keeps track of what was
+learned. It is opt-in and gets an environment of its own.
+
+- **What it brings.** DeepTutor's tutor with its question bank, spaced review and memory, next to the harness's own files,
+  shell, skills and MCP servers. DeepTutor's own app isn't part of it: no knowledge bases, books or video lessons.
+- **What it remembers** stays with the task for its next messages. A new task starts without it.
+- **Questions.** It can stop and ask the person one, as other harnesses can, unless questions are switched off.
+- **The web.** It searches with DuckDuckGo, and web pages are fetched only from public addresses. Commands it runs have no
+  network.
 
 ### Dassi
 

@@ -424,6 +424,23 @@ def test_an_answer_with_no_rows_still_names_its_columns(monkeypatch, max_rows):
     assert out["columns"] == ["day", "total"] and out["rows"] == [] and out["row_count"] == 0
 
 
+def test_a_postgres_array_is_a_list_and_not_pythons_text_for_one(monkeypatch):
+    """asyncpg hands an array over as a list, and it went out as `str(list)`: "['new', None]", and for dates
+    "[datetime.date(2026, 12, 30)]", which nothing but Python reads."""
+    import asyncio
+    import datetime
+    import decimal
+    import json
+    import sql_plane
+
+    row = {"tags": ["new", "it's", None], "days": [datetime.date(2026, 12, 30)], "prices": [decimal.Decimal("1.50")],
+           "grid": [[1, 2], [3, 4]], "none": []}
+    _stub_asyncpg(monkeypatch, _PgConn(_PgCursor([_PgRecord(row)]), list(row)))
+    out = asyncio.run(sql_plane._pg_query("postgres://u@h/db", "SELECT * FROM t", 5.0, None))
+    assert out["rows"] == [[["new", "it's", None], ["2026-12-30"], ["1.50"], [[1, 2], [3, 4]], []]]
+    assert json.loads(json.dumps(out)) == out
+
+
 def test_the_mysql_fetch_never_asks_for_more_than_the_cap_plus_one(monkeypatch):
     """MySQL's all-rows idiom `LIMIT 0, 18446744073709551615` is never rewritten; with a
     bounded fetchmany the driver still hands over at most max_rows + 1 rows."""

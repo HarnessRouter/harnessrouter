@@ -171,6 +171,34 @@ jobs:
           "$vm/python" runner/vimax_driver.py --check
           "$vm/pip" install -q --disable-pip-version-check pytest
           "$vm/python" -m pytest runner/tests/test_vimax_driver.py runner/tests/test_vimax_media.py runner/tests/test_vimax_tools.py runner/tests/test_vimax_revision.py runner/tests/test_vimax_skills.py runner/tests/test_vimax_turn_record.py runner/tests/test_vimax_join_real.py -q -rs -p no:cacheprovider
+      # The deeptutor base's driver imports DeepTutor from its own locked venv (omitting LGPL pyte,
+      # which DeepTutor only optionally imports for claude_models). This step proves the lock
+      # installs cleanly with --require-hashes --no-deps --only-binary=:all: and runs the real driver tests.
+      - name: The deeptutor driver's tests, on the venv its lock builds
+        run: |
+          python -m venv "$RUNNER_TEMP/deeptutor-venv"
+          dt="$RUNNER_TEMP/deeptutor-venv/bin"
+          "$dt/pip" install -q --disable-pip-version-check --require-hashes --no-deps --only-binary=:all: -r docker/locks/deeptutor.lock.txt
+          "$dt/python" -c "import importlib.util as u; assert not u.find_spec('pyte'), 'pyte is in the venv'"
+          "$dt/python" runner/deeptutor_driver.py --check
+          "$dt/pip" install -q --disable-pip-version-check pytest
+          "$dt/python" -m pytest runner/tests/test_deeptutor_driver.py -q -rs -p no:cacheprovider
+      # The tradingagents base's driver is one bundle, built from TradingAgents' published source and the base's own npm
+      # lock (install_tradingagents in docker/entrypoint.sh, whose version and sum are read here). Its tests skip without it.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22      # the image's (Dockerfile)
+      - name: The tradingagents driver's tests, on the bundle its lock builds
+        run: |
+          eval "$(grep -E '^TRADINGAGENTS_(PIN|SHA)=[A-Za-z0-9.]+$' docker/entrypoint.sh)"
+          ta="$RUNNER_TEMP/tradingagents"; mkdir -p "$ta/x" "$ta/build"
+          curl -fsSL "https://github.com/TauricResearch/TradingAgents/archive/refs/tags/v${TRADINGAGENTS_PIN}.tar.gz" -o "$ta/source.tar.gz"
+          echo "$TRADINGAGENTS_SHA  $ta/source.tar.gz" | sha256sum -c -
+          tar -xzf "$ta/source.tar.gz" -C "$ta/x" --strip-components=1
+          cp docker/locks/npm/tradingagents/package.json docker/locks/npm/tradingagents/package-lock.json "$ta/build/"
+          (cd "$ta/build" && npm ci --ignore-scripts --no-audit --no-fund)
+          NODE_PATH="$ta/build/node_modules" "$ta/build/node_modules/.bin/esbuild" runner/tradingagents_driver.mjs --bundle --platform=node --target=node22 --format=cjs --alias:tradingagents="$ta/x" --outfile="$ta/driver.cjs"
+          HR_TRADINGAGENTS_BUNDLE="$ta/driver.cjs" python -m pytest runner/tests/test_tradingagents_driver.py -q -rs -p no:cacheprovider
 
   # The runner tests that start the real dsh, dcode, zcode, opencode, kilo, mimo, claude, qwen, gemini and hermes. The runner suite skips them where the
   # program isn't installed; the script installs each at the version pinned here, and a skipped test fails the job.

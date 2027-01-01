@@ -7094,3 +7094,27 @@ Read the first as a provider limit and the other two as what each run measured.
   (`setup_builder.BASE`), which an instance started with `HR_BACKENDS=fx` does not install. The
   gate says "Connect a model key first", which is not what stopped it. Same for every base on a
   one-base instance; nothing in fx's path.
+
+## TradingAgents: 85 models through OpenRouter
+
+Five scenarios per model: first turn, a command, a model switch, a file and a recycle. 81 of 85 passed
+all five, at about $5.63 in all. Left off the list: grok-4.7, grok-4.6, llama-3.3-70b and
+nemotron-3.5-lightning, which answered but did not do what was asked in at least two scenarios.
+gpt-6.1-sol, gpt-6.2-sol, muse-ember-1.1 and step-5-preview are not on OpenRouter, have not been run and
+are not offered either.
+Without a market data key the data tools are off, so these runs say nothing about them.
+
+## TradingAgents qualification via a custom OpenRouter connection
+
+On self-hosted 41df0c36, Particle-1 and Nemotron 3.5 Lightning each passed
+the first turn, follow-up, switch to the other model, artifact and recycle
+checks through an OpenAI-compatible custom connection. The column covers
+only those two free models. Gemma 4 26B and 31B returned HTTP 429 on the
+first turn, so those attempts are inconclusive and excluded from the counts.
+
+In a separate custom harness check, changing into the skill directory left
+no stamp.txt in the workspace listing. With the revised working directory
+guidance mounted on the same base image, Nemotron ran the skill script
+and produced a stamp.txt containing the expected environment nonce.
+The disabled calculator stayed unused. The next turn in the same session
+called DeepWiki's read_wiki_structure tool.

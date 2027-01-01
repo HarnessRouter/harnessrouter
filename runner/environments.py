@@ -564,12 +564,11 @@ def _strip_common_root(names: list[str]) -> str:
     """GitHub's archives and most folder zips wrap everything in one directory; the project is
     what is inside it. The common first segment, when EVERY entry has the same one and nothing sits
     beside it, is stripped."""
-    firsts = {n.split("/", 1)[0] for n in names if n.strip("/")}
+    cleaned = [rel for n in names if (rel := _member_ok(n))]
+    firsts = {n.split("/", 1)[0] for n in cleaned}
     if len(firsts) == 1:
         root = next(iter(firsts))
-        if not any(n.startswith(root + "/") and n[len(root) + 1:].strip("/") for n in names):
-            return ""
-        if all(n == root or n == root + "/" or n.startswith(root + "/") for n in names if n.strip("/")):
+        if any(n.startswith(root + "/") for n in cleaned):
             return root + "/"
     return ""
 
@@ -583,9 +582,15 @@ def _mac_extra(name: str) -> bool:
 def _member_ok(name: str) -> str | None:
     """The relative path a member may land at, or None for one that must not land at all."""
     n = name.replace("\\", "/")
-    if n.startswith("/") or any(part in ("..", "") for part in n.strip("/").split("/") if n.strip("/")):
+    if n.startswith("/"):
         return None
-    return n.strip("/")
+    stripped = n.strip("/")
+    if not stripped:
+        return ""
+    raw_parts = stripped.split("/")
+    if any(part in ("..", "") for part in raw_parts):
+        return None
+    return "/".join(part for part in raw_parts if part != ".")
 
 
 _ARCHIVE_ERRORS = (zipfile.BadZipFile, tarfile.TarError, EOFError, zlib.error, lzma.LZMAError)
@@ -637,7 +642,12 @@ def _extract_archive(data_path: str, dst: pathlib.Path) -> tuple[int, int]:
             root = _strip_common_root([i.filename for i in infos])
             for info in infos:
                 rel = _member_ok(info.filename)
-                if rel is None or (root and not (rel + "/").startswith(root)):
+                if rel is None:
+                    skipped += 1
+                    continue
+                if not rel:
+                    continue
+                if root and not (rel + "/").startswith(root):
                     skipped += 1
                     continue
                 rel = rel[len(root):] if root else rel
@@ -665,7 +675,12 @@ def _extract_archive(data_path: str, dst: pathlib.Path) -> tuple[int, int]:
             root = _strip_common_root([m.name for m in members])
             for m in members:
                 rel = _member_ok(m.name)
-                if rel is None or (root and not (rel + "/").startswith(root)):
+                if rel is None:
+                    skipped += 1
+                    continue
+                if not rel:
+                    continue
+                if root and not (rel + "/").startswith(root):
                     skipped += 1
                     continue
                 rel = rel[len(root):] if root else rel

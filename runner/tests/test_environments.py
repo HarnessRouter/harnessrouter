@@ -160,6 +160,60 @@ def test_import_keeps_a_single_file_with_or_without_a_wrapping_directory(
     assert {e["path"] for e in E.tree("henv_single")} == {"new.txt"}
 
 
+def test_import_normalizes_dot_and_backslash_paths_and_strips_wrapped_root(store, tmp_path):
+    # mixed `./` prefix and normal paths must not abort with 400
+    mixed = tmp_path / "mixed.tgz"
+    with tarfile.open(mixed, "w:gz") as tf:
+        for name, text in (("./a.py", "a"), ("b.py", "b")):
+            ti = tarfile.TarInfo(name); data = text.encode(); ti.size = len(data)
+            tf.addfile(ti, io.BytesIO(data))
+    out = E.import_archive("henv_mixed_dot", str(mixed))
+    assert out["written"] == 2 and out["skipped"] == 0
+    assert {e["path"] for e in E.tree("henv_mixed_dot") if not e["dir"]} == {"a.py", "b.py"}
+
+    # inner `./` segments under a wrapper strip cleanly and do not abort
+    inner = tmp_path / "inner.tgz"
+    with tarfile.open(inner, "w:gz") as tf:
+        for name, text in (("proj/./a.py", "a"), ("proj/b.py", "b")):
+            ti = tarfile.TarInfo(name); data = text.encode(); ti.size = len(data)
+            tf.addfile(ti, io.BytesIO(data))
+    out = E.import_archive("henv_inner_dot", str(inner))
+    assert out["written"] == 2 and out["skipped"] == 0
+    assert {e["path"] for e in E.tree("henv_inner_dot") if not e["dir"]} == {"a.py", "b.py"}
+
+    # `tar -czf proj.tar.gz ./proj/` strips both `./` and the single `proj/` wrapper
+    dot_root = tmp_path / "dot_root.tgz"
+    with tarfile.open(dot_root, "w:gz") as tf:
+        for d in ("./", "./proj/"):
+            ti = tarfile.TarInfo(d); ti.type = tarfile.DIRTYPE
+            tf.addfile(ti)
+        for name, text in (("./proj/a.py", "a"), ("./proj/b.py", "b")):
+            ti = tarfile.TarInfo(name); data = text.encode(); ti.size = len(data)
+            tf.addfile(ti, io.BytesIO(data))
+    out = E.import_archive("henv_dot_root", str(dot_root))
+    assert out["written"] == 2 and out["skipped"] == 0
+    assert {e["path"] for e in E.tree("henv_dot_root") if not e["dir"]} == {"a.py", "b.py"}
+
+    # Windows backslash paths strip the single wrapping directory
+    win = tmp_path / "win.zip"
+    with zipfile.ZipFile(win, "w") as zf:
+        zf.writestr("proj\\a.py", "a")
+        zf.writestr("proj\\b.py", "b")
+    out = E.import_archive("henv_win_zip", str(win))
+    assert out["written"] == 2 and out["skipped"] == 0
+    assert {e["path"] for e in E.tree("henv_win_zip") if not e["dir"]} == {"a.py", "b.py"}
+
+    # `..` segments are still dropped without being resolved
+    dotdot = tmp_path / "dotdot.tgz"
+    with tarfile.open(dotdot, "w:gz") as tf:
+        for name, text in (("proj/sub/../a.py", "no"), ("proj/b.py", "b")):
+            ti = tarfile.TarInfo(name); data = text.encode(); ti.size = len(data)
+            tf.addfile(ti, io.BytesIO(data))
+    out = E.import_archive("henv_dotdot", str(dotdot))
+    assert out["written"] == 1 and out["skipped"] == 1
+    assert {e["path"] for e in E.tree("henv_dotdot") if not e["dir"]} == {"b.py"}
+
+
 def test_failed_archive_import_preserves_existing_source(store, tmp_path):
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
