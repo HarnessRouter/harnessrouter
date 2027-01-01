@@ -163,6 +163,30 @@ def test_ask_to_uhp_form_and_free_text():
     assert ask_user_mcp.check_reported(req) == req
 
 
+def test_a_secret_a_number_and_a_yes_or_no_keep_their_kind():
+    req, why = dd._uhp_request({"questions": [
+        {"prompt": "Which colour?", "options": [{"label": "Red"}, {"label": "Blue"}]},
+        {"prompt": "How many?", "kind": "number", "min": 1, "max": 5},
+        {"prompt": "Go on?", "kind": "confirm"},
+        {"prompt": "The deploy token?", "kind": "secret", "options": []},
+        {"prompt": "Your words?", "kind": "free_text"},
+    ]})
+    assert not why and [q["kind"] for q in req["questions"]] == ["choice", "number", "confirm", "secret", "free_text"]
+    assert (req["questions"][1]["min"], req["questions"][1]["max"]) == (1, 5)
+    assert ask_user_mcp.check_reported(req) == req
+
+
+@pytest.mark.parametrize("question, why", [
+    ({"prompt": "Token?", "kind": "secret", "options": [{"label": "a"}, {"label": "b"}]}, "takes no options"),
+    ({"prompt": "Which?", "kind": "choice"}, "at least two options"),
+    ({"prompt": "How many?", "kind": "number", "min": 5, "max": 1}, "min must not be above max"),
+    ({"prompt": "When?", "kind": "date"}, "kind must be one of"),
+])
+def test_a_question_that_does_not_fit_its_kind_is_said_to_the_model(question, why):
+    req, said = dd._uhp_request({"questions": [question]})
+    assert req is None and why in said
+
+
 def test_state_persistence_untrusted_validation_and_atomic_open_flags(tmp_path, monkeypatch):
     sid = "sess_1"
     opened: list[tuple[str, int]] = []
@@ -1294,6 +1318,49 @@ def test_a_quiz_is_asked_whole_and_the_model_is_told_to_ask_it_there(tmp_path):
     assert dd.QUIZ_LINE in sent and "[[answer:" not in sent
     tool = next(t["function"] for t in client.calls[0]["tools"] if t["function"]["name"] == "ask_user")
     assert "a quiz" in tool["description"] and "ONLY when you are blocked" not in json.dumps(client.calls[0])
+
+
+@needs_deeptutor
+def test_the_tool_offers_every_kind_and_a_secret_is_asked_as_one(tmp_path):
+    res, client = _asked(tmp_path, {"questions": [{"prompt": "The deploy token?", "kind": "secret"}]})
+    assert res["reason"] == "input_required" and res["input_request"]["kind"] == "secret"
+    tool = next(t["function"] for t in client.calls[0]["tools"] if t["function"]["name"] == "ask_user")
+    fields = tool["parameters"]["properties"]["questions"]["items"]["properties"]
+    assert fields["kind"]["enum"] == list(ask_user_mcp.KINDS) and {"min", "max", "step", "options", "multi_select"} <= set(fields)
+
+
+@needs_deeptutor
+def test_a_secret_answer_serves_the_turns_commands_and_is_kept_nowhere(tmp_path, monkeypatch):
+    """The gateway names the variable and says so in the message. A command uses the value; what it prints hides it, the
+    kept conversation holds only the name, also when a file it wrote is read back, and the next turn has it no more."""
+    secret, name = "made-up-4f1c", "HR_INPUT_INREQ_1"
+    use = {"language": "shell", "code": f'printf %s "${name}" > got.txt; printf "v=%s" "${name}"; [ -n "${name}" ] && echo " set"'}
+    job = {"prompt": f"Answer to your question: a secret, in the environment variable {name}.",
+           "model": "gpt-4o", "cwd": str(tmp_path), "tools_disabled": [], "shell": {"on": True, "why": "", "withhold": [name]}}
+
+    def turn():
+        client = _FakeOpenAIClient([{"tool_calls": [{"id": "c1", "name": "exec", "arguments": use}]},
+                                    {"tool_calls": [{"id": "c2", "name": "read_file", "arguments": {"path": "got.txt"}}]}, {"text": "Done."}])
+        events = []
+        res = asyncio.run(dd._run(job, events.append, client=client))
+        assert res["subtype"] == "success"
+        job["resume_session_id"] = res["session_id"]
+        said = {part["tool_use_id"]: str(part["content"]) for ev in events if ev.get("type") == "user" for part in ev["message"]["content"]}
+        return said, dd.state_path(tmp_path, res["session_id"]).read_text(encoding="utf-8")
+
+    monkeypatch.setenv(name, secret)
+    said, kept = turn()
+    assert (tmp_path / "got.txt").read_text() == secret
+    assert f"v={realtime_shell.HIDDEN} set" in said["c1"] and secret not in said["c1"]
+    assert secret not in kept and name in kept
+    monkeypatch.delenv(name)
+    said, kept = turn()
+    assert " set" not in said["c1"] and (tmp_path / "got.txt").read_text() == "" and secret not in kept
+
+
+def test_a_question_cannot_say_where_its_secret_goes():
+    req, why = dd._uhp_request({"questions": [{"prompt": "Key?", "kind": "secret", "id": "PATH", "env": "PATH", "name": "HR_IMAGE_KEY"}]})
+    assert not why and req == {"kind": "secret", "prompt": "Key?"}
 
 
 @needs_deeptutor
