@@ -254,7 +254,11 @@ function Test({ r, model, brainReady, callVoice = '', voiceShown = '', defaultMo
   const conv = useConversationTurn({
     harnessId: r.h.id, sessionId: resume, target, onRan,
     onSession: (s) => { setSid(s); onBorn(s); },
-    onRefused: (text, files) => { setInput(text); setAtt(files[0] ? { ...files[0], size: 0 } : null); },
+    onRefused: (text, files, why) => {
+      // what was typed meanwhile stays, after it
+      setInput((now) => (now.trim() ? `${text}\n\n${now}` : text)); setAtt((now) => (files[0] ? { ...files[0], size: 0 } : now));
+      if (why) toast(why);
+    },
     onSendStart: () => { setInput(''); setAtt(null); },
     extraHeaders: () => headerValues,
   });

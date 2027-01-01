@@ -1114,6 +1114,46 @@ describe('one live feed per harness in a tab', () => {
   });
 });
 
+describe('a message sent while its task is still working', () => {
+  const back = jest.fn();
+  function ConvR({ sid }: { sid: string }) {
+    api = C.useConversationTurn({ harnessId: 'h1', sessionId: sid, target: { name: 'Helper', backend: 'claude' }, onRan: () => {}, onRefused: back });
+    return null;
+  }
+  const busy = Object.assign(new Error('This task is still working. Send your message when it has finished.'), { status: 409, code: 'session_busy' });
+  beforeEach(() => { back.mockReset(); });
+
+  test('goes back to the composer with its file and the reason, and the thread is as it was; it can be sent again', async () => {
+    mockChat.load.mockResolvedValue(record([turn()]));
+    await render(<ConvR sid={sidNew()} />);
+    mockChat.stream.mockRejectedValueOnce(busy);
+    let took: boolean | undefined;
+    await act(async () => { took = await api.send('And then?', [{ name: 'a.txt', dataUri: 'data:text/plain;base64,YQ==' }]); });
+    await tick();
+    expect(took).toBe(false);
+    expect(back.mock.calls).toEqual([['And then?', [{ name: 'a.txt', dataUri: 'data:text/plain;base64,YQ==' }], busy.message]]);
+    expect(api.msgs).toHaveLength(2);
+    expect(textOf(api.msgs[1])).toBe('Hello there');
+    expect(api.busy).toBe(false);
+    mockChat.stream.mockImplementation(async (_o: StreamOpts, h: StreamHandlers) => { h.onCreated?.('r2'); h.onDone?.('completed', {}); return 'r2'; });
+    await act(async () => { await api.send('And then?'); });
+    await tick();
+    expect(mockChat.stream.mock.calls[1][0]).toMatchObject({ input: 'And then?', previousResponseId: 'r1' });
+    expect(api.msgs).toHaveLength(4);
+  });
+
+  test('any other refusal of a follow-up stays in the thread with what happened', async () => {
+    mockChat.load.mockResolvedValue(record([turn()]));
+    await render(<ConvR sid={sidNew()} />);
+    mockChat.stream.mockRejectedValueOnce(Object.assign(new Error('Too long.'), { status: 413, code: 'input_too_long' }));
+    await act(async () => { await api.send('And then?'); });
+    await tick();
+    expect(back).not.toHaveBeenCalled();
+    expect(api.msgs).toHaveLength(4);
+    expect(textOf(api.msgs[3])).toContain('Error: Too long.');
+  });
+});
+
 describe('a question the turn ends on', () => {
   const Q = { type: 'input_request', id: 'inreq_1', kind: 'free_text', prompt: 'Which day?' };
   const ended = { output: [{ type: 'message' }, Q], incomplete_details: { reason: 'input_required' } };
