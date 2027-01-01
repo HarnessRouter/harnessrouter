@@ -986,8 +986,9 @@ export function useConversationTurn({ harnessId, sessionId, target, onRan, onSes
   target: ChatTarget;
   onRan: () => void;
   onSession?: (sid: string) => void;
-  /** a first message the server refused or never took: the composer keeps it */
-  onRefused?: (text: string, files: { name: string; dataUri: string }[]) => void;
+  /** a message the composer has back: a first one the server refused or never took, or any one sent while its
+   *  task was still working (`why`: the server's words for that, which the thread then does not carry) */
+  onRefused?: (text: string, files: { name: string; dataUri: string }[], why?: string) => void;
   /** the task no longer exists (its feed answers 404, it was deleted): the thread must let go of it */
   onMissing?: (sid: string) => void;
   /** Fired the instant a send is accepted, so a view can clear its composer. */
@@ -1396,6 +1397,13 @@ export function useConversationTurn({ harnessId, sessionId, target, onRan, onSes
           setAnswerFailed({ id: String(answering.input_request_id || ''), param: String((e as { param?: unknown })?.param || ''),
             message: !answered ? 'Not sent. Check your connection and try again.'
               : detail.startsWith('responses failed:') ? 'Your answer could not be sent. Try again.' : detail });
+          return;
+        }
+        if ((sessionId ?? sidRef.current) && answered && code === 'session_busy') {
+          // the task was already at work (on a message from another tab, or over the API): the server kept nothing of
+          // this one, so it leaves the thread for the composer, to send when the task has finished
+          setMsgs((m) => m.slice(0, -2));
+          onRefused?.(text, sent.map((f) => ({ name: f.name, dataUri: f.dataUri })), detail);
           return;
         }
         if (!(sessionId ?? sidRef.current)) onRefused?.(text, sent.map((f) => ({ name: f.name, dataUri: f.dataUri })));

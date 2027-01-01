@@ -101,12 +101,13 @@ class World:
         with self.mp.context() as mp:
             S._stubs(mp, S._turn([_say("Two charts.")]), [])
             self._collection(mp)
+            lease = gw._SessionLease()
             if store is not None:
-                store.lease_admit = _admitted
                 mp.setattr(gw, "control_store", store)
+                lease.org, lease.sid, lease.owner, lease.fence = ORG, self.sid, rid, 7      # held since its request
             status, produced, _rec = asyncio.run(gw._resp_execute(
                 tr, org=ORG, member="me@local", sid=self.sid, backend="claude", chain=["anthropic"], prompt="hi",
-                files_in=[], resume=None, emit=lambda ev: asyncio.sleep(0)))
+                files_in=[], resume=None, emit=lambda ev: asyncio.sleep(0), lease=lease))
         tr.complete(status, produced)
         self._keep(rid, tr._response_obj(status), status, None, created)
         return rid
@@ -151,7 +152,7 @@ class World:
             self._collection(mp)
             if raises:
                 mp.setattr(gw, "_collect_produced", boom)
-            for name, fn in (("control_store", store), ("POOL_ENDPOINT", "http://runner"), ("LEASE_MODE", "enforce"),
+            for name, fn in (("control_store", store), ("POOL_ENDPOINT", "http://runner"),
                              ("RESP_POLL_S", 0), ("_sandbox_json", sandbox_json), ("_checkpoint", checkpoint),
                              ("_trace_finalize", nothing), ("_turn_cancelled", no), ("_browser_close", nothing),
                              ("_bus_publish", lambda *a, **k: self.published.append(a[-1]))):
@@ -172,10 +173,6 @@ class World:
         r = self.get(f"/v1/sessions/{self.sid}/files?changed=true")
         assert r.status_code == 200, r.text
         return r.json()
-
-
-async def _admitted(*a, **k):
-    return {"fence": 7}
 
 
 def _cards(answer):

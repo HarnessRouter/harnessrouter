@@ -292,8 +292,9 @@ async def test_a_put_takes_base64_in_lines_and_a_file_with_nothing_in_it(box):
         assert r["bytes"] == len(kept) and box.live["data.bin"] == kept
 
 
-# What each route read from the store before files put since the turn were laid over the archive.
-READS = {"list": 6, "zip": 2, "share": 3, "link": 2, "list with no archive": 2}
+# What each route read from the store before files put since the turn were laid over the archive. One of them is the
+# session's record, read directly before the archive is fetched: it names the save that counts (_ws_blob_now).
+READS = {"list": 7, "zip": 3, "share": 4, "link": 3, "list with no archive": 3}
 
 
 @pytest.mark.parametrize("route", READS)

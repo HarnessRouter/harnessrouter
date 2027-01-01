@@ -250,7 +250,7 @@ def test_a_retried_resume_returns_the_first_result_and_starts_no_second_turn(api
     monkeypatch.setattr(control_store, "idem_reserve", reserve)
     monkeypatch.setattr(control_store, "idem_get", get)
     monkeypatch.setattr(control_store, "idem_release", release)
-    for name in ("resp_claim_input", "resp_set_pending_input", "lease_admit", "lease_release"):
+    for name in ("resp_claim_input", "resp_set_pending_input"):
         if hasattr(control_store, name):
             monkeypatch.setattr(control_store, name, lambda *a, **k: _none())
     fake, _, first = _first(api, monkeypatch)

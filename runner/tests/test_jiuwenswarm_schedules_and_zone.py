@@ -53,7 +53,8 @@ def test_the_pinned_package_takes_the_change(tmp_path):
 
 
 def test_the_install_makes_the_change_and_its_identity_carries_it():
-    sh = (ROOT.parent / "docker" / "entrypoint.sh").read_text()
+    # beside the runner in the published image, under docker/ in the repository
+    sh = next(p for p in (ROOT.parent / "docker" / "entrypoint.sh", ROOT.parent / "entrypoint.sh") if p.is_file()).read_text()
     install = sh[sh.index("install_jiuwenswarm() {"):]
     install = install[:install.index("\n}\n")]
     assert 'python3 -I "$JIUWENSWARM_PATCH"' in install

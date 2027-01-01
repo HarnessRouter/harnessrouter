@@ -290,20 +290,24 @@ def test_a_cancel_stops_the_task_it_names_not_what_its_session_runs(world, runne
 
 
 @pytest.mark.parametrize("way", ["rest", "task_cancel"])
-def test_a_cancel_of_the_older_of_two_running_tasks_leaves_the_newer_one_s_runner_alone(world, runner, way):
-    """What the session itself says meanwhile is not checked: it can read cancelled while the newer task runs, over REST
-    as well, and that is not a behaviour to keep."""
+def test_a_busy_session_refuses_overlap_and_a_late_cancel_leaves_the_next_task_alone(world, runner, way):
     async def scenario(tasks):
         older, sid = await tasks.start("older")
-        newer, same = await tasks.start("newer", session_id=sid)
-        assert same == sid
-        assert [await tasks.status(rid) for rid in (older, newer)] == ["in_progress", "in_progress"]
+        refused = await tasks.client.post("/v1/responses", json={
+            "input": "overlap", "background": True, "metadata": {"harness_id": world.a, "session_id": sid}})
+        assert refused.status_code == 409 and refused.json()["error"]["code"] == "session_busy"
+        assert list(runner.turns) == ["older"] and await tasks.status(older) == "in_progress"
+        assert not runner.cancelled
 
         told = await tasks.cancel(older)
         assert (told["response_id"], told["session_id"]) == (older, sid)
         assert await tasks.ended(older) == "cancelled"
         await _until(lambda: runner.cancelled)
-        # a turn looks for a cancel once more as it ends, so one meant for the newer task would show here
+
+        newer, same = await tasks.start("newer", session_id=sid)
+        assert same == sid and newer != older
+        assert (await tasks.cancel(older))["status"] == "cancelled"
+        assert await tasks.status(newer) == "in_progress"
         runner.end("newer")
         assert await tasks.ended(newer) == "completed"
         assert set(runner.cancelled) == {"older"}

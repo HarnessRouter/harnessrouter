@@ -512,9 +512,6 @@ async def test_orphan_adoption_maps_its_checkpoint_and_keeps_input_chain_and_ori
         polls.append(args)
         return {"done": len(polls) > 1, "status": "done", "events": [], "n_total": 0}
 
-    async def lease(*args, **kwargs):
-        return {"fence": 0}
-
     async def none(*args, **kwargs):
         return None
 
@@ -527,7 +524,6 @@ async def test_orphan_adoption_maps_its_checkpoint_and_keeps_input_chain_and_ori
     monkeypatch.setattr(gw, "POOL_ENDPOINT", "http://synthetic-runner.invalid")
     monkeypatch.setattr(gw, "RESP_POLL_S", 0)
     monkeypatch.setattr(gw, "_sandbox_json", runner)
-    monkeypatch.setattr(gw.control_store, "lease_admit", lease)
     monkeypatch.setattr(gw, "_collect_produced", produced)
     monkeypatch.setattr(gw, "_browser_close", none)
     monkeypatch.setattr(gw, "_trace_finalize", none)

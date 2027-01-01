@@ -265,11 +265,19 @@ def test_a_claim_that_cannot_be_decided_says_so_at_once_and_lets_the_record_go(a
     assert _answer(api, seen, "one") == (200, None)
 
 
-@pytest.mark.parametrize("shared", [True, False])
-def test_a_response_deleted_after_its_answer_was_taken_still_asks_once_restored(api, seen, monkeypatch, shared):  # noqa: F811
+def test_without_a_control_store_an_answer_is_not_taken(api, seen, monkeypatch):  # noqa: F811
+    """No session can be held without one, so nothing starts, and the question stays open."""
+    monkeypatch.setattr(control_store, "enabled", lambda: False)
+    assert _answer(api, seen, "")[0] == 503 and len(seen.turns.calls) == 1
+    kept = json.loads(asyncio.run(gw._blob_get(f"responses/{seen.first['id']}.json", kb=gw.RESP_BLOB_KB)))
+    assert kept["_pending_input"]["state"] == "pending"
+    monkeypatch.setattr(control_store, "enabled", lambda: True)
+    assert _answer(api, seen, "") == (200, None) and len(seen.turns.calls) == 2
+
+
+def test_a_response_deleted_after_its_answer_was_taken_still_asks_once_restored(api, seen, monkeypatch):  # noqa: F811
     """The answer is taken, the response is deleted, and then the turn doesn't start: the question is given back in what
-    the delete left, so that the response, restored, takes its answer. shared: with a control store, or without."""
-    monkeypatch.setattr(control_store, "enabled", lambda: shared)
+    the delete left, so that the response, restored, takes its answer."""
     rid, sid = seen.first["id"], seen.first["metadata"]["session_id"]
     stamp, make, once = gw._vertex_upsert, gw._RespTranslator, []
 
@@ -283,7 +291,7 @@ def test_a_response_deleted_after_its_answer_was_taken_still_asks_once_restored(
         raise gw.uhp_error(503, "server_error", "not now")
     monkeypatch.setattr(gw, "_vertex_upsert", stamping)
     monkeypatch.setattr(gw, "_RespTranslator", making)
-    assert _answer(api, seen, "one" if shared else "")[0] == 503 and once == ["answered"]
+    assert _answer(api, seen, "one")[0] == 503 and once == ["answered"]
     monkeypatch.setattr(gw, "_RespTranslator", make)
     kept = json.loads(asyncio.run(_kept(seen.first))[0])
     assert kept["_deleted"] is True and kept["_pending_input"]["state"] == "pending"
@@ -293,7 +301,7 @@ def test_a_response_deleted_after_its_answer_was_taken_still_asks_once_restored(
         await gw.retention_restore(gw.RetentionRestoreBody(kind="responses", id=rid))
         await stamp(sid, {"status": "incomplete", "turn_status": "incomplete", "running_response_id": ""})
     asyncio.run(restore())
-    assert _answer(api, seen, "two" if shared else "") == (200, None) and len(seen.turns.calls) == 2
+    assert _answer(api, seen, "two") == (200, None) and len(seen.turns.calls) == 2
 
 
 def test_an_answer_with_no_delete_runs_its_turn(api, seen):  # noqa: F811
@@ -436,7 +444,7 @@ def test_a_typed_turn_beside_a_live_call_gives_its_key_back(api, seen, held, mon
     asyncio.run(gw.BACKING.graph.upsert("Harness", seen.hid, {"base": gw.realtime_plane.KIND}))
     real, kept, live = gw._realtime_typed_turn, [], []
 
-    async def call(_v):
+    async def call(_v, strict=False):
         kept.append(dict(held))
         return True
 
@@ -454,7 +462,7 @@ def test_a_typed_turn_beside_a_live_call_gives_its_key_back(api, seen, held, mon
     assert r.status_code == 409 and r.json()["error"]["code"] == "session_busy", r.text
     assert live and kept[0] and not held and len(seen.turns.calls) == 1
 
-    async def ended(_v):
+    async def ended(_v, strict=False):
         return False
     monkeypatch.setattr(gw.REALTIME, "live_call", ended)
     assert send().status_code == 200 and len(seen.turns.calls) == 2 and held
@@ -672,7 +680,7 @@ def test_a_message_refused_beside_a_live_call_leaves_the_question_asking(api, se
         await gw.BACKING.graph.upsert("HarnessSession", sid, {"rt_call": "rtc_1"})
         return await real(sid, prompt)
 
-    async def call(_v):
+    async def call(_v, strict=False):
         return True
     monkeypatch.setattr(gw.REALTIME, "live_call", call)
     monkeypatch.setattr(gw, "_realtime_typed_turn", typed)

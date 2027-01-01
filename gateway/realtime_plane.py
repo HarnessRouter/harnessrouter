@@ -2442,7 +2442,9 @@ class Service:
         try:
             await self.ports.unlock(f"realtime-hangup::{session_id}")
         except Exception:  # noqa: BLE001
-            raise _err(503, "server_error", "The call could not be checked just now. Try again in a moment.") from None
+            e = _err(503, "server_error", "The call could not be checked just now. Try again in a moment.")
+            e.headers = {"Retry-After": "5"}
+            raise e from None
 
     async def _hung_up(self, session_id: str) -> bool:
         """The placing's side, once: whether the call it has just placed was hung up meanwhile. From here on a hang-up
@@ -2539,15 +2541,18 @@ class Service:
             raise _err(404, "session_not_found", "This session doesn't exist, or it was deleted.", "session_id")
         return str(v.get("rt_call") or "")
 
-    async def live_call(self, session: dict | None) -> dict | None:
+    async def live_call(self, session: dict | None, strict: bool = False) -> dict | None:
         """The call live on a session now (its record, with its id), or None: the session names a call that is
-        being placed or is live, and within its time. An unread record is not live."""
+        being placed or is live, and within its time. An unread record is not live, or raises with `strict`, for
+        whoever would start something beside the call."""
         call = str((session or {}).get("rt_call") or "")
         if not _SID_RE.match(call):
             return None
         try:
             v = await self.ports.get(call)
         except Exception:  # noqa: BLE001
+            if strict:
+                raise
             return None
         if (not v or str(v.get("kind") or "") != KIND or str(v.get("rt_open")) != "1"
                 or str(v.get("status") or "") not in (LIVE, "minting") or clock() >= _f(v.get("rt_deadline"))):

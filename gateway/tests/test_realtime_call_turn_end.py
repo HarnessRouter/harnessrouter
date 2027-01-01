@@ -276,6 +276,62 @@ def test_a_call_placed_with_branch_from_makes_the_branch_and_goes_on_in_it(w, mo
     assert imported["imported"] is True and w.graph[placed["call_id"]]["rt_prev"] == imported["id"]
 
 
+@pytest.mark.parametrize("client", ["stays", "leaves"])
+def test_a_call_placed_as_a_branch_is_not_made_once_its_client_left_the_queue(w, monkeypatch, client):
+    """As a typed branch: its place in the queue and its hold of the new task go back, and nothing was made."""
+    out, rid = _said_and_made(w)
+    w.now[0] += 30
+    w.end(out["session_id"])
+    restores = _branch_ready(w, monkeypatch)
+    before, calls, taken, given = set(w.graph), len(w.calls()), [], []
+    lock, unlock = gw._realtime_lock, gw._realtime_unlock
+
+    async def locked(name, ttl):
+        taken.append(name)
+        return await lock(name, ttl)
+
+    async def unlocked(name):
+        given.append(name)
+        return await unlock(name)
+    monkeypatch.setattr(gw, "_realtime_lock", locked)
+    monkeypatch.setattr(gw, "_realtime_unlock", unlocked)
+
+    async def main():
+        slot, reads, leaves = asyncio.Semaphore(1), asyncio.Event(), asyncio.Event()
+        monkeypatch.setattr(gw, "_global_sem", lambda: slot)
+        req = _Req()
+
+        async def receive():
+            reads.set()
+            await leaves.wait()
+            return {"type": "http.disconnect"}
+        req.receive = receive
+        await slot.acquire()                                         # the box is full
+        placing = asyncio.create_task(gw.realtime_session_create("chrn_a", req, rp.SessionBody(branch_from=rid)))
+        async with asyncio.timeout(5):
+            while not taken:
+                await asyncio.sleep(0.01)
+            await asyncio.sleep(0.05)
+            assert not placing.done() and restores == []
+            if client == "leaves":
+                await reads.wait()
+                leaves.set()
+                with pytest.raises(gw.HTTPException) as e:
+                    await placing
+                assert e.value.status_code == 499
+            slot.release()
+            if client == "stays":
+                await placing
+            await slot.acquire()                                     # nobody else waits for it, or has it
+    asyncio.run(main())
+    claim = [n for n in taken if n.startswith("realtime-session::")]
+    assert len(claim) == 1 and claim[0] in given
+    if client == "leaves":
+        assert restores == [] and set(w.graph) == before and len(w.calls()) == calls
+    else:
+        assert len(restores) == 1 and len(w.calls()) == calls + 1
+
+
 def test_a_call_branched_from_a_reply_that_cannot_be_branched_is_refused_and_makes_nothing(w, monkeypatch):
     out = w.create()
     w.harness_call(out)["responses"] = [_turn("resp_h1", "Hello there.", "Hi!")]

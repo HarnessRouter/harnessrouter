@@ -146,12 +146,15 @@ class SqliteContainer:
                 con.execute("ROLLBACK")
                 raise CosmosResourceExistsError(item_id)
             # An expired row may still occupy the primary key — _live swept it above.
+            # An id that was deleted or expired and is made again starts from a version it never had:
+            # counted from 1 each time, a condition on the old one would hold for the new one.
+            etag = int(time.time() * 1e9)
             con.execute("INSERT OR REPLACE INTO control(id, pk, body, etag, expires) "
                         "VALUES(?,?,?,?,?)",
-                        (item_id, str(body.get("pk") or ""), json.dumps(body), 1,
+                        (item_id, str(body.get("pk") or ""), json.dumps(body), etag,
                          _expires_at(body)))
             con.execute("COMMIT")
-            return {**body, "_etag": "1"}
+            return {**body, "_etag": str(etag)}
         except CosmosResourceExistsError:
             raise
         except Exception as e:  # noqa: BLE001
@@ -205,7 +208,7 @@ class SqliteContainer:
         try:
             con.execute("BEGIN IMMEDIATE")
             row = con.execute("SELECT etag FROM control WHERE id=?", (item_id,)).fetchone()
-            new_etag = (int(row[0]) + 1) if row else 1
+            new_etag = (int(row[0]) + 1) if row else int(time.time() * 1e9)
             stored = {k: v for k, v in body.items() if k != "_etag"}
             con.execute("INSERT OR REPLACE INTO control(id, pk, body, etag, expires) "
                         "VALUES(?,?,?,?,?)",
@@ -222,11 +225,15 @@ class SqliteContainer:
         finally:
             con.close()
 
-    async def delete_item(self, item: str, partition_key: str = "", **_kw) -> None:
+    async def delete_item(self, item: str, partition_key: str = "", etag: str | None = None, **_kw) -> None:
+        """Delete; when `etag` is supplied, only the version it names, the check and the delete in one step."""
         con = _connect(self._path)
         try:
             if self._live(con, item) is None:
                 raise CosmosResourceNotFoundError(item)
-            con.execute("DELETE FROM control WHERE id=?", (item,))
+            if etag is None:
+                con.execute("DELETE FROM control WHERE id=?", (item,))
+            elif not con.execute("DELETE FROM control WHERE id=? AND etag=?", (item, int(etag))).rowcount:
+                raise CosmosAccessConditionFailedError(item)
         finally:
             con.close()

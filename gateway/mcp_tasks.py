@@ -113,7 +113,7 @@ _TOOLS: list[tuple[str, dict, str, dict]] = [
      _obj(["harness_id", "prompt"], prompt=_PROMPT, file_ids=_FILE_IDS,
           # a harness, as the harness tools take it: REST also takes the name of a base here
           harness_id={**_HID, "maxLength": 37, "pattern": "^chrn_[0-9a-f]{32}$"},
-          model={"type": "string", "description": "Another model for this task only."},
+          model={"type": "string", "description": "Model for this task. Follow-up tasks may inherit it."},
           reasoning_effort=_EFFORT,
           max_step={"type": "integer", "minimum": 1, "description": "The most steps this task may take."},
           timeout_seconds={"type": "integer", "minimum": 1, "description": "The longest this task may run."})),
