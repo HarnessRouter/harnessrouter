@@ -1,3 +1,5 @@
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { carriedFormula, formulaParts, formulaSource, withFormulas } from './formulas';
 
 const found = (text: string) => formulaParts(text).filter((p) => p.formula).map((p) => p.text);
@@ -47,6 +49,15 @@ describe('what is a formula in an answer', () => {
     expect(carriedFormula(code)).toBe(text);
     expect(carriedFormula('x')).toBeNull();
     expect(carriedFormula('\uE000formula:%')).toBeNull();
+  });
+  it('leaves a text alone that was cut inside a character', () => {
+    expect(withFormulas('$$a = \\text{\uD83D}$$')).toBe('$$a = \\text{\uD83D}$$');
+  });
+  it('is asked for only where the page also draws what it writes', () => {
+    const files = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? files(join(dir, e.name)) : [join(dir, e.name)]));
+    const users = files(join(__dirname, '..')).filter((f) => /\.tsx$/.test(f) && !/\.test\./.test(f) && readFileSync(f, 'utf8').includes('withFormulas('));
+    expect(users.length).toBeGreaterThanOrEqual(3);
+    expect(users.filter((f) => !/code: CodeOrFormula\b/.test(readFileSync(f, 'utf8')))).toEqual([]);
   });
   it('reads a long answer in no time, closed or not', () => {
     const t = Date.now();

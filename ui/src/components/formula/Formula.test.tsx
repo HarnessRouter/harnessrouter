@@ -29,6 +29,14 @@ describe('a formula in an answer', () => {
     expect(tags.length).toBeGreaterThan(0);
     expect(tags.filter((t) => /^<(a|img|script)\b|\s(href|src|on\w+|id)=|class="b"|color:red/.test(t))).toEqual([]);
   });
+  it.each(['$a\\raisebox{9em}{x}$', '$a\\kern-9em b$', '$$a\\kern-9em b$$', '$a\\mkern-90mu b$', '$a\\mskip 9mu b$', '$a\\hskip-9em b$', '$a\\hspace{-9em}b$', '$a\\hspace*{9em}b$', '$a\\llap{words}$', '$a\\mathllap{b}$',
+    '$a\\rule{9em}{9em}$', '$$\\begin{matrix}a\\\\[-9em]b\\end{matrix}$$', '$\\def\\k{\\kern}a\\k-9em b$', '$$\\def\\n{\\\\}\\begin{matrix}a\\n[ -9em ]b\\end{matrix}$$'])('moves nothing over the text around it: %s', (written) => {
+    expect(html(createElement(Formula, { written }))).toMatch(/^<span class="formula-source">/);
+  });
+  it.each(['$a\\,b\\;c\\!d\\quad e$', '$$\\begin{matrix}a\\\\[2pt]b\\end{matrix}$$', '$x = -5cm$', '$x_{-2}$'])('keeps its own spacing: %s', (written) => {
+    expect(html(createElement(Formula, { written }))).toMatch(/^<span class="formula/);
+    expect(html(createElement(Formula, { written }))).toMatch(/katex/);
+  });
   it('that never stops growing is let go', () => {
     const t = Date.now();
     expect(html(createElement(Formula, { written: '$$\\def\\a{\\a\\a}\\a$$' }))).toContain('formula-source');

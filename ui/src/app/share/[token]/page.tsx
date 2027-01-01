@@ -93,6 +93,7 @@ export default function SharePage() {
     return Array.from(out);
   }, [files, turns]);
   const replyParts = useMemo<Components>(() => ({
+    code: CodeOrFormula,
     a: ({ href, title, children }) => {
       const path = replyFilePath(href, made);
       if (path === '') return <>{children}</>;

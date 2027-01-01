@@ -109,7 +109,9 @@ export function formulaParts(text: string): { text: string; formula: boolean }[]
  *  (an underscore, a |, a line's >), and a page that doesn't know the mark is the only one to show it. */
 export function withFormulas(text: string): string {
   if (!/\$|\\[([]/.test(text)) return text;
-  return formulaParts(text).map((p) => (p.formula ? `\`${MARK}${encodeURIComponent(p.text.toWellFormed?.() ?? p.text)}\`` : p.text)).join('');
+  try {
+    return formulaParts(text).map((p) => (p.formula ? `\`${MARK}${encodeURIComponent(p.text)}\`` : p.text)).join('');
+  } catch { return text; }   // half a character, where an answer still arriving was cut inside one
 }
 
 /** The formula an inline code element carries, as it was written, or null. */

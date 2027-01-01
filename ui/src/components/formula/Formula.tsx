@@ -5,11 +5,13 @@ import { carriedFormula, formulaParts, formulaSource } from '@/lib/formulas';
 
 // links, pictures and HTML commands: KaTeX would print the bare command in place of what it holds
 const BLOCKED = /\\(?:href|url|includegraphics|html[A-Za-z]+)/;
+// what moves a part of a formula away from its place, or draws a bar: it could stand over the text around the formula
+const MOVES = /\\(?:raisebox|[mh]?kern|[mh]skip|[hv]space|rule|(?:math)?[lrc]lap)(?![A-Za-z])|\[\s*-\s*[\d.]+\s*[a-z]{2}\s*\]/;
 
 /** KaTeX escapes what it is given; `trust: false` keeps those commands out of a formula. */
 function drawn(written: string): { html: string; display: boolean } | null {
   const { tex, display } = formulaSource(written);
-  if (BLOCKED.test(tex)) return null;
+  if (BLOCKED.test(tex) || MOVES.test(tex)) return null;
   try {
     return { display, html: katex.renderToString(tex, { displayMode: display, throwOnError: true, trust: false, strict: 'ignore', maxSize: 20, maxExpand: 300 }) };
   } catch { return null; }
