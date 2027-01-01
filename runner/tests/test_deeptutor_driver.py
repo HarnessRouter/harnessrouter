@@ -1318,6 +1318,7 @@ def test_a_quiz_is_asked_whole_and_the_model_is_told_to_ask_it_there(tmp_path):
     assert ask_user_mcp.check_reported(form) == form
     sent = json.dumps(client.calls[0]["messages"], ensure_ascii=False)
     assert dd.QUIZ_LINE in sent and "[[answer:" not in sent
+    assert dd.SHOW_LINE in sent and "only when the learner asks for one" in sent
     system = client.calls[0]["messages"][0]["content"]
     assert system.index(dd.QUIZ_HERE) > system.index("Workspace files live directly")      # after a harness's own instructions
     tool = next(t["function"] for t in client.calls[0]["tools"] if t["function"]["name"] == "ask_user")

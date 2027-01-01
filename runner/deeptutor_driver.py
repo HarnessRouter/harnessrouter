@@ -2059,7 +2059,8 @@ QUIZ_LINE = (
 
 SHOW_LINE = (
     "To show the learner a picture or a diagram, save it as a file in the task's folder (PNG or SVG) and put it in your answer "
-    "where it belongs, as ![what it shows](its/path.svg). Look over a diagram's labels and directions before you show it."
+    "where it belongs, as ![what it shows](its/path.svg). Look over a diagram's labels and directions before you show it. "
+    "Make a video clip, music or spoken audio only when the learner asks for one: each is paid for, and a clip costs far more than a picture."
 )
 
 
