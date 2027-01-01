@@ -1424,6 +1424,61 @@ def test_what_a_question_says_to_read_first_stands_above_its_card_once(tmp_path)
 
 
 @needs_deeptutor
+def test_a_quiz_waits_until_the_pictures_made_for_the_lesson_are_shown(tmp_path):
+    """A lesson drew its picture, put up the quiz, and came only after the answers."""
+    asked = [{"prompt": "Why is it summer?", "options": [{"label": "Tilt"}, {"label": "Distance"}]}]
+    draw = {"tool_calls": [{"id": "w1", "name": "write_file", "arguments": {"path": "orbit one.svg", "content": "<svg xmlns='http://www.w3.org/2000/svg'/>"}}]}
+
+    def ask(cid, first):
+        return {"tool_calls": [{"id": cid, "name": "ask_user", "arguments": {"read_first": first, "questions": asked}}]}
+
+    def turn(name, steps):
+        folder = tmp_path / name
+        folder.mkdir()
+        (folder / "theirs.png").write_bytes(b"x")                  # the learner's own file, from before the turn
+        os.utime(folder / "theirs.png", (1_700_000_000, 1_700_000_000))
+        client, events = _FakeOpenAIClient(steps), []
+        res = asyncio.run(dd._run({"prompt": "Teach me, then quiz me", "session_id": f"dt_{os.urandom(16).hex()}", "model": "gpt-4o",
+                                   "cwd": str(folder), "tools_disabled": [], "input_requests": True}, events.append, client=client))
+        assert res["reason"] == "input_required"
+        return [b["text"] for e in events if e.get("type") == "assistant" for b in e["message"]["content"] if b["type"] == "text"], client
+
+    lesson = "The axis leans.\n\n![the orbit](orbit%20one.svg)"
+    said, client = turn("held", [draw, ask("a1", "Use what you just learned."), ask("a2", lesson)])
+    assert said == [lesson] and len(client.calls) == 3             # what the held question said is not left standing alone
+    told = json.dumps(client.calls[2]["messages"])
+    assert "has not seen orbit one.svg" in told and "theirs.png" not in told
+    # once in a turn: a file that is not for the learner holds nothing up
+    said, client = turn("once", [draw, ask("a1", "Read this."), ask("a2", "Read this.")])
+    assert said == ["Read this."] and len(client.calls) == 3
+    # shown already, above the card or in the call itself, or nothing made: the first question goes out
+    for name, steps in (("text", [draw, {"text": lesson, **ask("a1", "")}]), ("call", [draw, ask("a1", lesson)])):
+        said, client = turn(name, steps)
+        assert said == [lesson] and len(client.calls) == 2
+    said, client = turn("none", [ask("a1", "Read this.")])
+    assert said == ["Read this."] and len(client.calls) == 1
+
+
+def test_a_question_never_goes_out_without_what_it_says_to_read_first(tmp_path, monkeypatch):
+    """Held and not said, or gone out and said: never gone out with its words left unsaid."""
+    monkeypatch.setattr(dd._LessonFirst, "WAIT_S", 0.05)
+    for n in range(14):
+        (tmp_path / f"frame{n:02}.png").write_bytes(b"x")
+    asked = {"read_first": "Read this.", "questions": [{"prompt": "Why?"}]}
+
+    late = dd._LessonFirst(tmp_path, 0)
+    assert asyncio.run(late.decided(asked)) == []                    # the tool stopped waiting: the question is out
+    assert late.decide(asked, "") == []                              # so the bridge says the words
+    other = dd._LessonFirst(tmp_path, 0)
+    held = other.decide(asked, "")
+    assert len(held) == 14
+    assert asyncio.run(other.decided({**asked, "read_first": "Read this. "})) == held      # read another way: held all the same
+    assert other.decide(asked, "") == []                             # once in a turn
+    assert dd._names(held) == ", ".join(f"frame{n:02}.png" for n in range(12)) + " and 2 more"
+    assert dd._names(held[:12]).endswith("frame11.png")
+
+
+@needs_deeptutor
 def test_more_questions_than_a_request_holds_is_said_and_no_card_goes_out_short(tmp_path):
     res, client = _asked(tmp_path, {"questions": [{"prompt": f"Question {n}?"} for n in range(9)]})
     assert res["subtype"] == "success" and not res.get("input_request")
