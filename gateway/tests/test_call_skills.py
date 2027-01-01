@@ -197,3 +197,21 @@ def test_the_list_and_load_skill_say_to_load_a_skill_before_telling_the_caller_i
     for text in (cs.INTRO, load["description"]):
         assert "whether or how" in text and "cannot" in text
     assert cs.INTRO == realtime_skills.INTRO                         # a typed turn on the base is told the same
+
+
+def test_invalid_content_b64_is_treated_as_unreadable_while_multiline_base64_still_works():
+    for name, bad in (("urlsafe", "____aGVsbG8="),
+                      ("ellipsis", "aGVsbG8gd29y..."),
+                      ("data-url", "data:text/plain;base64,aGVsbG8=")):
+        offered, left = cs.read([{"name": name, "files": [{"path": "SKILL.md", "content_b64": bad}]}])
+        assert offered == [] and left == [{"name": name, "reason": cs.NO_ENTRY}], name
+        sk = {"name": "with-ref", "files": [{"path": "SKILL.md", "content": CODE},
+                                            {"path": "ref.md", "content_b64": bad}]}
+        offered, left = cs.read([sk])
+        assert left == [] and offered[0].resources == () and offered[0].unreadable == ("ref.md",), name
+    # valid base64 wrapped across lines (as `base64.encodebytes` outputs) is accepted
+    multiline = base64.encodebytes(CODE.encode("utf-8")).decode("ascii")
+    assert "\n" in multiline
+    offered, left = cs.read([{"name": "codeword", "files": [{"path": "SKILL.md", "content_b64": multiline}]}])
+    assert [s.name for s in offered] == ["codeword"] and left == []
+    assert offered[0].body == "# Code word\n\nThe code word is MARIGOLD."

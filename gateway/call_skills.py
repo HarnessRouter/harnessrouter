@@ -107,7 +107,7 @@ def _text(f: dict) -> str | None:
     """A file's text, or None when it is not text."""
     if f.get("content_b64") is not None:
         try:
-            raw = base64.b64decode(str(f["content_b64"]), validate=False)
+            raw = base64.b64decode("".join(str(f["content_b64"]).split()), validate=True)
         except (binascii.Error, ValueError):
             return None
     elif isinstance(f.get("content"), str):
