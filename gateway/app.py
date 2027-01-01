@@ -32682,8 +32682,8 @@ class PluginPublishBody(BaseModel):
 @app.put("/v1/harnesses/{hid}/plugin")
 async def publish_harness_plugin(hid: str, body: PluginPublishBody, request: Request) -> dict:
     """Publish a package version onto a harness: the package replaces the one of the same name the
-    harness holds (a kit's, or one installed by hand) and every other package stays; the harness's
-    next turn runs it. This is `set_config` for a harness whose configuration lives in its package
+    harness holds (a kit's, or one installed by hand) and every other package stays, as on or off
+    as it was; the harness's next turn runs it. This is `set_config` for a harness whose configuration lives in its package
     (docs/dual-loop.md, Appendix B), and the route a calibration credential publishes through."""
     _caller = await _pub_principal(request)
     org = _caller["org"]
@@ -32694,7 +32694,7 @@ async def publish_harness_plugin(hid: str, body: PluginPublishBody, request: Req
         raise uhp_error(400, "invalid_input", "A package needs files or a blob handle.", "files")
     previous = _plugins_of(v)
     name = _plugin_read_package(item["files"], item.get("name"))["name"] if item.get("files") else str(item.get("name") or "")
-    kept = [{"name": e["name"], "blob": e["blob"]} for e in previous if e["name"] != name and e.get("blob")]
+    kept = [{"name": e["name"], "blob": e["blob"], "enabled": e["enabled"]} for e in previous if e["name"] != name and e.get("blob")]
     hb = HarnessBody(name=str(v.get("name") or ""), base=str(v.get("base") or ""), plugins=[item] + kept)
     hb.plugins = await _plugins_prepare(hb, org, previous=previous)
     await _vg_upsert("Harness", hid, {"plugins": json.dumps(hb.plugins), "updated_at": str(int(time.time() * 1000))})

@@ -279,6 +279,26 @@ def test_a_stdio_server_installs_on_every_base(api):
         assert {s["name"]: s["transport"] for s in pl["mcpServers"]} == {"remote": "http", "local": "stdio"}
 
 
+def test_publishing_a_package_leaves_the_other_ones_as_on_or_off_as_they_were(api):
+    def package(name):
+        return _package(manifest={**MANIFEST, "name": name}, skill=False)
+    h = _create(api, plugins=[{"files": package("switched-off"), "enabled": False}, {"files": package("switched-on")}])
+
+    def states():
+        return {p["name"]: p["enabled"] for p in api.get(f"/v1/harnesses/{h['id']}").json()["plugins"]}
+    assert states() == {"switched-off": False, "switched-on": True}
+    r = api.put(f"/v1/harnesses/{h['id']}/plugin", json={"files": package("published")})
+    assert r.status_code == 200, r.text
+    assert states() == {"published": True, "switched-off": False, "switched-on": True}
+
+
+def test_a_switched_off_package_does_not_refuse_one_published_with_the_same_skill(api):
+    h = _create(api, plugins=[{"files": _package(manifest={**MANIFEST, "name": "before"}), "enabled": False}])
+    r = api.put(f"/v1/harnesses/{h['id']}/plugin", json={"files": _package(manifest={**MANIFEST, "name": "after"})})
+    assert r.status_code == 200, r.text
+    assert {p["name"]: p["enabled"] for p in r.json()["plugins"]} == {"after": True, "before": False}
+
+
 def test_export_is_a_package_that_installs_again_without_credentials(api):
     direct = [{"name": "vault", "url": "https://mcp.example.invalid/mcp", "transport": "http",
                "headers": {"X-Team": "t"}, "auth": "secret-token"}]
