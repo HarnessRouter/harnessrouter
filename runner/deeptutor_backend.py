@@ -104,6 +104,9 @@ def _job_server(s: dict) -> dict:
         "enabled": s.get("enabled", True) is not False,
         "disabled_tools": [str(t) for t in (s.get("disabled_tools") or s.get("disabledTools") or [])],
     }
+    if s.get("platform"):
+        # which of the platform's own servers this is: its relay address no longer says it (vimax_media.is_media_server)
+        out["platform"] = str(s["platform"])
     if not out["url"]:
         args = s.get("args")
         env = s.get("env")

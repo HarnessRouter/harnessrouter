@@ -1318,6 +1318,9 @@ def test_a_quiz_is_asked_whole_and_the_model_is_told_to_ask_it_there(tmp_path):
     assert ask_user_mcp.check_reported(form) == form
     sent = json.dumps(client.calls[0]["messages"], ensure_ascii=False)
     assert dd.QUIZ_LINE in sent and "[[answer:" not in sent
+    assert dd.SHOW_LINE in sent and "only when the learner asks for one" in sent
+    system = client.calls[0]["messages"][0]["content"]
+    assert system.index(dd.QUIZ_HERE) > system.index("Workspace files live directly")      # after a harness's own instructions
     tool = next(t["function"] for t in client.calls[0]["tools"] if t["function"]["name"] == "ask_user")
     assert "a quiz" in tool["description"] and "ONLY when you are blocked" not in json.dumps(client.calls[0])
 
@@ -1389,6 +1392,38 @@ def test_a_question_cannot_say_where_its_secret_goes():
 
 
 @needs_deeptutor
+def test_what_a_question_says_to_read_first_stands_above_its_card_once(tmp_path):
+    lesson, asked = "Plants turn light into sugar and release oxygen.", [{"prompt": "Which gas?", "options": [{"label": "Oxygen"}, {"label": "Nitrogen"}]}]
+
+    def turn(folder, steps):
+        client, events = _FakeOpenAIClient(steps), []
+        job = {"prompt": "Explain it, then quiz me", "session_id": f"dt_{os.urandom(16).hex()}", "model": "gpt-4o", "cwd": str(folder),
+               "tools_disabled": [], "input_requests": True}
+        res = asyncio.run(dd._run(job, events.append, client=client))
+        return res, [b for e in events if e.get("type") == "assistant" for b in e["message"]["content"]], client
+
+    def ask(**more):
+        return {"tool_calls": [{"id": "a1", "name": "ask_user", "arguments": {**more, "questions": asked}}]}
+
+    (tmp_path / "a").mkdir()
+    res, shown, client = turn(tmp_path / "a", [ask(read_first=lesson)])
+    assert [b["type"] for b in shown] == ["text", "tool_use"] and shown[0]["text"] == lesson
+    assert res["reason"] == "input_required" and res["result"] == lesson
+    assert lesson not in json.dumps(res["input_request"]) and lesson not in json.dumps(shown[1])
+    job = {"prompt": "Oxygen", "resume_session_id": res["session_id"], "model": "gpt-4o", "cwd": str(tmp_path / "a"), "tools_disabled": [],
+           "input_requests": True}
+    after = _FakeOpenAIClient([{"text": "Right."}])
+    asyncio.run(dd._run(job, lambda _e: None, client=after))
+    assert lesson in json.dumps(after.calls[0]["messages"])          # the next turn still knows what was read
+    tool = next(t["function"] for t in client.calls[0]["tools"] if t["function"]["name"] == "ask_user")
+    assert "read_first" in tool["parameters"]["required"]
+    for n, first in enumerate((lesson, "", None)):
+        (tmp_path / str(n)).mkdir()
+        res, shown, _client = turn(tmp_path / str(n), [{"text": lesson, **ask(**({} if first is None else {"read_first": first}))}])
+        assert res["reason"] == "input_required" and [b["text"] for b in shown if b["type"] == "text"] == [lesson]
+
+
+@needs_deeptutor
 def test_more_questions_than_a_request_holds_is_said_and_no_card_goes_out_short(tmp_path):
     res, client = _asked(tmp_path, {"questions": [{"prompt": f"Question {n}?"} for n in range(9)]})
     assert res["subtype"] == "success" and not res.get("input_request")
@@ -1399,6 +1434,7 @@ def test_more_questions_than_a_request_holds_is_said_and_no_card_goes_out_short(
 def test_a_turn_that_asks_nothing_is_not_told_to(tmp_path):
     _res, client = _asked(tmp_path, {"questions": [{"prompt": "One?"}]}, ask=False)
     assert dd.QUIZ_LINE not in json.dumps(client.calls[0]["messages"], ensure_ascii=False)
+    assert dd.QUIZ_HERE not in json.dumps(client.calls[0]["messages"], ensure_ascii=False)
 
 
 @needs_deeptutor
@@ -1459,3 +1495,88 @@ def test_a_command_sees_only_the_runners_names_it_has_a_use_for():
     seen = dd._exec_env({**given, "PATH": "/usr/bin", "STAMP_NONCE": "n", "MY_SECRET": "s"}, ["MY_SECRET"])
     assert {n for n in seen if n.startswith(("HR_", "DEEPTUTOR"))} == {"HR_INPUT_INREQ_1", "HR_ENV_ROOT", "HR_ENV_MOUNT"}
     assert seen["PATH"] and seen["STAMP_NONCE"] == "n" and "MY_SECRET" not in seen
+
+
+PNG = b"\x89PNG\r\n\x1a\n" + b"0" * 40
+
+
+def test_a_made_picture_becomes_a_file_of_the_task_once(tmp_path):
+    asked = []
+    files = dd._MediaFiles(tmp_path, lambda med: asked.append(med) or PNG)
+    row = {"job_id": "mjob_1", "status": "succeeded", "media_id": "med_352939bfecbd430b"}
+    out = json.loads(files.answer(json.dumps(row)))
+    assert out["saved_as"] == "pictures/picture.png"
+    assert out["saved_as"] in out["show_it"] and out["media_id"] == row["media_id"]
+    assert (tmp_path / out["saved_as"]).read_bytes() == PNG
+    again = json.loads(files.answer(json.dumps({"jobs": [row]})))
+    assert again["jobs"][0]["saved_as"] == out["saved_as"] and asked == [row["media_id"]]
+
+
+def test_a_picture_ready_later_takes_no_other_files_place(tmp_path):
+    (tmp_path / "pictures").mkdir()
+    (tmp_path / "pictures" / "picture.png").write_bytes(b"mine")
+    files = dd._MediaFiles(tmp_path, lambda med: PNG)
+    waiting = json.dumps({"job_id": "mjob_2", "status": "running"})
+    assert files.answer(waiting) == waiting
+    row = {"job_id": "mjob_2", "status": "succeeded", "media_id": "med_00000000000000aa"}
+    out = json.loads(files.answer(json.dumps({"jobs": [row]})))["jobs"][0]
+    assert out["saved_as"] == "pictures/picture-2.png"
+    assert (tmp_path / "pictures" / "picture.png").read_bytes() == b"mine"
+
+
+def test_a_picture_is_never_written_through_a_link(tmp_path):
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    task = tmp_path / "task"
+    task.mkdir()
+    (task / "pictures").symlink_to(elsewhere)
+    files = dd._MediaFiles(task, lambda med: PNG)
+    row = {"job_id": "j", "status": "succeeded", "media_id": "med_00000000000000aa"}
+    out = json.loads(files.answer(json.dumps(row)))
+    assert "saved_as" not in out and "could not be saved" in out["not_saved"] and "say so in your answer" in out["not_saved"]
+    assert list(elsewhere.iterdir()) == []
+
+
+@pytest.mark.parametrize("text", ["not json", "[1]", '{"status": "succeeded", "media_id": "../x"}', '{"status": "failed"}'])
+def test_an_answer_that_names_no_finished_picture_is_passed_on_as_it_is(tmp_path, text):
+    def never(med):
+        raise AssertionError("nothing to fetch")
+    assert dd._MediaFiles(tmp_path, never).answer(text) == text
+    assert not (tmp_path / "pictures").exists()
+
+
+def test_the_turns_credential_never_follows_a_redirect(monkeypatch):
+    import http.server
+    import threading
+    seen = []
+
+    class Server(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            seen.append((self.path, self.headers.get("authorization")))
+            if self.path.endswith("a"):
+                self.send_response(302)
+                self.send_header("location", "/elsewhere")
+                self.end_headers()
+                return
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(PNG)
+
+        def log_message(self, *_a):
+            pass
+
+    monkeypatch.setenv("no_proxy", "127.0.0.1")
+    server = http.server.HTTPServer(("127.0.0.1", 0), Server)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    at = {"url": f"http://127.0.0.1:{server.server_port}/m", "headers": {"Authorization": "Bearer t"}}
+    try:
+        with pytest.raises(RuntimeError, match="HTTP 302"):
+            dd._fetch_made(at, "med_a")
+        assert dd._fetch_made(at, "med_b") == PNG
+        monkeypatch.setattr(dd, "_MEDIA_MAX", 10)
+        with pytest.raises(RuntimeError, match="larger than"):
+            dd._fetch_made(at, "med_b")
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert [p for p, _ in seen] == ["/m/files/med_a", "/m/files/med_b", "/m/files/med_b"]
