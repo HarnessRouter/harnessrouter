@@ -20,19 +20,20 @@ export function ReplyPicture({ sid, path, alt, made, onOpen }: {
   made?: boolean;
   onOpen?: () => void;
 }) {
-  const [src, setSrc] = useState('');
+  const [got, setGot] = useState({ path: '', src: '' });   // with the file it is of: another file's picture is never shown in its place
+  const src = got.path === path ? got.src : '';
   useEffect(() => {
     if (!SHOWN.test(path)) return undefined;
     let alive = true, obj = '';
     fetchFileBlob(`/api/harness/a/${encodeURIComponent(sid)}/${pathSegments(path)}`).then(async (b) => {
       if (b.size > SHOWN_MAX) return;
       const address = /\.svg$/i.test(path) ? await svgAddress(b) : (obj = URL.createObjectURL(b));
-      if (alive) setSrc(address); else if (obj) URL.revokeObjectURL(obj);
+      if (alive) setGot({ path, src: address }); else if (obj) URL.revokeObjectURL(obj);
     }).catch(() => { /* its description stays */ });
     return () => { alive = false; if (obj) URL.revokeObjectURL(obj); };
   }, [sid, path, made]);
   const name = alt || path.split('/').pop() || path;
   // eslint-disable-next-line @next/next/no-img-element -- read with the sign-in, its size known only then
-  const shown = src ? <img className="reply-pic" src={src} alt={name} onError={() => setSrc('')} /> : <>{name}</>;
+  const shown = src ? <img className="reply-pic" src={src} alt={name} onError={() => setGot({ path, src: '' })} /> : <>{name}</>;
   return onOpen ? <button type="button" className="reply-pic-open" aria-label={`Open ${name}`} onClick={onOpen}>{shown}</button> : shown;
 }

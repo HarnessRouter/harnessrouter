@@ -1,7 +1,7 @@
 'use client';
 // How an agent's prose is drawn in a task (its replies, a trace step's content): Markdown, with the
 // links a reply makes to files of its own workspace pointed at the task's file address.
-import { useEffect, useMemo, useRef, type MouseEvent } from 'react';
+import { createContext, useContext, useEffect, useMemo, useRef, type MouseEvent } from 'react';
 import ReactMarkdown, { defaultUrlTransform, type Components, type UrlTransform } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { ReplyPicture } from './ReplyPicture';
@@ -23,6 +23,10 @@ import { isSandboxHref, pathSegments, replyFilePath } from '@/lib/reply-links';
 export const keepSandbox: UrlTransform = (url, key) => ((key === 'href' || key === 'src') && isSandboxHref(url) ? url : defaultUrlTransform(url));
 const asked = (e: MouseEvent) => e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey;
 
+// The files the task has made, for the links and pictures in an answer. They read it here: with the list among what the
+// components are made from, each new list was a new kind of picture, and every one was taken down and read again.
+const Produced = createContext<string[] | undefined>(undefined);
+
 export function Md({ text, sid, harnessId, produced, onOpen }: {
   text: string; sid?: string; harnessId?: string; produced?: string[];
   /** open a file of this task in the signed-in view (the preview beside the conversation) */
@@ -34,7 +38,8 @@ export function Md({ text, sid, harnessId, produced, onOpen }: {
   const canOpen = !!onOpen;
   const components = useMemo<Components>(() => ({
     code: CodeOrFormula,
-    a: ({ href, children }) => {
+    a: function ReplyLink({ href, children }) {
+      const produced = useContext(Produced);
       const path = sid && harnessId ? replyFilePath(href, produced) : null;
       if (path === '') return <>{children}</>;
       if (path && sid && harnessId) {
@@ -51,7 +56,8 @@ export function Md({ text, sid, harnessId, produced, onOpen }: {
       if (href && isSandboxHref(href)) return <>{children}</>;   // no task to resolve it against
       return <a href={href} target="_blank" rel="noreferrer">{children}</a>;
     },
-    img: ({ src, alt }) => {
+    img: function ReplyImage({ src, alt }) {
+      const produced = useContext(Produced);
       const from = typeof src === 'string' ? src : '';
       const path = sid && harnessId ? replyFilePath(from, produced) : null;
       if (path && sid) {
@@ -62,8 +68,12 @@ export function Md({ text, sid, harnessId, produced, onOpen }: {
       // a picture elsewhere is a link: drawn, it would tell that server who reads the answer, and when
       return <a href={from} target="_blank" rel="noreferrer">{alt || from}</a>;
     },
-  }), [sid, harnessId, produced, canOpen]);
-  return <ReactMarkdown remarkPlugins={[remarkGfm]} urlTransform={keepSandbox} components={components}>{withFormulas(text)}</ReactMarkdown>;
+  }), [sid, harnessId, canOpen]);
+  return (
+    <Produced.Provider value={produced}>
+      <ReactMarkdown remarkPlugins={[remarkGfm]} urlTransform={keepSandbox} components={components}>{withFormulas(text)}</ReactMarkdown>
+    </Produced.Provider>
+  );
 }
 
 /** A JSON text pretty-printed, or null when it is not JSON. */
