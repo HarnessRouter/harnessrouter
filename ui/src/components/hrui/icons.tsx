@@ -20,6 +20,7 @@ export const Ic = {
   letter: <Svg><rect x="3" y="5.5" width="18" height="13" rx="2" /><path d="M3.5 7l8.5 6 8.5-6" /></Svg>,
   billing: <Svg><rect x="3" y="5.5" width="18" height="13" rx="2.2" /><path d="M3 10h18M7 15h4" /></Svg>,
   byok: <Svg><path d="M9 3v4M15 3v4M6.5 7h11v4a5.5 5.5 0 0 1-11 0V7zM12 16.5V21" /></Svg>,
+  mcp: <Svg><path d="M10 13.5a4.5 4.5 0 0 0 6.6.4l3-3a4.6 4.6 0 0 0-6.5-6.5l-1.6 1.6" /><path d="M14 10.5a4.5 4.5 0 0 0-6.6-.4l-3 3a4.6 4.6 0 0 0 6.5 6.5l1.6-1.6" /></Svg>,
   plans: <Svg><path d="M3 6l2 2 3-3M3 13l2 2 3-3M12 7h9M12 14h9M3 20h18" /></Svg>,
   docs: <Svg><path d="M6 3h9l4 4v14H6z" /><path d="M14 3v5h5M9 13h7M9 17h5" /></Svg>,
   discord: <Svg><path d="M7.9 20A9 9 0 1 0 4 16.1L2 22z" /></Svg>,
