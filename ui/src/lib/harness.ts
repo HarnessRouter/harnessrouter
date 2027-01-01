@@ -24,7 +24,7 @@ export interface OobHarness {
   defaultModel?: string;   // the backend default, NOT necessarily models[0]
   moreModels?: number;     // "+N" pill
   status: 'ready' | 'soon';
-  backend: 'claude' | 'codex' | 'hermes' | 'pi' | 'dsh' | 'opencode' | 'kilo' | 'qwen' | 'gemini' | 'cline' | 'omp' | 'goose' | 'kimi' | 'minimax' | 'aider' | 'openhands' | 'grok' | 'systemone' | 'cheetahclaws' | 'agentzero' | 'mimo' | 'jcode' | 'opensquilla' | 'nanobot' | 'zeroclaw' | 'zcode' | 'qoder' | 'vibe' | 'docker-agent' | 'fast-agent' | 'dcode' | 'realtime' | 'jiuwenswarm' | 'fx' | 'vimax' | 'dassi' | 'deeptutor' | null; // gateway backend; null = coming soon
+  backend: 'claude' | 'codex' | 'hermes' | 'pi' | 'dsh' | 'opencode' | 'kilo' | 'qwen' | 'gemini' | 'cline' | 'omp' | 'goose' | 'kimi' | 'minimax' | 'aider' | 'openhands' | 'grok' | 'systemone' | 'cheetahclaws' | 'agentzero' | 'mimo' | 'jcode' | 'opensquilla' | 'nanobot' | 'zeroclaw' | 'zcode' | 'qoder' | 'vibe' | 'docker-agent' | 'fast-agent' | 'dcode' | 'realtime' | 'jiuwenswarm' | 'fx' | 'vimax' | 'dassi' | 'deeptutor' | 'tradingagents' | null; // gateway backend; null = coming soon
   systemPrompt: string;    // the harness's built-in system prompt (shown read-only)
   tools: string[];         // built-in tools (read-only)
   skills: string[];        // built-in skills (read-only)
@@ -259,6 +259,10 @@ export const OOB: OobHarness[] = [
     // server its harness is given.
     models: ['gpt-6.2-sol', 'gpt-6.1-sol', 'gpt-6-sol', 'gpt-6-luna', 'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna', 'gpt-5.5', 'gpt-5.4', 'gpt-5.2', 'claude-fable-5-2', 'claude-fable-5', 'claude-opus-5.6', 'claude-opus-5.5', 'claude-opus-5', 'claude-sonnet-5.6', 'claude-sonnet-5.5', 'claude-sonnet-5', 'claude-opus-4.8', 'claude-opus-4.7', 'claude-sonnet-4.6', 'claude-haiku-5.5', 'gemini-4-neon', 'gemini-4-hydrogen', 'gemini-4-carbon', 'gemini-3.8-flash', 'gemini-3.7-flash', 'gemini-3.5-flash', 'gemini-3.5-flash-lite', 'gemini-3.1-pro-preview', 'gemini-3.1-flash-lite', 'gemini-3-flash-preview', 'grok-4.7', 'grok-4.5', 'grok-4.3', 'grok-4.20', 'deepseek-v4.1-flash', 'deepseek-v4-pro', 'deepseek-v4-flash', 'kimi-k3.1-pro', 'kimi-k3', 'kimi-k2.7-code', 'qwen4-max', 'qwen3.8-max', 'qwen4-35b-a3b', 'qwen3.8-2.4t-a95b', 'qwen3.8-flash', 'qwen3.8-omni-flash', 'qwen3.8-27b', 'qwen3.7-max', 'qwen3.7-plus', 'glm-5.4', 'glm-5.3', 'glm-5.3-flashx', 'glm-5.3-flash', 'mistral-large-4', 'mistral-medium-3.5', 'step-5', 'step-5-preview', 'step-3.7-flash', 'hunyuan-4', 'hunyuan-4-flash', 'mimo-v2.6-flash', 'seed-2.1-turbo'], defaultModel: 'gpt-5.5', moreModels: 0,
     systemPrompt: "You make short films from an idea or a script. Ask what you need to know before you plan, keep the person's own words for the story, and say plainly what each step produced.",
+    tools: [], skills: [] },
+  { id: 'tradingagents', name: 'TradingAgents', version: '1.0.4', backend: 'tradingagents', status: 'ready',
+    models: ['gpt-5.5', 'gpt-5.4'], defaultModel: 'gpt-5.5', moreModels: 0,
+    systemPrompt: "Research listed companies using the available sources. Cite the source and date of each figure, distinguish reported results from estimates, and state that the report is not investment advice.",
     tools: [], skills: [] },
   { id: 'dassi', name: 'Dassi', version: '0.118.1', backend: 'dassi', status: 'ready',
     // Placeholder only: the gateway's catalog wins once fetched. A browser agent: it works in a tab of its own and speaks
@@ -881,6 +885,7 @@ export const INSTRUCTION_FILE: Record<string, string> = {
   qoder: 'Instructions',
   realtime: 'Instructions',
   vimax: 'Instructions',
+  tradingagents: 'Instructions',
   dassi: 'Instructions',
   deeptutor: 'Instructions',
   // jiuwenswarm's project-memory rail reads JIUWENSWARM.md from the project root (CLAUDE.md
