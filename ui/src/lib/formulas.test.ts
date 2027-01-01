@@ -15,6 +15,7 @@ const FORMULAS: [string, string[]][] = [
   ['$CO_2$, $H_2O$ and $NaHCO_3$', ['$CO_2$', '$H_2O$', '$NaHCO_3$']],
   ['- **Rule:** $f(x)$\n- $2x + 3 = 7$', ['$f(x)$', '$2x + 3 = 7$']],
   ['| a | $|x|^2$ |', ['$|x|^2$']],
+  ['At $80^\\circ$N it is $-5^{\\circ}$C, at $23.5^\\circ$ not.', ['$80^\\circ$', '$-5^{\\circ}$', '$23.5^\\circ$']],
   ['> $$\n> a^2\n> $$', ['$$\n> a^2\n> $$']],
   ['1. First:\n\n    $$a+b$$', ['$$a+b$$']],
   ['Prices: $$y = 5\\$$$ done', ['$$y = 5\\$$$']],
@@ -23,7 +24,7 @@ const TEXT = [
   'It costs $5 and $10.', '$5-$10', '$5, $10 or $15', 'from $5 to $10/month', 'US$5 and US$10', '$1,000 and $2,000', 'between $5k and $10k', '5$ and 10$',
   'Set $HOME and $PATH.', '$HOME/$PATH', 'echo $USER$', '$MY_VAR$', '$$ is the process, and $$ is it again', 'https://a.example/?a=$b$&c=$d$',
   'In code: `$x^2$` and `` $$y$$ ``', '```\n$$x^2$$\n```', '```tex\n\\[ x \\]\n', '~~~\n$a^2$\n~~~', '- item\n  ```\n  $x^2$\n  ```', 'Text\n\n    $$a^2$$\n',
-  'a \\$5 and \\$6 b', '\\\\[x^2\\\\]', '\\[a note\\]', '\\[link\\](https://a.example)', '- \\[ \\] to do', '\\(see below\\)', '$ x^2 $', '$x\n$', '$$$x^2$$$', '',
+  '$5^2$a', '$80^\\circ$5', 'between $5 and 80^\\circ$N', 'a \\$5 and \\$6 b', '\\\\[x^2\\\\]', '\\[a note\\]', '\\[link\\](https://a.example)', '- \\[ \\] to do', '\\(see below\\)', '$ x^2 $', '$x\n$', '$$$x^2$$$', '',
   // half of it is there
   'So $$6CO_2 + 6H', 'So $$x^2$', 'So \\[ x^2', 'So \\( x^2 \\', 'So $x^2', '$$\na\n\nb\n$$',
 ];

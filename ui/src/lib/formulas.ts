@@ -26,6 +26,9 @@ function isProse(s: string): boolean {
   return !s.trim() || (!MATH.test(s) && words(s) > 0) || (!s.includes('\\') && words(s) > 3);
 }
 
+/** An angle or a temperature, whose letter may follow at once: $80^\circ$N, $20^{\circ}$C. */
+const DEGREES = /^-?\d[\d.,]*\s*\^(?:\\circ|\{\s*\\circ\s*\})$/;
+
 /** What stands between two single $, and can't be anything but a formula. */
 function isInlineMath(s: string): boolean {
   if (/^\s|\s$/.test(s) || isProse(s)) return false;
@@ -90,7 +93,7 @@ export function formulaParts(text: string): { text: string; formula: boolean }[]
       const inner = at < 0 ? '' : text.slice(from, at);
       const after = text[at + close.length] || '';
       const fits = at >= 0 && !/\n[ \t>]*\n|```|~~~/.test(inner)
-        && (open === '$' ? !/[\w$]/.test(after) && isInlineMath(inner) : !isProse(inner) && !(open === '\\[' && after === '('));
+        && (open === '$' ? (!/[\w$]/.test(after) || (DEGREES.test(inner) && /[A-Za-z]/.test(after))) && isInlineMath(inner) : !isProse(inner) && !(open === '\\[' && after === '('));
       if (fits) {
         if (i > kept) out.push({ text: text.slice(kept, i), formula: false });
         i = at + close.length;
