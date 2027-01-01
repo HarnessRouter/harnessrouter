@@ -446,6 +446,25 @@ def test_a_pushed_script_can_still_be_run(world):
         "bin/run.sh": "100755", "a.txt": "100644", "new.sh": "100644"}
 
 
+def test_a_push_says_which_files_it_could_not_look_up(monkeypatch):
+    cut = True
+
+    def github(r):
+        listed = {"truncated": cut, "tree": [{"path": "bin/run.sh", "mode": "100755", "type": "blob"}]}
+        return httpx.Response(200, json=listed if r.method == "GET" and "/git/trees/" in r.url.path else
+                              {"sha": "s1", "object": {"sha": "s1"}, "tree": {"sha": "t1"}})
+    monkeypatch.setattr(plugs_plane, "transport", httpx.MockTransport(github))
+
+    def push():
+        files = [{"path": p, "content": "x"} for p in ("bin/run.sh", "deep/start.sh")]
+        return json.loads(asyncio.run(plugs_plane.call("github", "push_files", {"branch": "main", "message": "m", "files": files},
+                                                       {"token": TOKEN}, _record("github")["config"])))
+    said = push()
+    assert said["files"] == 2 and "deep/start.sh" in said["note"] and "bin/run.sh" not in said["note"]
+    cut = False
+    assert "note" not in push()
+
+
 def test_push_files_deploy_and_insert_drive_the_vendors_as_documented(world):
     _, ven, _ = world
     out = json.loads(asyncio.run(plugs_plane.call("github", "push_files",
@@ -510,6 +529,11 @@ def test_a_variable_vercel_did_not_take_is_an_error(monkeypatch):
     with pytest.raises(plugs_plane.PlugToolError) as e:
         set_env()
     assert str(e.value) == "Vercel did not set API_URL: Another variable has this name."
+    for error, why in (("Too many variables.", "Too many variables."), (None, "no reason given")):
+        answer = {"created": [], "failed": [{"error": error}]}
+        with pytest.raises(plugs_plane.PlugToolError) as e:
+            set_env()
+        assert str(e.value) == f"Vercel did not set API_URL: {why}"
     answer = {"created": [{"id": "env_1", "key": "API_URL"}], "failed": []}
     assert json.loads(set_env())["ids"] == ["env_1"]
 
