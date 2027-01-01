@@ -12451,6 +12451,12 @@ _NOT_OFFERED: dict[str, frozenset[str]] = {
     # requests (such as repeating a short code) even in plain wording; llama-3.3-70b sometimes
     # wrote its tool call as prose. nemotron-3.5-lightning passed 3 of 3 in plain wording and stays.
     "deeptutor": frozenset({"grok-4.7", "grok-4.6", "llama-3.3-70b"}),
+    # tradingagents (85 models through OpenRouter, five scenarios each): these four answered every turn,
+    # but not as asked: grok-4.7 and grok-4.6 on the first, switch and recycle turns, llama-3.3-70b on the
+    # tool and file turns, nemotron-3.5-lightning on the tool turn and without the file. The second line
+    # is not on OpenRouter and has not been run on this base.
+    "tradingagents": frozenset({"grok-4.7", "grok-4.6", "llama-3.3-70b", "nemotron-3.5-lightning",
+                                "gpt-6.1-sol", "gpt-6.2-sol", "muse-ember-1.1", "step-5-preview"}),
 }
 # Muse Wonder (muse-wonder-1.0), on every base that offers the Meta family, review instance
 # 0.34.0-rc.7 (2026-10-15): the five scenarios passed on all 21 through OpenRouter and through Vercel;

@@ -167,7 +167,7 @@ async def run_turn(job, *, bundle, relay_base, relay_token, history=(), emit, re
             emit({"type": "system", "subtype": "skills_unavailable", "skills": tools.skills["skills_unavailable"]})
         for item in tools.skills["tools_unavailable"]:
             emit({"type": "system", "subtype": "notice", "tools_unavailable": [item], "text": item["reason"]})
-        if job.get("data_key_plain"):
+        if job.get("data_key_plain") and not history:
             emit({"type": "system", "subtype": "notice",
                   "text": "TAURIC_API_KEY was not used. Set it as a secret in the environment to turn on its data tools."})
         prior = records or []
