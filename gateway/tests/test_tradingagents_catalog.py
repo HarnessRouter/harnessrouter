@@ -50,3 +50,12 @@ def test_tradingagents_requires_installation(monkeypatch):
     assert "TradingAgents" in exc.value.detail
     monkeypatch.setenv("HR_BACKENDS_INSTALLED", "codex,tradingagents")
     gw._require_installed("tradingagents")
+
+
+def test_tradingagents_offers_the_models_that_passed():
+    offered = {m for m in gw._MODEL_CATALOG["tradingagents"]["models"]
+               if m not in gw._NOT_OFFERED["tradingagents"]}
+    assert len(offered) == 81
+    assert gw._MODEL_CATALOG["tradingagents"]["default"] in offered
+    assert not offered & {"grok-4.7", "grok-4.6", "llama-3.3-70b", "nemotron-3.5-lightning", "gpt-6.1-sol"}
+    assert {"gpt-5.5", "gpt-5.4", "claude-opus-5.6", "gemini-3.8-flash"} <= offered

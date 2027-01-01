@@ -403,10 +403,15 @@ def test_capped_answer_is_visible_and_resumable(endpoint, tmp_path, monkeypatch,
     assert any(e.get("subtype") == "notice" and "Unavailable" not in e["text"] for e in events)
     assert events[-1]["type"] == "assistant"
     assert events[-1]["message"]["content"] == [{"type": "text", "text": "Partial report."}]
+    missing = [e["text"] for e in events if e.get("subtype") == "notice" and "Unavailable" in e["text"]]
+    assert len(missing) == 1 and "TAURIC_API_KEY" in missing[0] and "statements" in missing[0]
+    events.clear()
     endpoint.steps = ["Done."]
     job.update(prompt="Continue", resume_session_id=result["session_id"])
     resumed = asyncio.run(driver._turn(job, "placeholder"))
     assert resumed["subtype"] == "success"
+    # a notice is shown above the answer: a follow-up does not repeat it
+    assert not any("Unavailable" in e.get("text", "") for e in events)
     assert endpoint.requests[-1]["messages"][-2]["content"] == "Partial report."
 
 

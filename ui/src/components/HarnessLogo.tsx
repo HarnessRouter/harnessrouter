@@ -66,6 +66,9 @@ const LOGO: Record<string, string> = {
   // DeepTutor's own colour mark (HKUDS/DeepTutor v1.8.0, assets/figs/logo/color-logo.png), scaled to 256 px on a square:
   // blue and orange on nothing, so it carries on a light surface and on a dark one.
   deeptutor: '/logos/deeptutor.png',
+  // TradingAgents' own mark, Tauric Research's bull in dots (TauricResearch/TradingAgents, assets/tauric-logo.svg, the wordmark left off). A
+  // dark theme draws tradingagents-dark.svg, from upstream's assets/tauric-logo-dark.svg, swapped in hrui.css as ViMax's is.
+  tradingagents: '/logos/tradingagents.svg',
 };
 // No entry for vtcode: that base is not in this tree at all (its headless mode drops a harness's
 // MCP servers — docs/support-matrix-notes.md), so neither its mark nor its row is carried here.
