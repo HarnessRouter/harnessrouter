@@ -694,7 +694,8 @@ _WS_TAR_CACHE: dict[str, tuple[float, str]] = {}   # sid -> (ts, tar.gz path on 
 _WS_TAR_TTL, _WS_TAR_MAX = 300.0, 6
 
 
-_WS_TAR_LOCKS: dict[str, asyncio.Lock] = {}   # per-sid download single-flight
+# Missing and cancelled downloads never reach the cache, so eviction cannot own lock cleanup.
+_WS_TAR_LOCKS: "weakref.WeakValueDictionary[str, asyncio.Lock]" = weakref.WeakValueDictionary()
 
 
 def _ws_tar_evict(sid: str) -> None:
@@ -706,9 +707,6 @@ def _ws_tar_evict(sid: str) -> None:
             os.unlink(hit[1])
         except OSError:
             pass
-    lk = _WS_TAR_LOCKS.get(sid)
-    if lk is not None and not lk.locked():     # keep the locks dict bounded (HR-INF-028 pattern)
-        _WS_TAR_LOCKS.pop(sid, None)
 
 
 # sid -> which change of its workspace this process has seen last. What was read of the workspace before a change is
@@ -17681,8 +17679,7 @@ async def _workspace_tar(sid: str) -> tarfile.TarFile | None:
         path = hit[1]
     else:
         # Single-flight per sid: concurrent misses would each stream the (possibly GB) tarball.
-        lock = _WS_TAR_LOCKS.setdefault(sid, asyncio.Lock())
-        async with lock:
+        async with backing.keyed_lock(_WS_TAR_LOCKS, sid):
             hit = _WS_TAR_CACHE.get(sid)
             if hit and time.time() - hit[0] < _WS_TAR_TTL and os.path.isfile(hit[1]):
                 return await asyncio.to_thread(_open_tar_or_none, hit[1], sid)
@@ -17736,14 +17733,15 @@ async def _ws_tar_download(sid: str, tries: int = 3) -> str | None:
                         nbytes += len(chunk)
             finally:
                 await resp.aclose()
-    except Exception:  # noqa: BLE001 — no checkpoint / transient blob failure
+    except (Exception, asyncio.CancelledError) as exc:
+        # Cancellation can arrive before fdopen takes ownership or after a partial write.
         if fd >= 0:
             os.close(fd)
-        try:
+        with contextlib.suppress(OSError):
             os.unlink(path)
-        except OSError:
-            pass
-        return None
+        if isinstance(exc, asyncio.CancelledError):
+            raise
+        return None  # no checkpoint or transient blob failure
     if not nbytes:
         try:
             os.unlink(path)
