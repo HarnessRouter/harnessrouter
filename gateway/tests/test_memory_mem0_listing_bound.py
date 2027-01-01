@@ -234,3 +234,43 @@ def test_our_image_installs_the_one_library_version_this_was_read_in():
     root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     with open(os.path.join(root, "deploy", "memories", "mem0", "Dockerfile")) as f:
         assert '-r requirements.txt "mem0ai==2.2.1"\n' in f.read()
+
+
+def test_flat_preserves_reserved_and_colliding_filter_predicates(on):
+    # reserved attributes.user_id keeps user_id == mid and moves the predicate to later
+    degraded: list[str] = []
+    f_uid = {"field": "attributes.user_id", "op": "eq", "value": "alice"}
+    flat, later = mem0.Mem0Server._flat("m", {"filters": f_uid}, degraded)
+    assert flat == {"user_id": "m"} and later == [f_uid] and "filters:applied_after_ranking" in degraded
+
+    # reserved attributes.hr_type does not overwrite the record type filter
+    degraded = []
+    f_hr = {"field": "attributes." + mem0._RESERVED + "type", "op": "eq", "value": "x"}
+    flat, later = mem0.Mem0Server._flat("m", {"types": ["fact"], "filters": f_hr}, degraded)
+    assert flat == {"user_id": "m", "hr_type": "fact"} and later == [f_hr]
+    assert "filters:applied_after_ranking" in degraded
+
+    # conflicting types + filters.type keeps both constraints (AND semantics)
+    degraded = []
+    f_note = {"field": "type", "op": "eq", "value": "note"}
+    flat, later = mem0.Mem0Server._flat("m", {"types": ["fact"], "filters": f_note}, degraded)
+    assert flat == {"user_id": "m", "hr_type": "fact"} and later == [f_note]
+    assert "filters:applied_after_ranking" in degraded
+
+    # duplicate keys inside `and` do not overwrite earlier predicates
+    degraded = []
+    f_a = {"field": "attributes.k", "op": "eq", "value": "a"}
+    f_b = {"field": "attributes.k", "op": "eq", "value": "b"}
+    flat, later = mem0.Mem0Server._flat("m", {"filters": {"and": [f_a, f_b]}}, degraded)
+    assert flat == {"user_id": "m", "k": "a"} and later == [f_b]
+    assert "filters:applied_after_ranking" in degraded
+
+    # end-to-end list() respects attributes.user_id and conflicting types/filters.type
+    s, p = on(0)
+    s.facts[uid(1)] = {"id": uid(1), "user_id": "m", "memory": "alice fact",
+                       "metadata": mem0.Mem0._meta({"type": "fact", "attributes": {"user_id": "alice"}}, ME)}
+    s.facts[uid(2)] = {"id": uid(2), "user_id": "m", "memory": "bob note",
+                       "metadata": mem0.Mem0._meta({"type": "note", "attributes": {"user_id": "bob"}}, ME)}
+    got = run(p.list("m", {"filters": f_uid}))["records"]
+    assert [r["id"] for r in got] == [uid(1)]
+    assert run(p.list("m", {"types": ["fact"], "filters": f_note}))["records"] == []

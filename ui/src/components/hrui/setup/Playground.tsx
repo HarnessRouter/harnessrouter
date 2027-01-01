@@ -67,6 +67,7 @@ import { noteFirstSid, retryBuild, useBuildOf } from '../start/build';
 import { recordedFile, replaySpeed, type RecordedRun } from '../start/replay';
 import { forkFiles, forkInput, forkOffered, importedFirst, inputHistory, noteFork } from '../start/fork';
 import { AgentConversation, AgentComposer } from 'reifyui/agent-chat';
+import { keepEnd } from './keepEnd';
 import { AgentTurns, harnessMark } from './AgentTurns';
 import { InputRequestCard, requestExpired, type Entered } from './InputRequestCard';
 import { FileCards, filesOf, linkedFile, type OpenFile } from './TurnFiles';
@@ -405,6 +406,16 @@ function Test({ r, model, brainReady, callVoice = '', voiceShown = '', defaultMo
     atEnd.current = true;
     requestAnimationFrame(() => { const sc = chatRef.current?.querySelector<HTMLElement>('.uac-scroll'); if (sc) sc.scrollTop = sc.scrollHeight; });
   }, [resume, branch, conv.msgs.length]);
+  // a question's card shortens the conversation: its end stays in sight (keepEnd.ts). Looked for after every draw, as the
+  // scroller comes and goes with what is drawn
+  const kept = useRef<{ sc: HTMLElement; off: () => void } | null>(null);
+  useEffect(() => {
+    const sc = chatRef.current?.querySelector<HTMLElement>('.uac-scroll') || null;
+    if (sc === (kept.current?.sc || null)) return;
+    kept.current?.off();
+    kept.current = sc ? { sc, off: keepEnd(sc) } : null;
+  });
+  useEffect(() => () => { kept.current?.off(); kept.current = null; }, []);
   // a call's turns not read from the record yet are on the model the call runs on
   const answers = conv.msgs.filter((m) => m.role === 'assistant').length;
   const liveTurnModel = voice && liveModel && answers > turnModels.length ? liveModel : '';

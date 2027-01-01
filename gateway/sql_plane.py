@@ -209,6 +209,9 @@ _FORBIDDEN = (
     "lock", "listen", "notify", "load", "handler", "attach", "detach",
     "into",            # SELECT … INTO creates a table
 )
+# REPLACE(name, 'a', 'b'), and MySQL's TRUNCATE(price, 2) and INSERT(s, 1, 2, 'x'), are functions that only read. The
+# statements of the same name never have a parenthesis right after the word.
+_READING_CALL = re.compile(r"\b(?:replace|truncate|insert)\s*\(")
 
 
 def _scan(sql: str, engine: str = "") -> tuple[str, str]:
@@ -262,6 +265,7 @@ def check_readonly(sql: str, engine: str = "") -> str:
             f"Only SELECT is allowed here; this starts with {words[0].upper()}. "
             "This connection is for reading data to chart it.")
 
+    words = re.findall(r"[a-z_][a-z0-9_]*", _READING_CALL.sub("(", bare.lower()))
     hit = next((w for w in words if w in _FORBIDDEN), None)
     if hit:
         raise SqlRefused(

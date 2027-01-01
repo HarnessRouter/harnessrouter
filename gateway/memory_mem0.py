@@ -886,8 +886,12 @@ class Mem0Server(Mem0):
                 return
             field, op, val = str(f.get("field") or ""), f.get("op", "eq"), f.get("value")
             if "or" not in f and op == "eq" and field.startswith("attributes.") and "." not in field[11:]:
-                flat[field[11:]] = val
-            elif "or" not in f and op == "eq" and field == "type":
+                key = field[11:]
+                if key != "user_id" and not key.startswith(_RESERVED) and key not in flat:
+                    flat[key] = val
+                else:
+                    later.append(f)
+            elif "or" not in f and op == "eq" and field == "type" and _RESERVED + "type" not in flat:
                 flat[_RESERVED + "type"] = val
             else:
                 later.append(f)
