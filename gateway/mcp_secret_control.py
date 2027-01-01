@@ -47,10 +47,11 @@ _TOOLS = [
     {"name": "mcp_secret_set",
      "description": ("Store a token for an MCP server under a name, in this key's workspace, and get back the `vault:` "
                       "reference a harness's MCP server uses as its `auth` or a header value. The token is never "
-                      "returned by this or any other tool, only the reference. Storing under a name that is already "
-                      "set replaces its value, which changes what every harness naming it can reach: ask the user "
-                      "first. `url` binds the secret to that server's fixed http(s) address; `env` lets a harness use "
-                      "it as an environment variable."),
+                      "returned by this or any other tool, only the reference. The token passes through this chat "
+                      "and the model behind it, and stays in the chat's history. To avoid that, the user can enter it "
+                      "in the console instead. Storing under a name that is already set replaces its value, which "
+                      "changes what every harness naming it can reach: ask the user first. `url` binds the "
+                      "secret to that server's fixed http(s) address; `env` lets a harness use it as an environment variable."),
      "inputSchema": {"type": "object", "additionalProperties": False, "required": ["ref", "token"], "properties": {
          "ref": _REF,
          "token": {"type": "string", "minLength": 1, "writeOnly": True,

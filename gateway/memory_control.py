@@ -8,8 +8,7 @@ object that answers as the caller's API key does on the REST route of the same w
 this module binds it to its memory plane, and a test binds it to a stand-in. The tools can do no more than
 the routes they stand on: what the key may not reach is refused by the seam, in the chapter's own codes.
 
-This PR is the reads. Writes (create, update, delete, grant, revoke, attach) come in the second, and the
-tools are registered on the shared `/v1/mcp` endpoint once that interface is in (xianshujun's #906 draft).
+Every tool here is a read: none creates, changes, deletes, shares or attaches a memory.
 """
 from __future__ import annotations
 

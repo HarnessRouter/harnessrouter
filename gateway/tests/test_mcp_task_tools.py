@@ -19,6 +19,7 @@ NAMED = ("response_id", "session_id", "status")
 
 def _task(result: dict) -> dict:
     """What a tool said of a task: its ids and where it stands."""
+    assert result["isError"] is False, result
     said = json.loads(result["content"][0]["text"])
     return {f: said.get(f) for f in NAMED}
 

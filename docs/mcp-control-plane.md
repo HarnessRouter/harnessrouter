@@ -189,6 +189,30 @@ A secret is write-only: no tool returns a stored token, only its reference, and 
 quotes it. Each tool calls its route with the current request, so the key, the workspace and every refusal
 are the route's own.
 
+## Capabilities and connections
+
+`gateway/mcp_capabilities.py` defines these tools (#917). `harness_update` replaces a harness whole; these change one
+thing and leave the rest.
+
+| Tool | REST route |
+|---|---|
+| `harness_skill_set`, `harness_plugin_set`, `harness_server_set`, `harness_capability_remove`, `harness_capability_switch` | `GET` then `PUT /v1/harnesses/{id}` |
+| `mcp_server_test` | `POST /v1/mcp-test` |
+| `connection_list`, `connection_set`, `connection_remove` | `GET /v1/plugs`, `PUT` and `DELETE /v1/plugs/{type}` |
+| `harness_connections_set` | `POST` and `DELETE /v1/harnesses/{id}/servers/plugs` |
+
+- A single change is written with `If-Match` and the version that was read. If the harness changed in between, the call is
+  refused and nothing is written.
+- Replacing an MCP server that has `auth` or headers must say them again, or clear them with an empty value.
+- A built-in tool can be switched off on every base. Where the base can't withhold it, the answer says that the agent is
+  only told not to use it.
+- Answers are made of named fields and never carry a credential. A refusal has the credentials of the call taken out. A
+  token written in a call still passes through the MCP client, and the descriptions say so.
+- A connection that needs a person to sign in is finished in the console.
+
+Not here: a base's policy route is internal and sets the order of providers, and add-ons shared by a whole workspace have
+no REST route.
+
 ## Memory tools
 
 Seven tools read memories. `gateway/memory_control.py` defines them, and each answers from the code its REST route
@@ -230,8 +254,7 @@ against registered tool names and input schemas without executing the calls.
 
 ## Current scope
 
-The tools above are the first to arrive. Still to come: the other
-capabilities (#917) and writing memories (#918). The Skills extension (#919) is served, and its catalog is empty until
+Still to come: writing memories (#918). The Skills extension (#919) is served, and its catalog is empty until
 the first built-in skills ship with the tools they describe; workspace skills are not exposed. The stdio shim, progress
 notifications for long-running tasks and the OpenAPI coverage check are follow-up work.
 

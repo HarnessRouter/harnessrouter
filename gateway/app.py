@@ -74,6 +74,7 @@ from mcp_control import MCPRegistry, text_result
 from mcp_dispatch import InvalidParams as McpInvalidParams, dispatch as dispatch_public_mcp
 import mcp_secret_control    # the control plane's MCP secret tools (#917), on the routes below
 import mcp_harnesses         # the public MCP endpoint's harness tools
+import mcp_capabilities      # its tools for what a harness can use (#917), on the routes below
 import mcp_tasks             # its task, session and file tools (#916), on the routes below
 from public_artifacts import public_artifact_headers
 import browser_plane         # the browser surface: a cloud browser over CDP behind the browser plug
@@ -32755,6 +32756,30 @@ mcp_harnesses.register(_PUBLIC_MCP, listed=_harnesses_seen_by, one=_mcp_harness_
                        delete=delete_harness_public)
 
 
+def _mcp_refusal(e: HTTPException) -> Exception:
+    """A route's refusal in its own words. A failure of the server's that the protocol doesn't name stays as it is: its
+    text was not written to be shown, so the tool answers it as a failed call."""
+    d = e.detail
+    if isinstance(d, dict) and d.get("__uhp__"):
+        return mcp_tasks.Refused(str(d.get("code") or ""), str(d.get("message") or ""))
+    return mcp_tasks.Refused("error", d if isinstance(d, str) else "") if e.status_code < 500 else e
+
+
+def _mcp_tool_body(model: type[BaseModel], said: dict[str, str] | None = None, /, **fields):
+    """A route's body from a tool's arguments. What it refuses is named by the tool's own argument, never quoted."""
+    try:
+        return model(**fields)
+    except ValidationError as e:
+        raise mcp_tasks.BadArgument(_mcp_bad_fields(e, said)) from None
+
+
+async def _mcp_answering(call):
+    try:
+        return await call
+    except HTTPException as e:
+        raise _mcp_refusal(e) from None
+
+
 class _McpTaskSeam:
     """mcp_tasks' seam on this gateway: each tool calls its route with the request it serves, so the key is
     resolved, the workspace held to and a reach refused exactly as on the route. A route that reads the request's
@@ -32765,35 +32790,16 @@ class _McpTaskSeam:
         headers = [(k, v) for k, v in request.scope["headers"] if k != b"idempotency-key"]
         self.request = Request({**request.scope, "headers": headers})
 
-    async def _answering(self, call):
-        try:
-            return await call
-        except HTTPException as e:
-            raise self._refusal(e) from None
-
-    @staticmethod
-    def _refusal(e: HTTPException) -> Exception:
-        """A refusal in the route's own words. A failure of the server's that the protocol doesn't name stays as it is:
-        its text was not written to be shown, so the tool answers it as a failed call."""
-        d = e.detail
-        if isinstance(d, dict) and d.get("__uhp__"):
-            return mcp_tasks.Refused(str(d.get("code") or ""), str(d.get("message") or ""))
-        return mcp_tasks.Refused("error", d if isinstance(d, str) else "") if e.status_code < 500 else e
-
     async def respond(self, body: dict) -> dict:
-        try:
-            sent = CreateResponseBody(**body)
-        except ValidationError as e:
-            raise mcp_tasks.BadArgument(_mcp_bad_fields(e, {
-                "input": "prompt", "metadata": "harness_id", "previous_response_id": "response_id",
-                "reasoning": "reasoning_effort"})) from None
-        return await self._answering(create_response(sent, self.request))
+        sent = _mcp_tool_body(CreateResponseBody, {"input": "prompt", "metadata": "harness_id",
+                                                   "previous_response_id": "response_id", "reasoning": "reasoning_effort"}, **body)
+        return await _mcp_answering(create_response(sent, self.request))
 
     async def response(self, rid: str) -> dict:
-        return await self._answering(get_response(rid, self.request))
+        return await _mcp_answering(get_response(rid, self.request))
 
     async def response_cancel(self, rid: str) -> dict:
-        return await self._answering(cancel_response(rid, self.request))
+        return await _mcp_answering(cancel_response(rid, self.request))
 
     async def events(self, sid: str, chunk: int) -> bytes | None:
         try:
@@ -32801,36 +32807,32 @@ class _McpTaskSeam:
         except HTTPException as e:
             if e.status_code == 404 and isinstance(e.detail, str):      # nothing stored yet, or nothing further
                 return None
-            raise self._refusal(e) from None
+            raise _mcp_refusal(e) from None
 
     async def sessions(self, limit: int, cursor: str, harness: str) -> dict:
-        return await self._answering(list_sessions(self.request, limit=limit, cursor=cursor, harness=harness))
+        return await _mcp_answering(list_sessions(self.request, limit=limit, cursor=cursor, harness=harness))
 
     async def session(self, sid: str) -> dict:
-        return await self._answering(session_detail(sid, self.request))
+        return await _mcp_answering(session_detail(sid, self.request))
 
     async def turns(self, sid: str, limit: int) -> dict:
-        return await self._answering(session_turns(sid, self.request, limit=limit))
+        return await _mcp_answering(session_turns(sid, self.request, limit=limit))
 
     async def session_rename(self, sid: str, title: str) -> dict:
-        try:
-            sent = SessionPatch(title=title)
-        except ValidationError as e:
-            raise mcp_tasks.BadArgument(_mcp_bad_fields(e)) from None
-        return await self._answering(patch_session(sid, sent, self.request))
+        return await _mcp_answering(patch_session(sid, _mcp_tool_body(SessionPatch, title=title), self.request))
 
     async def session_delete(self, sid: str) -> dict:
-        return await self._answering(delete_trace(sid, self.request))
+        return await _mcp_answering(delete_trace(sid, self.request))
 
     async def upload(self, filename: str, data: bytes, media_type: str) -> dict:
         part = UploadFile(io.BytesIO(data), size=len(data), filename=filename, headers=Headers({"content-type": media_type}))
-        return await self._answering(upload_file(self.request, purpose="user_data", file=part))
+        return await _mcp_answering(upload_file(self.request, purpose="user_data", file=part))
 
     async def files(self, sid: str, changed: bool) -> dict:
-        return await self._answering(session_workspace_files(sid, self.request, changed=changed))
+        return await _mcp_answering(session_workspace_files(sid, self.request, changed=changed))
 
     async def file(self, sid: str, path: str) -> tuple[bytes, str]:
-        r = await self._answering(read_session_file(sid, path, self.request))
+        r = await _mcp_answering(read_session_file(sid, path, self.request))
         return r.body, r.media_type or "application/octet-stream"
 
 
@@ -32855,6 +32857,58 @@ async def _mcp_session_files_listed(request: Request, params: dict) -> dict:
 _PUBLIC_MCP.register_tools(mcp_tasks.tools(), _mcp_task_tool)
 _PUBLIC_MCP.register_resource(mcp_tasks.SCHEME, _mcp_session_file, lister=_mcp_session_files_listed,
                               templates=mcp_tasks.resource_templates())
+
+
+# What an update keeps when it is left out (HarnessBody), so a read that is written back need not say it
+_HARNESS_UPDATE_KEEPS = {"askUser", "brainModel", "whenContextIsFull", "source", "memory",
+                         *(shown for shown, _least, _most in realtime_plane.CONTEXT_SIZES.values())}
+
+
+class _McpCapabilitySeam:
+    """mcp_capabilities' seam on this gateway: each tool calls its route with the request it serves."""
+
+    def __init__(self, request: Request):
+        self.request = request
+
+    async def harness(self, hid: str) -> tuple[dict, str]:
+        answer = Response()
+        got = await _mcp_answering(get_harness_public(hid, self.request, answer))
+        return got, answer.headers["etag"]
+
+    async def replace(self, hid: str, harness: dict, etag: str) -> dict:
+        """Under the version that was read, whatever If-Match the client sent."""
+        body = _mcp_tool_body(HarnessBody, **{k: v for k, v in harness.items() if k not in _HARNESS_UPDATE_KEEPS})
+        headers = [(k, v) for k, v in self.request.scope["headers"] if k != b"if-match"] + [(b"if-match", etag.encode())]
+        request = Request({**self.request.scope, "headers": headers})
+        return await _mcp_answering(update_harness_public(hid, body, request, Response()))
+
+    async def bases(self) -> list[dict]:
+        return (await _mcp_answering(list_bases(self.request)))["bases"]
+
+    async def server_test(self, url: str, auth: str | None) -> dict:
+        return await _mcp_answering(test_mcp_public(_mcp_tool_body(McpTestBody, url=url, auth=auth), self.request))
+
+    async def connections(self, kind: str) -> dict:
+        return await _mcp_answering(list_plugs(self.request, kind=kind))
+
+    async def connect(self, type_: str, body: dict) -> dict:
+        return await _mcp_answering(put_plug(type_, _mcp_tool_body(PlugBody, **body), self.request))
+
+    async def disconnect(self, type_: str) -> dict:
+        return await _mcp_answering(delete_plug(type_, self.request))
+
+    async def attach(self, hid: str, types: list[str], tools: dict | None) -> dict:
+        return await _mcp_answering(attach_plugs(hid, _mcp_tool_body(PlugsBody, {"plugs": "connections"}, plugs=types, tools=tools), self.request))
+
+    async def detach(self, hid: str) -> dict:
+        return await _mcp_answering(detach_plugs(hid, self.request))
+
+
+async def _mcp_capability_tool(request: Request, name: str, arguments: dict):
+    return await mcp_capabilities.run(_McpCapabilitySeam(request), name, arguments)
+
+
+_PUBLIC_MCP.register_tools(mcp_capabilities.tools(), _mcp_capability_tool)
 
 
 # ── voice calls on a Realtime setup ─────────────────────────────────────────────────────────────────
