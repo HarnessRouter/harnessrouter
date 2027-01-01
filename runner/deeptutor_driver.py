@@ -60,6 +60,7 @@ import sys
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
 from typing import Any
@@ -543,7 +544,59 @@ def deeptutor_ask_to_uhp(payload: dict[str, Any] | None) -> dict[str, Any]:
     return req
 
 
-def _question_tool():
+_PICTURE_ENDS = (".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg")
+
+
+class _LessonFirst:
+    """Holds a question back once in a turn that made pictures the person has not been shown. A model that had drawn for a
+    lesson put up the quiz on it and wrote the lesson only after the answers. The bridge decides, as it has the turn's text
+    in order; the tool waits for what it decided."""
+
+    LOOK_AT = 5000                                       # files: past that the question goes out as it is
+
+    def __init__(self, cwd: pathlib.Path, since: float):
+        self._cwd, self._since, self._held = cwd, since, False
+        self._decided: dict[str, list[str]] = {}
+
+    @staticmethod
+    def _key(args: dict) -> str:
+        return json.dumps([args.get("read_first"), args.get("questions"), args.get("question")], sort_keys=True, default=str)
+
+    def _made(self) -> list[str]:
+        made, seen = [], 0
+        for top, dirs, files in os.walk(self._cwd):
+            dirs[:] = sorted(d for d in dirs if not d.startswith(".") and d not in ("node_modules", "__pycache__"))
+            for name in sorted(files):
+                seen += 1
+                if seen > self.LOOK_AT:
+                    return []
+                path = pathlib.Path(top, name)
+                try:
+                    if name.lower().endswith(_PICTURE_ENDS) and path.lstat().st_mtime >= self._since:
+                        made.append(path.relative_to(self._cwd).as_posix())
+                except OSError:
+                    continue
+        return made
+
+    def decide(self, args: dict, said: str) -> list[str]:
+        """The pictures to show first, or none: then the question goes out."""
+        seen = urllib.parse.unquote(said + "\n" + str(args.get("read_first") or ""))
+        made = [] if self._held else self._made()
+        unseen = [] if any(pathlib.PurePosixPath(p).name in seen for p in made) else made
+        self._held = self._held or bool(unseen)
+        self._decided[self._key(args)] = unseen
+        return unseen
+
+    async def decided(self, args: dict) -> list[str]:
+        key = self._key(args)
+        for _ in range(100):
+            if key in self._decided:
+                return self._decided.pop(key)
+            await asyncio.sleep(0.02)
+        return []
+
+
+def _question_tool(lesson: _LessonFirst | None = None):
     """DeepTutor's own ask_user with this runner's words and its limits.
 
     DeepTutor's says the tool is for a decision it is blocked on, so a model writes a quiz as text; and it keeps the first
@@ -607,6 +660,11 @@ def _question_tool():
             _req, why = _uhp_request(payload)
             if why:
                 return ToolResult(content=f"Error: {why}.", success=False)
+            if lesson and (unseen := await lesson.decided(kwargs)):
+                return ToolResult(success=False, content=(
+                    f"Not asked yet: the learner has not seen {', '.join(unseen)}, which you made in this turn, nor what you have to "
+                    "say about it. Call ask_user again with the lesson itself in read_first, each picture in its place as "
+                    "![what it shows](its/path). If a file is not for the learner, ask again without it."))
             return ToolResult(content="[waiting for the person's answer]", metadata={"ask_user": payload}, pause_for_user=payload)
 
     return _AskTool()
@@ -1300,8 +1358,9 @@ def _collect_db_due_reviews(dt_home: pathlib.Path, since_ts: float) -> list[dict
 class _StreamBridge:
     """Subscribe to DeepTutor's StreamBus and emit well-formed Claude stream-json NDJSON events."""
 
-    def __init__(self, emit, *, ask_enabled: bool):
+    def __init__(self, emit, *, ask_enabled: bool, lesson: _LessonFirst | None = None):
         self._emit = emit
+        self._lesson = lesson
         self._ask_enabled = ask_enabled
         self._text_buf: list[str] = []
         self._think_buf: list[str] = []
@@ -1366,7 +1425,8 @@ class _StreamBridge:
                 meta = ev.metadata if isinstance(ev.metadata, dict) else {}
                 args = meta.get("args")
                 if self._ask_enabled and raw_name == "ask_user" and isinstance(args, dict):
-                    self._say_first(args.get("read_first"))
+                    if not (self._lesson and self._lesson.decide(args, "\n".join(self.all_text))):
+                        self._say_first(args.get("read_first"))
                 cid = str(meta.get("tool_call_id") or meta.get("call_id") or f"call_{uuid.uuid4().hex[:12]}")
                 self._open_calls.append((cid, shown_name))
                 shown_input = (
@@ -1686,8 +1746,9 @@ async def _turn(job: dict, emit, client=None, started: float | None = None, post
             if name not in disabled and name not in candidate_names:
                 candidate_names.append(name)
 
+        lesson = _LessonFirst(cwd, turn_start_wall)
         if ask_enabled:
-            driver_tools["ask_user"] = _question_tool()
+            driver_tools["ask_user"] = _question_tool(lesson)
         for name in candidate_names:
             tool = driver_tools.get(name) if name in driver_tools else builtin_factory.get(name)
             if tool is not None:
@@ -1926,7 +1987,7 @@ async def _turn(job: dict, emit, client=None, started: float | None = None, post
         _without_setup(context)
 
         stream = StreamBus()
-        bridge = _StreamBridge(emit, ask_enabled=ask_enabled)
+        bridge = _StreamBridge(emit, ask_enabled=ask_enabled, lesson=lesson)
         consumer = asyncio.create_task(bridge.consume(stream))
 
         pipeline = _HarnessPipeline()
