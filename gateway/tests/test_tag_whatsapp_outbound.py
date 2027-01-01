@@ -303,7 +303,11 @@ def test_the_sweep_drops_a_hold_past_its_days_and_marks_it_undelivered(w, monkey
     ("## See https://e.com/__tests__/a **now**", "*See https://e.com/__tests__/a now*"),
     ("**https://e.com/__tests__/a**, __b__", "*https://e.com/__tests__/a*, *b*"), ("__https://e.com/a__", "*https://e.com/a*"),
     ("| https://e.com/__a__/b | __c__ |", "https://e.com/__a__/b · *c*"),
-    ("https://e.com/a,**b** https://e.com/a。__b__", "https://e.com/a,*b* https://e.com/a。*b*")])
+    ("https://e.com/a,**b** https://e.com/a。__b__", "https://e.com/a,*b* https://e.com/a。*b*"),
+    ("## Fix `__init__` in `app.py`", "*Fix `__init__` in `app.py`*"),
+    ("## `**not bold**` and **bold**", "*`**not bold**` and bold*"),
+    ("## **`__init__`**", "*`__init__`*"),
+    ("## Use ```__a__``` now", "*Use ```__a__``` now*")])
 def test_markdown_becomes_whatsapp_formatting(md, out):
     assert wo.to_whatsapp(md) == out
 

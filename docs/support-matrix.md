@@ -9313,6 +9313,15 @@ Not run in this column, 2241 pairs the provider serves that the harness did not 
 - zeroclaw x step-3.7-flash: not run, not run in this column
 - zeroclaw x step-5: not run, not run in this column
 
+## Provider: openrouter-custom
+
+| Harness | Model | First | Follow-up | Switch | Artifact | Recycle | Served by | Notes |
+|---|---|---|---|---|---|---|---|---|
+| tradingagents | nvidia/nemotron-3.5-lightning:free | pass | pass | pass (particle-ai/particle-1:free) | pass | pass | hr897-free | cache 77% of input |
+| tradingagents | particle-ai/particle-1:free | pass | pass | pass (nvidia/nemotron-3.5-lightning:free) | pass | pass | hr897-free | cache 65% of input |
+
+2 pairs, 10 of 10 scenario runs passed.
+
 ## Provider: tokenrouter
 
 | Harness | Model | First | Follow-up | Switch | Artifact | Recycle | Served by | Notes |

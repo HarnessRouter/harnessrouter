@@ -147,7 +147,7 @@ def test_every_agent_is_counted_and_the_page_leaves_before_the_console_starts():
     names = set(re.findall(r"^    ([a-z-]+)\)\s+echo ", _fn("backend_bin"), re.M))
     asked = set(re.findall(r"! current ([a-z-]+) ", EP))
     assert len(names) > 30 and names == asked
-    order = [EP.index(x) for x in ("\nstarting_up\ninstall_backends\n", "\nstarting_down\n", "exec node server.js")]
+    order = [EP.index(x) for x in ("\nstarting_up\ninstall_backends\n", "\nstarting_down\n", "exec node --require /app/console-peer.cjs server.js")]
     assert order == sorted(order)
     # no secret in its environment, and a uid no other process of the instance has
     assert "env -i" in _fn("starting_up") and EP.count("--reuid=65533") == 1 and "--reuid=65533" in _fn("starting_up")

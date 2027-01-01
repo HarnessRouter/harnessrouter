@@ -319,8 +319,9 @@ realtime model reads no files, so this base does what the
 extension) runs them with `run_command`. Where the turn has the tool, such a skill is offered like
 any other: its scripts are among the files `read_skill_resource` reads, and `load_skill` adds the
 folder the runner wrote the skill to in the workspace (`.harness/skills/<name>`, where every
-typed turn on this base finds its skills), so the model runs them there
-(`cd .harness/skills/<name> && python3 scripts/…`). A script has no network, like every command.
+typed turn on this base finds its skills), so the model can run them by path from the workspace
+(`python3 .harness/skills/<name>/scripts/…`), where the files they write belong. A skill whose own instructions ask for its
+folder is followed. A script has no network, like every command.
 Where the turn has no `run_command` (the setup disables it, or the instance cannot run commands),
 such a skill is not offered, with the reason "it runs scripts, and no commands can be run on this reply".
 

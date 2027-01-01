@@ -373,8 +373,12 @@ backend_bin() {
     # vimax has no binary of its own either: the turn process is runner/vimax_driver.py, which
     # imports ViMax from a venv of its own (install_vimax).
     vimax) echo "$TOOLS/vimax-venv/bin/python" ;;
+    tradingagents) echo "$TOOLS/tradingagents/driver.cjs" ;;
     # dassi is an extension on the volume and a Chromium in the container: the link is there when both are.
     dassi) echo "$TOOLS/dassi/chromium" ;;
+    # deeptutor has no standalone binary: the turn process is runner/deeptutor_driver.py, importing
+    # DeepTutor from its own locked venv (install_deeptutor).
+    deeptutor) echo "$TOOLS/deeptutor-venv/bin/python" ;;
     mimo)   echo "$TOOLS/bin/mimo" ;;
     jcode)  echo "$TOOLS/bin/jcode" ;;
     opensquilla) echo "$TOOLS/opensquilla-venv/bin/opensquilla" ;;
@@ -594,7 +598,7 @@ install_now() {
 # can gain no privilege (--no-new-privs: no setuid program in the image changes its uid back).
 INSTALL_UID_BASE=19000
 # A new base goes at the END, so no base's uid moves; a base that is gone leaves `-` in its place.
-INSTALL_UID_ORDER=" claude codex hermes pi dsh opencode kilo qwen gemini cline omp goose kimi minimax grok aider openhands agentzero systemone cheetahclaws mimo jcode opensquilla nanobot zeroclaw qoder vibe docker-agent fast-agent dcode - realtime zcode jiuwenswarm fx vimax dassi "
+INSTALL_UID_ORDER=" claude codex hermes pi dsh opencode kilo qwen gemini cline omp goose kimi minimax grok aider openhands agentzero systemone cheetahclaws mimo jcode opensquilla nanobot zeroclaw qoder vibe docker-agent fast-agent dcode - realtime zcode jiuwenswarm fx vimax dassi deeptutor tradingagents "
 IU_UID=""; IU_HOME=""
 declare -A IU_HELD=()
 # Every directory the current install has filled, held or given back (a base can fill more than one:
@@ -1324,6 +1328,38 @@ if asks:
   rm -rf "$da_tmp"
 }
 
+# TradingAgents is opt-in. Only the bundle and upstream licence survive the install.
+TRADINGAGENTS_PIN=1.0.4
+TRADINGAGENTS_SPEC="esbuild@0.28.2 openai@6.49.0 zod@4.6.7 ajv@8.20.0 openapi-fetch@0.17.0 yahoo-finance2@4.0.6 yaml@2.9.1"
+TRADINGAGENTS_SHA=fe327188fd77d31899adf48afb961528dad2160db5e1c3ce9543209c9a4fbfd6
+TRADINGAGENTS_DRIVER=/app/runner/tradingagents_driver.mjs
+tradingagents_ident() {
+  local locks="$HR_LOCKS_DIR/npm/tradingagents"
+  echo "$(ident "$TRADINGAGENTS_PIN" "$TRADINGAGENTS_SHA") manifest:$(file_sha "$locks/package.json") lock:$(file_sha "$locks/package-lock.json") driver:$(file_sha "$TRADINGAGENTS_DRIVER")"
+}
+install_tradingagents() (
+  dest="$TOOLS/tradingagents"
+  ta_tmp="$(mktemp -d)" || return 1
+  trap 'rm -rf -- "$ta_tmp"' EXIT
+  curl -fsSL "https://github.com/TauricResearch/TradingAgents/archive/refs/tags/v${TRADINGAGENTS_PIN}.tar.gz" \
+    -o "$ta_tmp/source.tar.gz" || return 1
+  check_sha "TradingAgents $TRADINGAGENTS_PIN" "$ta_tmp/source.tar.gz" "$TRADINGAGENTS_SHA" || return 1
+  unpack_dir "$ta_tmp" >/dev/null && iu_untar "$ta_tmp/source.tar.gz" "$ta_tmp/x" --strip-components=1 || return 1
+  unpacked "$ta_tmp/x" LICENSE && unpacked "$ta_tmp/x" src/agents/loop.ts || return 1
+
+  # Keep npm_locked's bin links and build dependencies off the shared PATH.
+  npm_is_locked tradingagents "$TRADINGAGENTS_SPEC" || return 1
+  mkdir -p "$ta_tmp/build/bin" || return 1
+  ( TOOLS="$ta_tmp/build"; npm_locked tradingagents ) || return 1
+  modules="$ta_tmp/build/npm/tradingagents/node_modules"
+  iu env NODE_PATH="$modules" "$modules/.bin/esbuild" "$TRADINGAGENTS_DRIVER" \
+    --bundle --platform=node --target=node22 --format=cjs --alias:tradingagents="$ta_tmp/x" \
+    --banner:js='#!/usr/bin/env node' > "$ta_tmp/driver.cjs" || return 1
+  [ -s "$ta_tmp/driver.cjs" ] && iu node --check < "$ta_tmp/driver.cjs" || return 1
+  root_dir "$dest" && install -T -m 644 "$ta_tmp/x/LICENSE" "$dest/LICENSE" \
+    && install -T -m 755 "$ta_tmp/driver.cjs" "$dest/driver.cjs"
+)
+
 # ViMax (github.com/HKUDS/ViMax, MIT): an agent that plans and renders a film from an idea, a script
 # or a novel. The vimax base runs one turn of its loop per process, runner/vimax_driver.py, which
 # imports ViMax as it is published and changes none of its files. OPT-IN: it is not in the default
@@ -1355,6 +1391,28 @@ have = version("vimax")
 if have != sys.argv[1]:
     sys.exit(f"vimax reports {have}, wanted {sys.argv[1]}")
 ' "$VIMAX_PIN" || { rm -rf "$TOOLS/vimax-venv"; return 1; }
+}
+
+# DeepTutor (github.com/HKUDS/DeepTutor, Apache-2.0): an interactive tutoring and study agent.
+# The deeptutor base runs one turn per process via runner/deeptutor_driver.py, driving DeepTutor's
+# AgentLoopHost over HarnessRouter's runner/round_loop.py scheduler without modifying DeepTutor.
+# OPT-IN: add `deeptutor` to HR_BACKENDS to install it. Its own locked venv keeps its dependencies
+# isolated from the runner and omits pyte (LGPLv3, optionally imported only for claude_models).
+DEEPTUTOR_PIN="${HR_DEEPTUTOR_VERSION:-1.8.0}"; DEEPTUTOR_PIN="${DEEPTUTOR_PIN#v}"
+DEEPTUTOR_SPEC="${HR_DEEPTUTOR_SPEC:-deeptutor==${DEEPTUTOR_PIN}}"
+DEEPTUTOR_REQS=("$DEEPTUTOR_SPEC")
+install_deeptutor() {
+  install_pinned_venv deeptutor "${HR_DEEPTUTOR_BASE_PYTHON:-python3}" "$TOOLS/deeptutor-venv" "" "${DEEPTUTOR_REQS[@]}" \
+    || { rm -rf "$TOOLS/deeptutor-venv"; return 1; }
+  iu "$TOOLS/deeptutor-venv/bin/python" /app/runner/deeptutor_driver.py --check >/dev/null \
+    || { rm -rf "$TOOLS/deeptutor-venv"; return 1; }
+  iu "$TOOLS/deeptutor-venv/bin/python" -I -c '
+import sys
+from importlib.metadata import version
+have = version("deeptutor")
+if have != sys.argv[1]:
+    sys.exit(f"deeptutor reports {have}, wanted {sys.argv[1]}")
+' "$DEEPTUTOR_PIN" || { rm -rf "$TOOLS/deeptutor-venv"; return 1; }
 }
 
 # Agent Zero, MIT (agent0ai/agent-zero), pinned to v2.13 — a FRAMEWORK, not a CLI.
@@ -2696,9 +2754,17 @@ install_backends() {
     echo "[harnessrouter] installing the Realtime Harness $REALTIME_PIN (Apache-2.0)…"
     install_base realtime "Realtime Harness" install_realtime || true
   fi
+  if wanted tradingagents && ! current tradingagents "$(tradingagents_ident)"; then
+    echo "[harnessrouter] installing TradingAgents $TRADINGAGENTS_PIN (Apache-2.0)…"
+    install_base tradingagents "TradingAgents" install_tradingagents || true
+  fi
   if wanted vimax && ! current vimax "$(pinned_ident vimax "${VIMAX_REQS[@]}")"; then
     echo "[harnessrouter] installing ViMax $VIMAX_PIN (MIT)…"
     install_base vimax "ViMax" install_vimax || true
+  fi
+  if wanted deeptutor && ! current deeptutor "$(pinned_ident deeptutor "${DEEPTUTOR_REQS[@]}")"; then
+    echo "[harnessrouter] installing DeepTutor $DEEPTUTOR_PIN (Apache-2.0)…"
+    install_base deeptutor "DeepTutor" install_deeptutor || true
   fi
   # The volume may hold the extension while this container has no Chromium yet: that comes first, or the link leads nowhere.
   if wanted dassi && [ -f "$STAMPS/dassi" ]; then dassi_browser || true; fi
@@ -2839,7 +2905,9 @@ install_backends() {
   [ -x "$TOOLS/cheetahclaws-venv/bin/python" ] && export HR_CHEETAHCLAWS_PYTHON="$TOOLS/cheetahclaws-venv/bin/python"
   [ -x "$TOOLS/qoder-venv/bin/python" ] && export HR_QODER_PYTHON="$TOOLS/qoder-venv/bin/python"
   [ -x "$TOOLS/realtime-venv/bin/python" ] && export HR_REALTIME_PYTHON="$TOOLS/realtime-venv/bin/python"
+  [ -x "$(backend_bin tradingagents)" ] && export HR_TRADINGAGENTS_BUNDLE="$(backend_bin tradingagents)"
   [ -x "$TOOLS/vimax-venv/bin/python" ] && export HR_VIMAX_PYTHON="$TOOLS/vimax-venv/bin/python"
+  [ -x "$TOOLS/deeptutor-venv/bin/python" ] && export HR_DEEPTUTOR_PYTHON="$TOOLS/deeptutor-venv/bin/python"
   [ -x "$TOOLS/nanobot-venv/bin/python" ] && export HR_NANOBOT_PYTHON="$TOOLS/nanobot-venv/bin/python"
   [ -x "$TOOLS/vibe-venv/bin/vibe" ] && export HR_VIBE_BIN="$TOOLS/vibe-venv/bin/vibe"
   [ -x "$(backend_bin zeroclaw)" ] && export HR_ZEROCLAW_BIN="$(backend_bin zeroclaw)"
@@ -3041,7 +3109,7 @@ console_no_proxy() {
   while :; do
     HR_SESSION_KEY="$(hr_session_key)" \
     HR_AUTH_USER="$(hr_stored_user)" \
-      $AS_PRODUCT sh -c 'umask 077; exec node server.js'
+      $AS_PRODUCT sh -c 'umask 077; exec node --require /app/console-peer.cjs server.js'
     status=$?
     # A clean exit is the credential change asking for a restart. Anything else is a real
     # failure, and repeating it forever would hide it — so give up and let the container die.
