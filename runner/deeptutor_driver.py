@@ -395,7 +395,14 @@ def _convert_question(q: dict) -> dict[str, Any]:
                 if str(o.get("description") or "").strip():
                     entry["description"] = str(o["description"]).strip()
                 opts.append(entry)
-    if len(opts) >= 2:
+    kind = str(q.get("kind") or "").strip()
+    if kind and kind != "choice":
+        # the kinds DeepTutor's own card doesn't have; whether the question fits its kind is validate_request's to say
+        out["kind"] = kind
+        if opts:
+            out["options"] = opts
+        out.update({k: q[k] for k in ("min", "max", "step") if q.get(k) is not None})
+    elif len(opts) >= 2 or kind:
         out["kind"] = "choice"
         out["options"] = opts
         if q.get("multi_select") is True or q.get("multiple") is True:
@@ -451,7 +458,8 @@ def _question_tool():
         "Put questions in front of the person on a card and wait for the answers. Two uses. Teaching: every question the "
         "learner is to answer (a quiz, a practice question, a check of what they understood) goes here, never into your "
         "text. Deciding: something only the person can say and you cannot find out or reasonably choose; not to ask "
-        "whether to go on. All questions of one quiz go in one call."
+        "whether to go on. A password or key is asked for as a `secret`, a number as a `number`. All questions of one quiz go "
+        "in one call."
     )
     listed = (
         f"1 to {ask_user_mcp._MAX_QUESTIONS} questions. Leave `options` out where the person writes the answer. For a choice "
@@ -460,11 +468,24 @@ def _question_tool():
         "else on the card that gives the right answer away. For a decision, a description says what picking the option "
         "means, and the one you recommend comes first."
     )
+    kinds = {
+        "kind": {"type": "string", "enum": list(ask_user_mcp.KINDS),
+                 "description": "Leave it out for a choice (with `options`) or written words (without). number: a number, within "
+                                "`min` to `max` where given. confirm: yes or no. secret: a password or key; it reaches your "
+                                "commands in an environment variable and is not shown in the conversation; don't print it or "
+                                "read it back from a file."},
+        **{k: {"type": "number", "description": f"For number: {what}."}
+           for k, what in (("min", "the smallest answer"), ("max", "the largest answer"), ("step", "the step between answers"))},
+    }
+
+    def with_kinds(q):
+        items = {**(q.items or {}), "properties": {**(q.items or {}).get("properties", {}), **kinds}}
+        return dataclasses.replace(q, description=listed, items=items)
 
     class _AskTool(AskUserTool):
         def get_definition(self):
             own = super().get_definition()
-            params = [dataclasses.replace(q, description=listed) if q.name == "questions" else q for q in own.parameters]
+            params = [with_kinds(q) if q.name == "questions" else q for q in own.parameters]
             return dataclasses.replace(own, description=words, parameters=params)
 
         def get_prompt_hints(self, language: str = "en"):
@@ -528,10 +549,25 @@ def _iso_utc(ts: float) -> str:
 
 def _exec_env(environ: dict[str, str], withhold=()) -> dict[str, str]:
     """Scrubbed environment for `exec` via realtime_shell: no relay, minted, or secret vars, and of this runner's own
-    names only the ones a command has a use for. What is not listed is left out, so a name added later is too."""
+    names only the ones a command has a use for. What is not listed is left out, so a name added later is too. The person's
+    answer to a `secret` question is the exception to `withhold`: it was given for the commands, whose output hides it."""
     own = [n for n in environ if n.startswith(("HR_", "DEEPTUTOR_")) and not n.startswith(_EXEC_KEEPS)]
-    drop = [*_EXEC_WITHHOLD, *own, *(str(n) for n in (withhold or ()) if n)]
+    drop = [*_EXEC_WITHHOLD, *own, *(str(n) for n in (withhold or ()) if n and not str(n).startswith("HR_INPUT_"))]
     return realtime_shell.env_for(environ, drop)
+
+
+def _without(value: Any, hide: list[str]) -> Any:
+    """What is kept of a turn, with every value of `hide` replaced: a secret reaches a file a command wrote, and from there
+    the text of a later tool result."""
+    if isinstance(value, str):
+        for v in hide:
+            value = value.replace(v, realtime_shell.HIDDEN)
+        return value
+    if isinstance(value, list):
+        return [_without(v, hide) for v in value]
+    if isinstance(value, dict):
+        return {k: _without(v, hide) for k, v in value.items()}
+    return value
 
 
 _PAGE_CUT: contextvars.ContextVar[list[bool]] = contextvars.ContextVar("page_cut")
@@ -640,6 +676,7 @@ def _build_local_driver_tools(
     can_exec: bool,
     exec_env: dict[str, str],
     left,
+    hide: list[str] | tuple = (),
 ) -> tuple[dict[str, Any], list[str]]:
     """Build local driver-owned BaseTool instances (workspace files, exec, practice_review, skills)."""
     from deeptutor.core.tool_protocol import BaseTool, ToolDefinition, ToolParameter, ToolResult
@@ -833,6 +870,7 @@ def _build_local_driver_tools(
                             env=exec_env,
                             timeout_s=seconds,
                             stop=stop,
+                            hide=hide,
                         )
                     except asyncio.CancelledError:
                         stop.set()
@@ -1438,7 +1476,9 @@ async def _turn(job: dict, emit, client=None, started: float | None = None, post
                 "tools_unavailable": [{"name": "exec", "reason": why_no_shell}],
                 "text": f"exec is not available on this turn: {why_no_shell}",
             })
-        exec_env = _exec_env(os.environ, (shell_cfg or {}).get("withhold") or ()) if can_exec else {}
+        withheld = (shell_cfg or {}).get("withhold") or ()
+        exec_env = _exec_env(os.environ, withheld) if can_exec else {}
+        hide = realtime_shell.values_of(os.environ, withheld)
 
         # Skills (scripted skills only when `exec` is offered).
         skills, skills_unavailable = realtime_skills.read(cwd, job.get("skills"), scripts=can_exec)
@@ -1454,6 +1494,7 @@ async def _turn(job: dict, emit, client=None, started: float | None = None, post
             can_exec=can_exec,
             exec_env=exec_env,
             left=left,
+            hide=hide,
         )
 
         # Names already taken by enabled base tools, ask_user, or skill tools so MCP collisions
@@ -1836,8 +1877,8 @@ async def _turn(job: dict, emit, client=None, started: float | None = None, post
             cwd,
             sid,
             {
-                "messages": history,
-                "review_items": review_items,
+                "messages": _without(history, hide),
+                "review_items": _without(review_items, hide),
                 "checkpoint": None,
                 "pending_pause": next_pending,
             },
@@ -1882,7 +1923,8 @@ ANSWER_CARD = "[[answer:"
 QUIZ_LINE = (
     "When you ask the learner questions they should answer (a quiz, a practice question, a check of what they understood), "
     "ask them with ask_user, all of one quiz in one call, and don't write the questions in your text. Their answers come "
-    "back as the next message: grade each one, say why a wrong one is wrong, and go on teaching from there."
+    "back as the next message: grade each one, say why a wrong one is wrong, and go on teaching from there. The call ends "
+    "your turn: what they need to read or see first, an explanation or a diagram, goes into your text before it."
 )
 
 
