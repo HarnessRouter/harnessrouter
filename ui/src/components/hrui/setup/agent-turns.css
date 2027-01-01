@@ -56,6 +56,10 @@
 /* the thread's own box (#threadInner) is a flex item of the conversation: full width, not shrunk to its text */
 #hrui .uac-thread > .thread-inner { width: 100%; align-self: stretch; }
 
+/* a picture the answer shows where it belongs: as wide as it is, never wider than the answer; it opens the preview */
+#hrui .reply-pic { display: block; max-width: 100%; max-height: 480px; width: auto; height: auto; border-radius: 10px; }
+#hrui .reply-pic-open { display: inline-block; max-width: 100%; padding: 0; border: 0; background: none; font: inherit; color: inherit; text-align: left; cursor: pointer; }
+
 /* a turn's files: compact cards (the preview opens beside the conversation, never inline) */
 #hrui .pg-files { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr)); gap: 8px; align-self: stretch; }
 #hrui .pg-files .uic-filecard { padding: 8px 6px 8px 10px; gap: 8px; }

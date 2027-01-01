@@ -101,6 +101,15 @@ export default function SharePage() {
       if (href && isSandboxHref(href)) return <>{children}</>;
       return <a href={href} title={title}>{children}</a>;
     },
+    img: ({ src, alt }) => {
+      const from = typeof src === 'string' ? src : '';
+      const path = replyFilePath(from, made);
+      if (path === '' || !from || (!path && isSandboxHref(from))) return <>{alt}</>;
+      // a picture elsewhere is a link: drawn, it would tell that server who reads the page, and when
+      if (!path) return <a href={from} target="_blank" rel="noreferrer">{alt || from}</a>;
+      // eslint-disable-next-line @next/next/no-img-element -- the task's own file
+      return <img className="reply-pic" src={fileUrl(path)} alt={alt || ''} />;
+    },
   }), [made, fileUrl]);
 
   if (metaFailed && !meta) {

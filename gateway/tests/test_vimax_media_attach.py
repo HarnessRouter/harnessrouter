@@ -68,8 +68,9 @@ def _media_entries(hid: str) -> list:
     return [e for e in _stored(hid) if str(e.get("id") or "") == ENTRY_ID]
 
 
-def test_a_vimax_harness_is_made_with_the_media_server(client):
-    hid = _make(client)["id"]
+@pytest.mark.parametrize("base", ["vimax", "deeptutor"])
+def test_a_harness_whose_base_makes_pictures_is_made_with_the_media_server(client, base):
+    hid = _make(client, base)["id"]
     entries = _media_entries(hid)
     assert len(entries) == 1
     e = entries[0]
@@ -113,7 +114,7 @@ def test_a_harness_on_another_base_is_made_as_it_always_was(client, base):
 
 def test_only_a_base_that_says_so_in_the_catalog_gets_it():
     wants = sorted(b for b, row in app._BASE_CATALOG.items() if row.get("media"))
-    assert wants == ["vimax"]
+    assert wants == ["deeptutor", "vimax"]
 
 
 def test_with_no_address_an_agent_could_reach_the_harness_is_still_made_without_it(client, monkeypatch, capsys):
