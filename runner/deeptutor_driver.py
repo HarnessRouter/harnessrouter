@@ -553,9 +553,10 @@ class _LessonFirst:
     in order; the tool waits for what it decided."""
 
     LOOK_AT = 5000                                       # files: past that the question goes out as it is
+    WAIT_S = 2.0                                         # for the bridge, which reads the same call from the stream
 
     def __init__(self, cwd: pathlib.Path, since: float):
-        self._cwd, self._since, self._held = cwd, since, False
+        self._cwd, self._since, self._held, self._gone = cwd, since, False, False
         self._decided: dict[str, list[str]] = {}
 
     @staticmethod
@@ -581,7 +582,7 @@ class _LessonFirst:
     def decide(self, args: dict, said: str) -> list[str]:
         """The pictures to show first, or none: then the question goes out."""
         seen = urllib.parse.unquote(said + "\n" + str(args.get("read_first") or ""))
-        made = [] if self._held else self._made()
+        made = [] if self._held or self._gone else self._made()
         unseen = [] if any(pathlib.PurePosixPath(p).name in seen for p in made) else made
         self._held = self._held or bool(unseen)
         self._decided[self._key(args)] = unseen
@@ -589,11 +590,19 @@ class _LessonFirst:
 
     async def decided(self, args: dict) -> list[str]:
         key = self._key(args)
-        for _ in range(100):
-            if key in self._decided:
-                return self._decided.pop(key)
+        until = time.monotonic() + self.WAIT_S
+        while key not in self._decided and time.monotonic() < until:
             await asyncio.sleep(0.02)
-        return []
+        if key not in self._decided:
+            # the call read another way than the bridge read it: what it held is held, and its words were not said
+            key = next((k for k, unseen in self._decided.items() if unseen), key)
+        # nothing decided: the question goes out now, and a decision that comes later holds nothing, so its words are said
+        self._gone = key not in self._decided
+        return self._decided.pop(key, [])
+
+
+def _names(files: list[str], most: int = 12) -> str:
+    return ", ".join(files[:most]) + (f" and {len(files) - most} more" if len(files) > most else "")
 
 
 def _question_tool(lesson: _LessonFirst | None = None):
@@ -662,7 +671,7 @@ def _question_tool(lesson: _LessonFirst | None = None):
                 return ToolResult(content=f"Error: {why}.", success=False)
             if lesson and (unseen := await lesson.decided(kwargs)):
                 return ToolResult(success=False, content=(
-                    f"Not asked yet: the learner has not seen {', '.join(unseen)}, which you made in this turn, nor what you have to "
+                    f"Not asked yet: the learner has not seen {_names(unseen)}, which you made in this turn, nor what you have to "
                     "say about it. Call ask_user again with the lesson itself in read_first, each picture in its place as "
                     "![what it shows](its/path). If a file is not for the learner, ask again without it."))
             return ToolResult(content="[waiting for the person's answer]", metadata={"ask_user": payload}, pause_for_user=payload)

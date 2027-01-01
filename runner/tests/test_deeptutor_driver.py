@@ -1459,6 +1459,25 @@ def test_a_quiz_waits_until_the_pictures_made_for_the_lesson_are_shown(tmp_path)
     assert said == ["Read this."] and len(client.calls) == 1
 
 
+def test_a_question_never_goes_out_without_what_it_says_to_read_first(tmp_path, monkeypatch):
+    """Held and not said, or gone out and said: never gone out with its words left unsaid."""
+    monkeypatch.setattr(dd._LessonFirst, "WAIT_S", 0.05)
+    for n in range(14):
+        (tmp_path / f"frame{n:02}.png").write_bytes(b"x")
+    asked = {"read_first": "Read this.", "questions": [{"prompt": "Why?"}]}
+
+    late = dd._LessonFirst(tmp_path, 0)
+    assert asyncio.run(late.decided(asked)) == []                    # the tool stopped waiting: the question is out
+    assert late.decide(asked, "") == []                              # so the bridge says the words
+    other = dd._LessonFirst(tmp_path, 0)
+    held = other.decide(asked, "")
+    assert len(held) == 14
+    assert asyncio.run(other.decided({**asked, "read_first": "Read this. "})) == held      # read another way: held all the same
+    assert other.decide(asked, "") == []                             # once in a turn
+    assert dd._names(held) == ", ".join(f"frame{n:02}.png" for n in range(12)) + " and 2 more"
+    assert dd._names(held[:12]).endswith("frame11.png")
+
+
 @needs_deeptutor
 def test_more_questions_than_a_request_holds_is_said_and_no_card_goes_out_short(tmp_path):
     res, client = _asked(tmp_path, {"questions": [{"prompt": f"Question {n}?"} for n in range(9)]})
