@@ -37,7 +37,7 @@ def test_each_provider_names_it_by_its_own_id_and_no_other_carries_it(m):
 @pytest.mark.parametrize("m", NEW)
 def test_it_is_offered_where_its_sibling_is_and_just_before_it(m):
     more = {"goose"} if m == OPUS else set()      # goose offers no earlier Opus 5; this one passed there on three providers
-    assert _bases(m) == _bases(OLD[m]) | more and len(_bases(m)) == 32
+    assert _bases(m) == _bases(OLD[m]) | more and len(_bases(m)) == 33
     for b in _bases(m) - more:
         ms = gw._MODEL_CATALOG[b]["models"]
         assert ms.count(m) == 1 and ms.index(m) + 1 == ms.index(OLD[m]), b

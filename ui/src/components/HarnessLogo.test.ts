@@ -21,6 +21,17 @@ test('vimax has a mark, and the one a dark theme draws', () => {
   expect(css).toContain('#hrui:not([data-theme="light"]) img[src="/logos/vimax.svg"]{content:url(/logos/vimax-dark.svg)}');
 });
 
+// TradingAgents' mark has pale dots for a light surface and grey ones for a dark one, so it comes as a pair too.
+test('tradingagents has a mark, and the one a dark theme draws', () => {
+  expect(harnessLogoSrc('tradingagents')).toBe('/logos/tradingagents.svg');
+  const pub = path.join(__dirname, '..', '..', 'public', 'logos');
+  expect(fs.existsSync(path.join(pub, 'tradingagents.svg'))).toBe(true);
+  expect(fs.existsSync(path.join(pub, 'tradingagents-dark.svg'))).toBe(true);
+  const css = fs.readFileSync(path.join(__dirname, 'hrui', 'hrui.css'), 'utf8');
+  expect(css).toContain('#hrui[data-theme="dark"] img[src="/logos/tradingagents.svg"]{content:url(/logos/tradingagents-dark.svg)}');
+  expect(css).toContain('#hrui:not([data-theme="light"]) img[src="/logos/tradingagents.svg"]{content:url(/logos/tradingagents-dark.svg)}');
+});
+
 test('a base with no mark draws none', () => {
   expect(harnessLogoSrc('no-such-base')).toBe('');
 });

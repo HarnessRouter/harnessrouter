@@ -152,9 +152,13 @@ async function turn(read, signal) {
   if (job.dataBase) providers.tauric = tauricProvider(new TauricClient({ apiKey: "relay", baseUrl: job.dataBase }));
   const { data, compute, agents, unavailable, missingAgents, system: prompt } = nativeTools(providers, job.disabled);
   const missing = [];
-  if (unavailable.length) missing.push("Unavailable TradingAgents tools: " + unavailable.join(", "));
-  if (missingAgents.length) missing.push("Unavailable specialists: " + missingAgents.join(", "));
-  if (missing.length) send({ type: "notice", text: missing.join(". ") });
+  if (unavailable.length) missing.push("tools " + unavailable.join(", "));
+  if (missingAgents.length) missing.push("specialists " + missingAgents.join(", "));
+  // Once per conversation: a notice is shown above the answer, and every turn would repeat it.
+  if (missing.length && !job.history.length) {
+    const why = job.dataBase ? "Unavailable: " : "Unavailable without a TAURIC_API_KEY secret in the environment: ";
+    send({ type: "notice", text: why + missing.join("; ") + "." });
+  }
   const core = [...compute];
   if (!job.disabled.includes("evidence")) core.push(evidenceTool([...data, ...compute]));
   const rows = [];

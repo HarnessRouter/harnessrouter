@@ -59,7 +59,7 @@ def test_tokenrouter_holds_it_in_its_no_channel_set_as_it_holds_the_preview():
 def test_step_5_is_offered_exactly_where_the_preview_is_just_before_it():
     # 25 on 2026-12-01, + zcode and jiuwenswarm (0.44.0), + fx (2026-12-09), + vimax, whose own column passed both
     # (2026-12-08), + dassi (2026-12-28)
-    assert _bases(NEW) == _bases(PREVIEW) | {"dassi"} and len(_bases(NEW)) == 31      # the preview wasn't measured on dassi
+    assert _bases(NEW) == _bases(PREVIEW) | {"dassi", "tradingagents"} and len(_bases(NEW)) == 32      # the preview wasn't measured on those two
     for b in _bases(PREVIEW):
         ms = gw._MODEL_CATALOG[b]["models"]
         assert ms.count(NEW) == 1 and ms.index(NEW) + 1 == ms.index(PREVIEW), b

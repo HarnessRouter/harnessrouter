@@ -74,7 +74,7 @@ def test_only_tokenrouter_holds_them_and_its_note_says_why():
 def test_gemini_helium_is_offered_where_gemini_4_hydrogen_is():
     # ViMax offers only what its own column measured (only-reliable, 2026-10-12): it has hydrogen, and helium waits for a
     # ViMax run (docs/support-matrix-notes.md, "0.46.0: ViMax qualification")
-    assert _bases(HELIUM) == _bases(HYDROGEN) - {"vimax"} and len(_bases(HELIUM)) == 31
+    assert _bases(HELIUM) == _bases(HYDROGEN) - {"vimax"} and len(_bases(HELIUM)) == 32
     for b in _bases(HELIUM):
         assert gw._MODEL_CATALOG[b]["models"].count(HELIUM) == 1, b
 
@@ -82,7 +82,7 @@ def test_gemini_helium_is_offered_where_gemini_4_hydrogen_is():
 def test_muse_glimmer_1_5_is_offered_where_muse_glimmer_30b_is_listed_its_measured_answers_not_inherited():
     # muse-glimmer-30b is off dcode and jcode for its own measured answers there; another model does not inherit them
     assert _bases(GLIMMER) - _bases(GLIMMER_30B) == {"dcode", "jcode"}
-    assert _bases(GLIMMER_30B) <= _bases(GLIMMER) and len(_bases(GLIMMER)) == 30
+    assert _bases(GLIMMER_30B) <= _bases(GLIMMER) and len(_bases(GLIMMER)) == 31
     for b in ("dcode", "jcode"):
         assert GLIMMER_30B in gw._NOT_OFFERED[b] and GLIMMER not in gw._NOT_OFFERED[b]
     for b in _bases(GLIMMER):
