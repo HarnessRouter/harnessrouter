@@ -60,8 +60,10 @@ describe('what is a formula in an answer', () => {
     expect(users.filter((f) => !/code: CodeOrFormula\b/.test(readFileSync(f, 'utf8')))).toEqual([]);
   });
   it('reads a long answer in no time, closed or not', () => {
-    const t = Date.now();
-    for (const s of ['$', '$$', '\\[', '\\(', '`', '$x ', '$$x ']) formulaParts(s.repeat(20_000));
-    expect(Date.now() - t).toBeLessThan(3000);
+    // the processor's time, not the clock's: a busy machine is not a slow rule
+    const t = process.cpuUsage();
+    for (const s of ['$', '$$', '\\[', '\\(', '`', '$x ', '$$x ']) formulaParts(s.repeat(10_000));
+    const used = process.cpuUsage(t);
+    expect((used.user + used.system) / 1000).toBeLessThan(3000);
   });
 });

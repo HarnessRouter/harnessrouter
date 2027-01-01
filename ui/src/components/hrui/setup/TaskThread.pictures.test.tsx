@@ -22,8 +22,8 @@ beforeEach(() => {
   el = document.createElement('div'); document.body.appendChild(el); root = createRoot(el);
 });
 afterEach(() => { act(() => root.unmount()); el.remove(); });
-const draw = (produced?: string[]) => act(async () => {
-  root.render(<Md text="![The orbit](orbit.svg)" sid="hsess_1" harnessId="chrn_1" produced={produced} onOpen={() => undefined} />);
+const draw = (produced?: string[], file = 'orbit.svg') => act(async () => {
+  root.render(<Md text={`![The orbit](${file})`} sid="hsess_1" harnessId="chrn_1" produced={produced} onOpen={() => undefined} />);
 });
 
 test('the same picture is kept over new lists of files, and read once', async () => {
@@ -42,4 +42,12 @@ test('a picture named before it was written is read again once the list has it',
   expect(el.querySelector('img')).toBeNull();
   await draw(['orbit.svg']);
   expect(el.querySelector('img')).not.toBeNull();
+});
+
+test('another file in its place never leaves the old picture there', async () => {
+  await draw(['orbit.svg']);
+  expect(el.querySelector('img')).not.toBeNull();
+  read.mockRejectedValue(new Error('404'));
+  await draw(['orbit.svg', 'later.svg'], 'later.svg');
+  expect(el.querySelector('img')).toBeNull();
 });
