@@ -913,6 +913,56 @@ def test_deeptutor_warnings_reach_user_as_system_notice():
     )
 
 
+def _text_of(events):
+    """The turn's words as a client joins them."""
+    return "".join(b["text"] for ev in events if ev.get("type") == "assistant"
+                   for b in ev["message"]["content"] if b.get("type") == "text")
+
+
+@needs_deeptutor
+@pytest.mark.parametrize("first, second, joined", [
+    ("That is the cause.", "Now a check.", "That is the cause.\n\nNow a check."),
+    ("That is the cause.\n", "Now a check.", "That is the cause.\n\nNow a check."),
+    ("That is the cause.\n\n", "Now a check.", "That is the cause.\n\nNow a check."),
+    ("That is the cause.", "\n\nNow a check.", "That is the cause.\n\nNow a check."),
+    ("", "Now a check.", "Now a check."),
+])
+def test_text_after_a_tool_starts_a_new_paragraph(first, second, joined):
+    from deeptutor.runtime.stream_bus import StreamBus
+
+    async def _run_bridge():
+        events = []
+        stream = StreamBus()
+        consumer = asyncio.create_task(dd._StreamBridge(events.append, ask_enabled=False).consume(stream))
+        await stream.content(first, source="chat", stage="responding")
+        await stream.tool_call("read_file", {"path": "a.md"}, source="chat", stage="responding", metadata={"tool_call_id": "c1"})
+        await stream.tool_result("read_file", "words", source="chat", stage="responding", metadata={"tool_call_id": "c1"})
+        await stream.content(second, source="chat", stage="responding")
+        await stream.close()
+        await consumer
+        return events
+
+    assert _text_of(asyncio.run(_run_bridge())) == joined
+
+
+@needs_deeptutor
+def test_a_notice_in_the_middle_of_a_sentence_does_not_break_it():
+    from deeptutor.runtime.stream_bus import StreamBus
+
+    async def _run_bridge():
+        events = []
+        stream = StreamBus()
+        consumer = asyncio.create_task(dd._StreamBridge(events.append, ask_enabled=False).consume(stream))
+        await stream.content("The Earth's axis is ", source="chat", stage="responding")
+        await stream.progress("Compacted.", source="chat", stage="responding", metadata={"trace_kind": "warning"})
+        await stream.content("tilted.", source="chat", stage="responding")
+        await stream.close()
+        await consumer
+        return events
+
+    assert _text_of(asyncio.run(_run_bridge())) == "The Earth's axis is tilted."
+
+
 @needs_deeptutor
 def test_timer_and_sigterm_registered_before_mcp_start_and_timeout_aborts_hanging_mcp(tmp_path):
     import signal
