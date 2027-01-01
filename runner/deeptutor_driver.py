@@ -44,6 +44,7 @@ import contextlib
 import contextvars
 import dataclasses
 from datetime import datetime, timezone
+import http.client
 import importlib.util
 import json
 import logging
@@ -194,11 +195,15 @@ def _fetch_made(server: dict[str, Any], med: str) -> bytes:
     req = urllib.request.Request(f"{server['url']}/files/{med}", headers=server["headers"])
     try:
         with urllib.request.build_opener(_NoRedirect).open(req, timeout=120) as answer:
-            data = answer.read(_MEDIA_MAX + 1)
+            data, size = answer.read(_MEDIA_MAX + 1), str(answer.headers.get("content-length") or "")
     except urllib.error.HTTPError as exc:
         raise RuntimeError(f"it could not be fetched (HTTP {exc.code})") from None
+    except http.client.HTTPException:
+        raise RuntimeError("the connection broke while it was fetched") from None
     if len(data) > _MEDIA_MAX:
         raise RuntimeError(f"it is larger than {_MEDIA_MAX // (1024 * 1024)} MB")
+    if size.isdigit() and len(data) < int(size):            # read() gives what came, without a word, when the sender stops early
+        raise RuntimeError("the connection broke while it was fetched")
     if not data:
         raise RuntimeError("it came back empty")
     return data

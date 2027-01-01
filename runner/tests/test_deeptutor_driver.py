@@ -1685,3 +1685,40 @@ def test_the_turns_credential_never_follows_a_redirect(monkeypatch):
         server.shutdown()
         server.server_close()
     assert [p for p, _ in seen] == ["/m/files/med_a", "/m/files/med_b", "/m/files/med_b"]
+
+
+@pytest.mark.parametrize("how", ["its size was said", "in chunks"])
+def test_a_connection_that_breaks_while_a_picture_is_fetched_loses_the_picture_and_not_the_answer(monkeypatch, tmp_path, how):
+    import http.server
+    import threading
+
+    class Server(http.server.BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("connection", "close")
+            if how == "in chunks":
+                self.send_header("transfer-encoding", "chunked")
+                self.end_headers()
+                self.wfile.write(b"%x\r\n" % (len(PNG) * 2) + PNG)
+            else:
+                self.send_header("content-length", str(len(PNG) * 2))
+                self.end_headers()
+                self.wfile.write(PNG)
+
+        def log_message(self, *_a):
+            pass
+
+    monkeypatch.setenv("no_proxy", "127.0.0.1")
+    server = http.server.HTTPServer(("127.0.0.1", 0), Server)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    at = {"url": f"http://127.0.0.1:{server.server_port}/m", "headers": {}}
+    row = {"job_id": "j", "status": "succeeded", "media_id": "med_00000000000000aa"}
+    try:
+        out = json.loads(dd._MediaFiles(tmp_path, lambda med: dd._fetch_made(at, med)).answer(json.dumps(row)))
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert out["job_id"] == "j" and "saved_as" not in out and "the connection broke" in out["not_saved"]
+    assert not (tmp_path / "pictures").exists()
