@@ -411,7 +411,9 @@ export function InputRequestCard({ request, disabled, onAnswer, entered, refused
 
   // Next on any question but the last; on the last, Submit (an arrow under a box of words)
   const words = kind === 'free_text' || kind === 'secret' || kind === 'number';
-  const head = form ? request.title || request.prompt : request.title;
+  // a form sent without a title or words of its own carries its questions in a row as its prompt: they stand below anyway
+  const inARow = qs.map((x) => x.prompt.split('\n', 1)[0].trim()).join('; ');
+  const head = form ? request.title || (request.prompt === inARow ? '' : request.prompt) : request.title;
   return (
     <div className="input-request">
       <p className="ir-chip" role="status"><i aria-hidden="true" />Asking a question</p>

@@ -144,6 +144,16 @@ describe('the question a task ended on', () => {
 });
 
 describe('a form', () => {
+  it('without a title does not say its questions twice, and keeps words of its own', () => {
+    const questions = [{ id: 'q1', kind: 'free_text', prompt: 'Why is it summer?' }, { id: 'q2', kind: 'free_text', prompt: 'And winter?' }];
+    const form = (prompt: string) => ({ ...FORM, title: undefined, prompt, questions }) as typeof FORM;
+    const { rerender } = render(<InputRequestCard request={form('Why is it summer?; And winter?')} onAnswer={jest.fn()} />);
+    expect(document.querySelector('.ir-title')).toBeNull();
+    expect(prompt()).toBe('Why is it summer?');
+    rerender(<InputRequestCard request={form('Two short ones')} onAnswer={jest.fn()} />);
+    expect(document.querySelector('.ir-title')?.textContent).toBe('Two short ones');
+  });
+
   it('moves on at a single choice, and sends every answer once, after the last, skipped ones as null', () => {
     const on = jest.fn();
     render(<InputRequestCard request={FORM} onAnswer={on} />);
