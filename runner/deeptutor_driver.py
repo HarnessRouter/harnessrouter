@@ -472,7 +472,8 @@ def _question_tool():
         "kind": {"type": "string", "enum": list(ask_user_mcp.KINDS),
                  "description": "Leave it out for a choice (with `options`) or written words (without). number: a number, within "
                                 "`min` to `max` where given. confirm: yes or no. secret: a password or key; it reaches your "
-                                "commands in an environment variable and never enters the conversation."},
+                                "commands in an environment variable and is not shown in the conversation; don't print it or "
+                                "read it back from a file."},
         **{k: {"type": "number", "description": f"For number: {what}."}
            for k, what in (("min", "the smallest answer"), ("max", "the largest answer"), ("step", "the step between answers"))},
     }

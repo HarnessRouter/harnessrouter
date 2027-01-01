@@ -7,12 +7,14 @@ an in-memory fake OpenAI client (zero network, zero API keys).
 """
 from __future__ import annotations
 
+import ast
 import asyncio
 import importlib.util
 import json
 import os
 import pathlib
 import sys
+import threading
 import time
 from types import SimpleNamespace
 
@@ -1329,10 +1331,27 @@ def test_the_tool_offers_every_kind_and_a_secret_is_asked_as_one(tmp_path):
     assert fields["kind"]["enum"] == list(ask_user_mcp.KINDS) and {"min", "max", "step", "options", "multi_select"} <= set(fields)
 
 
+def _runners_own_record():
+    """server.py's own functions that give a turn out, taken from its source: this venv has DeepTutor and no web server."""
+    names = {"_turn_secrets", "_redact_answer", "_turn_answer"}
+    tree = ast.parse((RUNNER_DIR / "server.py").read_text(encoding="utf-8"))
+    used, kept = set(names), []
+    for node in reversed(tree.body):
+        own = {node.name} if isinstance(node, ast.FunctionDef) else \
+            {t.id for t in ast.walk(node) if isinstance(t, ast.Name) and isinstance(t.ctx, ast.Store)} if isinstance(node, (ast.Assign, ast.AnnAssign)) else set()
+        if own & used and (own & names or not isinstance(node, ast.FunctionDef)):
+            kept.insert(0, node)
+            used |= {n.id for n in ast.walk(node) if isinstance(n, ast.Name)}
+    space = {"json": json, "os": os, "time": time, "threading": threading}
+    exec(compile(ast.Module(body=kept, type_ignores=[]), "server.py", "exec"), space)
+    return SimpleNamespace(**{n: space[n] for n in names})
+
+
 @needs_deeptutor
 def test_a_secret_answer_serves_the_turns_commands_and_is_kept_nowhere(tmp_path, monkeypatch):
     """The gateway names the variable and says so in the message. A command uses the value; what it prints hides it, the
     kept conversation holds only the name, also when a file it wrote is read back, and the next turn has it no more."""
+    server = _runners_own_record()
     secret, name = "made-up-4f1c", "HR_INPUT_INREQ_1"
     use = {"language": "shell", "code": f'printf %s "${name}" > got.txt; printf "v=%s" "${name}"; [ -n "${name}" ] && echo " set"'}
     job = {"prompt": f"Answer to your question: a secret, in the environment variable {name}.",
@@ -1340,18 +1359,24 @@ def test_a_secret_answer_serves_the_turns_commands_and_is_kept_nowhere(tmp_path,
 
     def turn():
         client = _FakeOpenAIClient([{"tool_calls": [{"id": "c1", "name": "exec", "arguments": use}]},
-                                    {"tool_calls": [{"id": "c2", "name": "read_file", "arguments": {"path": "got.txt"}}]}, {"text": "Done."}])
+                                    {"tool_calls": [{"id": "c2", "name": "read_file", "arguments": {"path": "got.txt"}}]}, {"text": f"Done: {secret}"}])
         events = []
         res = asyncio.run(dd._run(job, events.append, client=client))
         assert res["subtype"] == "success"
         job["resume_session_id"] = res["session_id"]
-        said = {part["tool_use_id"]: str(part["content"]) for ev in events if ev.get("type") == "user" for part in ev["message"]["content"]}
+        # what leaves the runner: its own record of the turn, given out the way GET /turn/{id} gives it
+        rec = {"events": events, "status": "completed", "done": True, "result": res["result"], "backend": "deeptutor", "model": "gpt-4o",
+               "started": time.time(), "secrets": server._turn_secrets(dict(os.environ), [name])}
+        out = server._turn_answer("turn_1", rec, 0, False)
+        said = {part["tool_use_id"]: str(part["content"]) for ev in out["events"] if ev.get("type") == "user" for part in ev["message"]["content"]}
+        assert secret not in json.dumps(out)
         return said, dd.state_path(tmp_path, res["session_id"]).read_text(encoding="utf-8")
 
     monkeypatch.setenv(name, secret)
     said, kept = turn()
     assert (tmp_path / "got.txt").read_text() == secret
     assert f"v={realtime_shell.HIDDEN} set" in said["c1"] and secret not in said["c1"]
+    assert "[redacted]" in said["c2"]      # read_file gave the model the file as it is; the record goes out without the value
     assert secret not in kept and name in kept
     monkeypatch.delenv(name)
     said, kept = turn()
