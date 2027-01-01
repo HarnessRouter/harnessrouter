@@ -26776,6 +26776,9 @@ _BASE_CATALOG: dict[str, dict] = {
         "system_prompt": ("You are DeepTutor, an interactive tutoring and study agent. Explain concepts "
                           "clearly, produce study notes and practice quizzes in workspace files when asked, "
                           "grade answers with constructive feedback, and track learner progress across turns."),
+        # A lesson shows pictures: a new harness has the media server (_base_media_attach), and its driver saves what that
+        # makes as files of the task. A picture is paid on the person's own connection, within the session's media limit.
+        "media": True,
         # Exact tool ids offered by runner/deeptutor_driver.py (pinned to deeptutor_backend.ALL_DEEPTUTOR_TOOLS).
         # `cron` is unconditionally withheld; `ask_user`, `load_skill`, `read_skill_resource`, and MCP tools
         # are runtime-managed.
