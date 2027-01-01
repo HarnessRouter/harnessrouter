@@ -307,7 +307,8 @@ def test_the_sweep_drops_a_hold_past_its_days_and_marks_it_undelivered(w, monkey
     ("## Fix `__init__` in `app.py`", "*Fix `__init__` in `app.py`*"),
     ("## `**not bold**` and **bold**", "*`**not bold**` and bold*"),
     ("## **`__init__`**", "*`__init__`*"),
-    ("## Use ```__a__``` now", "*Use ```__a__``` now*")])
+    ("## Use ```__a__``` now", "*Use ```__a__``` now*"),
+    ("# Learn C#", "*Learn C#*"), ("## **F#** or C# ##", "*F# or C#*"), ("## ##", "")])
 def test_markdown_becomes_whatsapp_formatting(md, out):
     assert wo.to_whatsapp(md) == out
 
