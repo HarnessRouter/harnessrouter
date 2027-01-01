@@ -10,9 +10,11 @@ import { useEffect, useMemo, useState } from 'react';
 import { useParams } from 'next/navigation';
 import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import { CodeOrFormula } from '@/components/formula/Formula';
 import { FileTypeIcon } from '@/components/FileTypeIcon';
 import { keepSandbox } from '@/components/hrui/setup/TaskThread';
 import { minutesAndSeconds } from '@/lib/duration';
+import { withFormulas } from '@/lib/formulas';
 import { isSandboxHref, pathSegments, replyFilePath } from '@/lib/reply-links';
 
 interface ShareMeta { session_id?: string; title?: string; status?: string; model?: string;
@@ -153,7 +155,7 @@ export default function SharePage() {
               {t.user && <div className="share-user"><div className="share-user-bubble">{t.user}</div></div>}
               {t.assistant && (
                 <div className="share-asst">
-                  <ReactMarkdown remarkPlugins={[remarkGfm]} urlTransform={keepSandbox} components={replyParts}>{t.assistant}</ReactMarkdown>
+                  <ReactMarkdown remarkPlugins={[remarkGfm]} urlTransform={keepSandbox} components={replyParts}>{withFormulas(t.assistant)}</ReactMarkdown>
                 </div>
               )}
             </div>

@@ -1,0 +1,6 @@
+/* A wide formula scrolls in its own line; the page around it never does. */
+.formula-block { display: block; max-width: 100%; margin: 12px 0; padding: 2px 0; overflow-x: auto; overflow-y: hidden; }
+.formula-block .katex-display { margin: 0; }
+.formula-block .katex { font-size: 1.15em; }
+.formula .katex { font-size: 1.08em; }
+.formula-source { overflow-wrap: anywhere; }
