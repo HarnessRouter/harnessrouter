@@ -416,6 +416,71 @@ def test_a_kit_harness_from_before_the_package_gets_it_on_the_next_launch(api, t
     assert any("revised" in (f.get("content") or "") for f in files)
 
 
+@pytest.mark.parametrize("on", [False, True])
+def test_a_relaunch_leaves_the_kits_package_as_on_or_off_as_it_was(api, tmp_path, monkeypatch, on):
+    """Launch brings the kit's current package, and no one asked it to switch the package on: a new
+    version, changed files and a new name each keep the switch the person set."""
+    kid = f"demo-kit-switch-{on}"
+    plug = tmp_path / kid / "plugin"
+    skill = plug / "skills" / "demo-skill" / "SKILL.md"
+    skill.parent.mkdir(parents=True)
+    skill.write_text("---\nname: demo-skill\ndescription: fixture\n---\n")
+
+    def ship(name, version):
+        (plug / "plugin.json").write_text(json.dumps({"$schema": MANIFEST_SCHEMA, "name": name, "version": version,
+                                                       "description": "A kit."}))
+    kit = {"id": kid, "title": "Switch", "app": {"route": "/kits/switch"},
+           "harness": {"name": "Switch", "plugin": "plugin", "replaces_packages": ["kit-before"],
+                       "recommended": [{"base": "claude-code", "model": "claude-opus-5"}]}}
+    monkeypatch.setattr(app, "_KITS_DIR", str(tmp_path))
+    monkeypatch.setattr(app, "_kits", lambda: {kid: kit})
+
+    def launch():
+        r = api.post(f"/v1/kits/{kid}/launch", json={})
+        assert r.status_code == 200, r.text
+        return r.json()["harness"]
+
+    def packages(h):
+        return [(p["name"], p["manifest"]["version"], p["enabled"]) for p in h["plugins"]]
+    ship("kit-before", "1.0.0")
+    h = launch()
+    assert packages(h) == [("kit-before", "1.0.0", True)], "a first launch installs it switched on"
+    r = api.put(f"/v1/harnesses/{h['id']}", json={"name": h["name"], "base": h["base"], "plugins": [
+        {"name": "kit-before", "blob": h["plugins"][0]["blob"], "enabled": on}]})
+    assert r.status_code == 200, r.text
+    ship("kit-before", "1.1.0")
+    newer = launch()
+    assert packages(newer) == [("kit-before", "1.1.0", on)]
+    skill.write_text("---\nname: demo-skill\ndescription: fixture, revised\n---\n")
+    revised = launch()
+    assert packages(revised) == [("kit-before", "1.1.0", on)]
+    assert revised["plugins"][0]["blob"] != newer["plugins"][0]["blob"], "the changed files are installed"
+    ship("kit-now", "1.1.0")
+    assert packages(launch()) == [("kit-now", "1.1.0", on)]
+
+
+def test_a_switched_off_kit_package_does_not_refuse_the_launch_over_a_skill_of_the_persons_own(api, tmp_path, monkeypatch):
+    kid = "demo-kit-clash"
+    plug = tmp_path / kid / "plugin"
+    (plug / "skills" / "demo-skill").mkdir(parents=True)
+    (plug / "skills" / "demo-skill" / "SKILL.md").write_text("---\nname: demo-skill\ndescription: fixture\n---\n")
+    manifest = {"$schema": MANIFEST_SCHEMA, "name": "kit-clash", "version": "1.0.0", "description": "A kit."}
+    (plug / "plugin.json").write_text(json.dumps(manifest))
+    monkeypatch.setattr(app, "_KITS_DIR", str(tmp_path))
+    monkeypatch.setattr(app, "_kits", lambda: {kid: {
+        "id": kid, "title": "Clash", "app": {"route": "/kits/clash"},
+        "harness": {"name": "Clash", "plugin": "plugin", "recommended": [{"base": "claude-code", "model": "claude-opus-5"}]}}})
+    h = api.post(f"/v1/kits/{kid}/launch", json={}).json()["harness"]
+    r = api.put(f"/v1/harnesses/{h['id']}", json={"name": h["name"], "base": h["base"], "plugins": [
+        {"name": "kit-clash", "blob": h["plugins"][0]["blob"], "enabled": False},
+        {"files": _package(manifest={**MANIFEST, "name": "my-own"})}]})
+    assert r.status_code == 200, r.text
+    (plug / "plugin.json").write_text(json.dumps({**manifest, "version": "1.1.0"}))
+    r = api.post(f"/v1/kits/{kid}/launch", json={})
+    assert r.status_code == 200, r.text
+    assert {p["name"]: p["enabled"] for p in r.json()["harness"]["plugins"]} == {"kit-clash": False, "my-own": True}
+
+
 def test_a_kit_can_move_to_a_harness_you_already_have(api, tmp_path, monkeypatch):
     """A package migrated to another Harness takes the kit with it: launch with `harness` binds the
     kit to that Harness, installs the kit's package there, and the previous kit Harness keeps its
