@@ -78,8 +78,8 @@ PROVIDERS = ("anthropic", "bedrock", "openai", "azure-foundry", "openrouter", "t
 # counts are one higher again (muse-ember-1.0 is not among vimax's).
 NOT_ON_VIMAX = {"mimo-v2.6-pro",                      # one run, its follow-up off the question: left out
                 "seed-2.0-lite", "seed-2.0-mini"}    # not among the candidates of its column
-BASES = {"gemini-4-neon": 32, "gemini-4-hydrogen": 32, "gemini-4-carbon": 32, "gpt-6.1-terra": 8,
-         "muse-ember-1.0": 29, "ling-3.2-flash": 2}   # every other new id: 31, or 30 where vimax does not offer it
+BASES = {"gemini-4-neon": 33, "gemini-4-hydrogen": 33, "gemini-4-carbon": 33, "gpt-6.1-terra": 8,
+         "muse-ember-1.0": 30, "ling-3.2-flash": 2}   # every other new id: 32, or 31 where vimax does not offer it
 
 # The release-day list prices as each vendor's own page gave them, per 1M tokens: (what the vendor says
 # of the model, the price, the page). There is no price table in this tree (billing reads the engine's);
@@ -158,6 +158,7 @@ DEFAULTS = {
     "vibe": "claude-sonnet-5.5", "docker-agent": "claude-sonnet-5.5", "fast-agent": "claude-sonnet-5.5", "dcode": "gpt-6.1-sol",
     "systemone": "jev-latest", "qoder": "ultimate",
     "realtime": "gpt-realtime-2.1",  # the Realtime base (voice calls), its own speech model
+    "tradingagents": "claude-sonnet-5.5",
     "vimax": "gpt-5.5",  # ViMax, still qualifying: ViMax's own default, one of the 68 its column passed
     "dassi": "claude-sonnet-5.5",      # opt-in (2026-12-28), on the chat bases' shared default
     "deeptutor": "claude-sonnet-5.5",  # opt-in, on the chat bases' shared default
@@ -209,12 +210,12 @@ def test_each_is_offered_where_its_sibling_reaches_and_nowhere_else():
         if m in NOT_ON_VIMAX:
             reach -= {"vimax"}       # vimax offers what its own column passed, not a sibling's reach
         off = {b for b, gone in gw._NOT_OFFERED.items() if m in gone}
-        expected_off = {"dassi"} if m == "step-5-preview" else {"deeptutor"} if m == "grok-4.7" else set()
+        expected_off = {"dassi", "tradingagents"} if m == "step-5-preview" else {"deeptutor", "tradingagents"} if m == "grok-4.7" else set()
         assert off == expected_off, m
         assert _bases(m) == reach - off, (m, sorted(_bases(m) ^ reach))
         # the default reach: 26 bases on 2026-11-29, then zcode and jiuwenswarm (0.44.0) and
         # fx (2026-12-09), each taking kimi's list, vimax where its own column passed the id, and dassi (2026-12-28)
-        assert len(_bases(m)) == BASES.get(m, 30 if m in NOT_ON_VIMAX else 31) - len(off), (m, len(_bases(m)))
+        assert len(_bases(m)) == BASES.get(m, 31 if m in NOT_ON_VIMAX else 32) - len(off), (m, len(_bases(m)))
     # the vendor-locked and still-qualifying bases are left alone
     for base in ("claude", "systemone", "qoder"):
         assert not (set(NEW) & set(gw._MODEL_CATALOG[base]["models"])), base

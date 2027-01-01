@@ -82,8 +82,9 @@ def folder_of(name: str) -> str:
 
 def folder_line(folder: str) -> str:
     """What load_skill says of where a skill is, on a call that runs commands (the typed turn's words)."""
-    return (f"\n\nThis skill's files are in the folder `{folder}` of the workspace. Run its scripts with "
-            f"`run_command`, from that folder: `cd {folder} && ...`.")
+    return (f"\n\nThis skill's files are in the folder `{folder}` of the workspace. "
+            "Use `run_command` and follow the skill's working directory instructions. "
+            "For workspace outputs, run the script by its workspace-relative path without changing directory.")
 
 
 def _files_of(sk: dict) -> list[dict]:

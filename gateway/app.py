@@ -17,6 +17,7 @@ from __future__ import annotations
 import ast
 import asyncio
 import hmac
+import io
 import logging
 import itertools
 import json
@@ -54,8 +55,9 @@ from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from starlette.background import BackgroundTask
-from pydantic import AliasChoices, BaseModel, ConfigDict, Field, model_validator
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, ValidationError, model_validator
 from pydantic_core import PydanticCustomError
+from starlette.datastructures import Headers
 
 import backing               # pluggable graph/blob/secret stores (vg | local)
 import body_ceiling          # a request body read whole, held to its door's most as it arrives
@@ -65,9 +67,14 @@ import plugs_plane           # the plugs surface: the vendor tools behind the ho
 import realtime_plane        # voice calls on a harness: the provider's session mint, the tool bridge and the meter
 import call_skills           # a Realtime setup's skills in a voice call: the list, load_skill and what is left out
 import call_shell            # run_command in a voice call: one shell command in the sandbox of the call's task
-from mcp_control import MCPRegistry
-from mcp_dispatch import dispatch as dispatch_public_mcp
+import mcp_skills
+import memory_control
+import memory_control_local
+from mcp_control import MCPRegistry, text_result
+from mcp_dispatch import InvalidParams as McpInvalidParams, dispatch as dispatch_public_mcp
+import mcp_secret_control    # the control plane's MCP secret tools (#917), on the routes below
 import mcp_harnesses         # the public MCP endpoint's harness tools
+import mcp_tasks             # its task, session and file tools (#916), on the routes below
 from public_artifacts import public_artifact_headers
 import browser_plane         # the browser surface: a cloud browser over CDP behind the browser plug
 import sql_plane             # the read-only SQL data plane (gate, row cap, introspection)
@@ -544,6 +551,7 @@ app = FastAPI(title="harness-gateway", docs_url=None, redoc_url=None, openapi_ur
 # Public MCP control-plane registry. Business modules register static definitions at startup;
 # request identity and workspace authorization stay on the current Request.
 _PUBLIC_MCP = MCPRegistry()
+mcp_skills.register(_PUBLIC_MCP, mcp_skills.SkillIndex.from_directory(mcp_skills.BUILTIN_ROOT))
 
 
 def _origin_from_url(value: str) -> str | None:
@@ -557,7 +565,7 @@ def _origin_from_url(value: str) -> str | None:
         port = parsed.port
     except ValueError:
         return None
-    if (parsed.scheme not in ("http", "https") or not parsed.netloc or parsed.username or parsed.password
+    if (parsed.scheme not in ("http", "https") or not parsed.hostname or parsed.username or parsed.password
             or parsed.path or parsed.query or parsed.fragment):
         return None
     return f"{parsed.scheme.lower()}://{parsed.hostname.lower()}" + (f":{port}" if port else "")
@@ -1841,6 +1849,10 @@ _INTEGRATION_WIRING: dict[tuple[str, str], str] = {
     ("openrouter", "dassi"): "openai-api",     ("custom", "dassi"): "openai-api",
     ("tokenrouter", "dassi"): "tokenrouter",   ("vercel", "dassi"): "tokenrouter",
     ("llmtr", "dassi"): "tokenrouter",         ("harnessrouter", "dassi"): "tokenrouter",
+    ("openai", "tradingagents"): "openai",
+    ("openrouter", "tradingagents"): "openai-api",
+    ("vercel", "tradingagents"): "tokenrouter",
+    ("custom", "tradingagents"): "openai-api",
     ("anthropic", "vimax"): "anthropic",
     ("openai", "vimax"): "openai",
     ("azure-foundry", "vimax"): "azure",
@@ -6900,7 +6912,7 @@ UHP_CONFORMANCE_CLASS = "full"
 _INPUT_REQUEST_BASES = {
     "agentzero", "aider", "cheetahclaws", "claude", "cline", "codex", "dcode", "deeptutor", "docker-agent", "dsh", "fast-agent",
     "fx", "gemini", "goose", "grok", "hermes", "jcode", "kilo", "kimi", "mimo", "minimax", "nanobot", "omp",
-    "opencode", "openhands", "opensquilla", "pi", "realtime", "vibe", "vimax", "zcode", "zeroclaw"}
+    "opencode", "openhands", "opensquilla", "pi", "realtime", "tradingagents", "vibe", "vimax", "zcode", "zeroclaw"}
 _CANNOT_ASK = {"qoder", "systemone", "jiuwenswarm", "qwen", "dassi"}
 # How long a question's claim record lives (control_store.resp_set_pending_input): a question
 # stands until it is answered, voided by another turn, or expires by its own `expires_at`; a
@@ -8153,7 +8165,7 @@ _CUSTOM_FORMAT_BACKENDS = {
                # it, and the other two stay off these sets until a turn has run on one.
                "fx",
                # vimax: its client is the OpenAI SDK's chat.completions on a base address, and nothing else
-               "vimax",
+               "vimax", "tradingagents",
                # dassi: the extension speaks chat completions only
                "dassi",
                # deeptutor: DeepTutor's OpenAI client calls chat.completions through the loopback relay
@@ -12108,7 +12120,8 @@ _MODEL_CATALOG["mimo"] = {"default": "gpt-6.1-sol", "models": list(_MODEL_CATALO
 # person configured. Sonnet also reaches more of these bases' channels: TokenRouter refuses
 # gpt-6.2-sol with function tools on chat completions (_CHANNEL_REFUSES below) and serves Sonnet.
 for _b in ("jcode", "opensquilla", "nanobot", "zeroclaw",
-           "vibe", "docker-agent", "fast-agent", "dcode", "zcode", "jiuwenswarm", "fx", "dassi", "deeptutor"):
+           "vibe", "docker-agent", "fast-agent", "dcode", "zcode", "jiuwenswarm", "fx", "dassi", "deeptutor",
+           "tradingagents"):
     # _CHAT_BASE_DEFAULT, but dcode, which drives the Responses API (see _GPT_6_1_DEFAULT below)
     _MODEL_CATALOG[_b] = {"default": "gpt-6.1-sol" if _b == "dcode" else _CHAT_BASE_DEFAULT,
                           "models": list(_MODEL_CATALOG["kimi"]["models"])}
@@ -12161,6 +12174,7 @@ _MODEL_CATALOG["vimax"] = {"default": "gpt-5.5", "models": [   # ViMax's own def
 # scenarios per model, CLI 0.18.3): gpt-5.4, claude-sonnet-5.5 and claude-sonnet-5, each asked for
 # and each served as itself. The Messages wire it also speaks (an Anthropic CONNECTION, not an
 # Anthropic model id) is the Anthropic provider's column.
+
 # Bases still qualifying their wider catalog. Each offers only the models measured on it so far, and
 # its default was chosen for that start rather than measured across every provider column, so the
 # catalog-wide rules for a measured base (gpt-6.1-sol leads the measured gpt-6 family wherever it is offered,
@@ -12445,6 +12459,12 @@ _NOT_OFFERED: dict[str, frozenset[str]] = {
     # requests (such as repeating a short code) even in plain wording; llama-3.3-70b sometimes
     # wrote its tool call as prose. nemotron-3.5-lightning passed 3 of 3 in plain wording and stays.
     "deeptutor": frozenset({"grok-4.7", "grok-4.6", "llama-3.3-70b"}),
+    # tradingagents (85 models through OpenRouter, five scenarios each): these four answered every turn,
+    # but not as asked: grok-4.7 and grok-4.6 on the first, switch and recycle turns, llama-3.3-70b on the
+    # tool and file turns, nemotron-3.5-lightning on the tool turn and without the file. The second line
+    # is not on OpenRouter and has not been run on this base.
+    "tradingagents": frozenset({"grok-4.7", "grok-4.6", "llama-3.3-70b", "nemotron-3.5-lightning",
+                                "gpt-6.1-sol", "gpt-6.2-sol", "muse-ember-1.1", "step-5-preview"}),
 }
 # Muse Wonder (muse-wonder-1.0), on every base that offers the Meta family, review instance
 # 0.34.0-rc.7 (2026-10-15): the five scenarios passed on all 21 through OpenRouter and through Vercel;
@@ -12508,7 +12528,7 @@ CHAT_ONLY_BACKENDS = ("qwen", "cline", "goose", "kimi", "aider", "openhands", "m
                       # a Responses-API-only id would be a picker row that fails on send here too.
                       "fx",
                       # vimax: ViMax's client calls chat.completions and has no Responses path
-                      "vimax",
+                      "vimax", "tradingagents",
                       # dassi: the extension speaks chat completions only
                       "dassi",
                       # deeptutor: speaks chat completions only through the loopback relay
@@ -12736,6 +12756,10 @@ _CHANNEL_REFUSES[("harnessrouter", "dassi")] = _HR_API_SOL_REFUSED
 for _p in ("tokenrouter", "openai", "openai-api", "azure-foundry", "azure"):
     _CHANNEL_REFUSES[(_p, "deeptutor")] = _CHANNEL_REFUSES.get((_p, "deeptutor"), frozenset()) | _SOL_PASSTHROUGH_REFUSED
 _CHANNEL_REFUSES[("harnessrouter", "deeptutor")] = _HR_API_SOL_REFUSED
+# tradingagents sends function tools on every chat-completions request too.
+for _p in ("tokenrouter", "openai", "openai-api"):
+    _CHANNEL_REFUSES[(_p, "tradingagents")] = (_CHANNEL_REFUSES.get((_p, "tradingagents"), frozenset())
+                                               | _SOL_PASSTHROUGH_REFUSED)
 # TokenRouter's route for claude-fable-5-1 declines docker-agent's first turn before a word is written
 # (finish_reason content_filter, 3 of 3, 2026-10-25), while on the same route vibe passes with it and
 # docker-agent passes with claude-fable-5, claude-opus-5.5 and claude-sonnet-5.5, and docker-agent
@@ -19360,6 +19384,47 @@ async def delete_mcp_secret_public(ref: str, request: Request) -> dict:
     org, p = await _pub_org_principal(request)
     ws, scoped = _mcp_caller_ws(request, p)
     return await _mcp_secret_delete(org, ref, ws=ws, scoped=scoped)
+
+
+def _mcp_bad_fields(e: ValidationError, said: dict[str, str] | None = None) -> str:
+    """The fields a route's body refused, each once, by the name the tool gives it. Never a value: it can be a secret."""
+    names = dict.fromkeys(str(x["loc"][0]) if x["loc"] else "" for x in e.errors(include_input=False, include_url=False))
+    named = [f"`{(said or {}).get(n, n)}`" for n in names if n]
+    return f"{' and '.join(named) or 'a field'} has a value that can't be used. Correct it and call again."
+
+
+class _McpSecretSeam:
+    """mcp_secret_control's seam on this gateway: each tool calls its route with the request it serves, so the
+    key is resolved, the workspace chosen and a reach refused exactly as on PUT and DELETE /v1/mcp-secrets/{ref}."""
+
+    def __init__(self, request: Request):
+        self.request = request
+
+    async def _answering(self, call) -> dict:
+        try:
+            return await call
+        except HTTPException as e:
+            d = e.detail
+            if isinstance(d, dict) and d.get("__uhp__"):
+                raise mcp_secret_control.Refused(str(d.get("code") or ""), str(d.get("message") or "")) from None
+            raise mcp_secret_control.Refused("error", d if isinstance(d, str) else "") from None
+
+    async def store(self, ref: str, token: str, url: str | None, env: bool) -> dict:
+        try:
+            body = McpSecretBody(token=token, url=url, env=env)
+        except ValidationError as e:
+            raise mcp_secret_control.Refused("invalid_input", f"The arguments do not make a call: {_mcp_bad_fields(e)}") from None
+        return await self._answering(put_mcp_secret_public(ref, body, self.request))
+
+    async def delete(self, ref: str) -> dict:
+        return await self._answering(delete_mcp_secret_public(ref, self.request))
+
+
+async def _mcp_secret_tool(request: Request, name: str, arguments: dict):
+    return await mcp_secret_control.run(_McpSecretSeam(request), name, arguments)
+
+
+_PUBLIC_MCP.register_tools(mcp_secret_control.tools(), _mcp_secret_tool)
 
 
 @app.post("/v1/mcp-test")
@@ -26613,6 +26678,27 @@ _BASE_CATALOG: dict[str, dict] = {
         # capability — the same honest limit every shell-bearing base carries.
         "tool_enforcement": "hard",
     },
+    "tradingagents": {
+        "label": "TradingAgents", "backend": "tradingagents", "status": "ready",
+        "system_prompt": ("Research listed companies using the available sources. Cite the source and date of each "
+                          "figure, distinguish reported results from estimates, and state that the report is not "
+                          "investment advice."),
+        "tools": [("calc", "Calculator"), ("write_file", "File Write"), ("run_command", "Shell"),
+                  ("load_skill", "Load Skill"), ("read_skill_resource", "Read Skill Resource"),
+                  ("quote", "Quote"), ("price_history", "Price History"), ("prediction_markets", "Prediction Markets"),
+                  ("statements", "Statements"), ("filings", "Filings"), ("filing_section", "Filing Section"),
+                  ("news", "News"), ("article", "Article"), ("profile", "Company Profile"),
+                  ("estimates", "Estimates"), ("comps", "Comparables"), ("ownership", "Ownership"),
+                  ("corporate_actions", "Corporate Actions"), ("technicals", "Technicals"),
+                  ("macro_series", "Macro Series"), ("find_instrument", "Find Instrument"),
+                  ("markets", "Markets"), ("tauric_view", "Tauric View"), ("screen", "Screen"),
+                  ("correlation", "Correlation"), ("returns_risk", "Returns and Risk"), ("beta", "Beta"),
+                  ("portfolio_risk", "Portfolio Risk"), ("optimize_portfolio", "Optimize Portfolio"),
+                  ("indicators", "Indicators"), ("dcf", "Discounted Cash Flow"), ("evidence", "Evidence"),
+                  ("run_agent", "Delegate Research"), ("update_plan", "Update Plan")],
+        "tool_enforcement": "hard",
+        "input_requests": True,
+    },
     "vimax": {
         "label": "ViMax", "backend": "vimax", "status": "ready",
         # Delivered as one more part of the system prompt ViMax builds for itself, after its own agent
@@ -28594,6 +28680,14 @@ async def harness_memories(hid: str, request: Request) -> dict:
     caller = await _pub_principal(request)
     org = str(caller.get("org") or "")
     return await _harness_memories_out(hid, org, await _harness_for_route(hid, caller))
+
+
+async def _mcp_memory_tool(request: Request, name: str, arguments: dict):
+    seam = await memory_control_local.Local.from_request(request, lambda hid: harness_memories(hid, request))
+    return text_result(*await memory_control.run(seam, name, arguments))
+
+
+_PUBLIC_MCP.register_tools(memory_control.tools(), _mcp_memory_tool)
 
 
 @app.put("/v1/harnesses/{hid}/memories")
@@ -30863,7 +30957,7 @@ class SetupBuildBody(BaseModel):
 # no environment and reads none of this instance's keys; realtime is a speech model with one shell
 # command at a time and no file tools, where Auto builds an agent that edits files; vimax makes films
 # and has no shell and no file editor, for the same reason; dassi works in a browser tab and has neither.
-_SETUP_NOT_AUTO = frozenset({"qoder", "realtime", "vimax", "dassi"})
+_SETUP_NOT_AUTO = frozenset({"qoder", "realtime", "vimax", "dassi", "tradingagents"})
 _SETUP_MEDIA_DECL = {"name": "media", "id": "mcp.media"}
 
 
@@ -32656,6 +32750,108 @@ async def delete_harness_public(hid: str, request: Request) -> dict:
 mcp_harnesses.register(_PUBLIC_MCP, listed=_harnesses_seen_by, one=_mcp_harness_get, models=_mcp_harness_models,
                        body_model=HarnessBody, create=create_harness_public, update=update_harness_public,
                        delete=delete_harness_public)
+
+
+class _McpTaskSeam:
+    """mcp_tasks' seam on this gateway: each tool calls its route with the request it serves, so the key is
+    resolved, the workspace held to and a reach refused exactly as on the route. A route that reads the request's
+    headers (the harness prefix, a harness's Additional Headers) reads the MCP client's, but for an Idempotency-Key:
+    a client sends its headers with every call, so one there would answer each new task with the first one's result."""
+
+    def __init__(self, request: Request):
+        headers = [(k, v) for k, v in request.scope["headers"] if k != b"idempotency-key"]
+        self.request = Request({**request.scope, "headers": headers})
+
+    async def _answering(self, call):
+        try:
+            return await call
+        except HTTPException as e:
+            raise self._refusal(e) from None
+
+    @staticmethod
+    def _refusal(e: HTTPException) -> Exception:
+        """A refusal in the route's own words. A failure of the server's that the protocol doesn't name stays as it is:
+        its text was not written to be shown, so the tool answers it as a failed call."""
+        d = e.detail
+        if isinstance(d, dict) and d.get("__uhp__"):
+            return mcp_tasks.Refused(str(d.get("code") or ""), str(d.get("message") or ""))
+        return mcp_tasks.Refused("error", d if isinstance(d, str) else "") if e.status_code < 500 else e
+
+    async def respond(self, body: dict) -> dict:
+        try:
+            sent = CreateResponseBody(**body)
+        except ValidationError as e:
+            raise mcp_tasks.BadArgument(_mcp_bad_fields(e, {
+                "input": "prompt", "metadata": "harness_id", "previous_response_id": "response_id",
+                "reasoning": "reasoning_effort"})) from None
+        return await self._answering(create_response(sent, self.request))
+
+    async def response(self, rid: str) -> dict:
+        return await self._answering(get_response(rid, self.request))
+
+    async def response_cancel(self, rid: str) -> dict:
+        return await self._answering(cancel_response(rid, self.request))
+
+    async def events(self, sid: str, chunk: int) -> bytes | None:
+        try:
+            return (await get_trace_events(sid, self.request, chunk=chunk)).body
+        except HTTPException as e:
+            if e.status_code == 404 and isinstance(e.detail, str):      # nothing stored yet, or nothing further
+                return None
+            raise self._refusal(e) from None
+
+    async def sessions(self, limit: int, cursor: str, harness: str) -> dict:
+        return await self._answering(list_sessions(self.request, limit=limit, cursor=cursor, harness=harness))
+
+    async def session(self, sid: str) -> dict:
+        return await self._answering(session_detail(sid, self.request))
+
+    async def turns(self, sid: str, limit: int) -> dict:
+        return await self._answering(session_turns(sid, self.request, limit=limit))
+
+    async def session_rename(self, sid: str, title: str) -> dict:
+        try:
+            sent = SessionPatch(title=title)
+        except ValidationError as e:
+            raise mcp_tasks.BadArgument(_mcp_bad_fields(e)) from None
+        return await self._answering(patch_session(sid, sent, self.request))
+
+    async def session_delete(self, sid: str) -> dict:
+        return await self._answering(delete_trace(sid, self.request))
+
+    async def upload(self, filename: str, data: bytes, media_type: str) -> dict:
+        part = UploadFile(io.BytesIO(data), size=len(data), filename=filename, headers=Headers({"content-type": media_type}))
+        return await self._answering(upload_file(self.request, purpose="user_data", file=part))
+
+    async def files(self, sid: str, changed: bool) -> dict:
+        return await self._answering(session_workspace_files(sid, self.request, changed=changed))
+
+    async def file(self, sid: str, path: str) -> tuple[bytes, str]:
+        r = await self._answering(read_session_file(sid, path, self.request))
+        return r.body, r.media_type or "application/octet-stream"
+
+
+async def _mcp_task_tool(request: Request, name: str, arguments: dict):
+    return await mcp_tasks.run(_McpTaskSeam(request), name, arguments)
+
+
+async def _mcp_session_file(request: Request, params: dict) -> dict:
+    found = await mcp_tasks.read_resource(_McpTaskSeam(request), params["uri"])
+    if found is None:
+        raise McpInvalidParams
+    return found
+
+
+async def _mcp_session_files_listed(request: Request, params: dict) -> dict:
+    """No session's files are listed as resources: they are found with session_files, and read by the link it leads to."""
+    if "cursor" in params:
+        raise McpInvalidParams
+    return {"resources": []}
+
+
+_PUBLIC_MCP.register_tools(mcp_tasks.tools(), _mcp_task_tool)
+_PUBLIC_MCP.register_resource(mcp_tasks.SCHEME, _mcp_session_file, lister=_mcp_session_files_listed,
+                              templates=mcp_tasks.resource_templates())
 
 
 # ── voice calls on a Realtime setup ─────────────────────────────────────────────────────────────────

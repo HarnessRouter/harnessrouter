@@ -5,6 +5,8 @@ import { useEffect, useMemo, useRef, type MouseEvent } from 'react';
 import ReactMarkdown, { defaultUrlTransform, type Components, type UrlTransform } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { ReplyPicture } from './ReplyPicture';
+import { CodeOrFormula } from '@/components/formula/Formula';
+import { withFormulas } from '@/lib/formulas';
 import { isSandboxHref, pathSegments, replyFilePath } from '@/lib/reply-links';
 
 // Agent replies name workspace files as /workspace/... or sandbox: links, which point nowhere as
@@ -31,6 +33,7 @@ export function Md({ text, sid, harnessId, produced, onOpen }: {
   useEffect(() => { open.current = onOpen; });
   const canOpen = !!onOpen;
   const components = useMemo<Components>(() => ({
+    code: CodeOrFormula,
     a: ({ href, children }) => {
       const path = sid && harnessId ? replyFilePath(href, produced) : null;
       if (path === '') return <>{children}</>;
@@ -60,7 +63,7 @@ export function Md({ text, sid, harnessId, produced, onOpen }: {
       return <a href={from} target="_blank" rel="noreferrer">{alt || from}</a>;
     },
   }), [sid, harnessId, produced, canOpen]);
-  return <ReactMarkdown remarkPlugins={[remarkGfm]} urlTransform={keepSandbox} components={components}>{text}</ReactMarkdown>;
+  return <ReactMarkdown remarkPlugins={[remarkGfm]} urlTransform={keepSandbox} components={components}>{withFormulas(text)}</ReactMarkdown>;
 }
 
 /** A JSON text pretty-printed, or null when it is not JSON. */

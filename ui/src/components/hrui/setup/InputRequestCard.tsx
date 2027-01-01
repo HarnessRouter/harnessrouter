@@ -15,6 +15,7 @@
 // answer: `refused` (it did not fit: the words go under the question the refusal names, as an out-of-range number's
 // do, and the question stands), and `answered` (taken: the card says so, with the summary, and offers nothing more).
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { TextWithFormulas } from '@/components/formula/Formula';
 import type { InputAnswer, InputOption, InputQuestion, InputReply, InputRequest } from '@/lib/conversation';
 import './input-request.css';
 
@@ -202,9 +203,9 @@ export function InputRequestCard({ request, disabled, onAnswer, entered, refused
         <p className="ir-chip ok" role="status"><i aria-hidden="true" />Answered</p>
         <div className="ir-card">
           <div className="ir-body">
-            {title ? <p className="ir-title">{title}</p> : null}
-            <p className="ir-q">{request.prompt}</p>
-            {answered ? <p className="ir-said">{answered}</p> : null}
+            {title ? <p className="ir-title"><TextWithFormulas>{title}</TextWithFormulas></p> : null}
+            <p className="ir-q"><TextWithFormulas>{request.prompt}</TextWithFormulas></p>
+            {answered ? <p className="ir-said"><TextWithFormulas>{answered}</TextWithFormulas></p> : null}
           </div>
         </div>
       </div>
@@ -302,7 +303,7 @@ export function InputRequestCard({ request, disabled, onAnswer, entered, refused
             <button key={o.id} type="button" role="checkbox" aria-checked={on} data-ir-row className={`ir-row${on ? ' on' : ''}`}
               disabled={disabled} onClick={() => toggle(o.id)}>
               <span className={`ir-box${on ? ' on' : ''}`} aria-hidden="true">{on ? TICK : null}</span>
-              <span className="ir-lbl"><span className="ir-name">{o.label}</span>{o.description ? <span className="ir-sub">{o.description}</span> : null}</span>
+              <span className="ir-lbl"><span className="ir-name"><TextWithFormulas>{o.label}</TextWithFormulas></span>{o.description ? <span className="ir-sub"><TextWithFormulas>{o.description}</TextWithFormulas></span> : null}</span>
             </button>
           );
         })}
@@ -335,7 +336,7 @@ export function InputRequestCard({ request, disabled, onAnswer, entered, refused
             <button key={o.id} type="button" role="radio" aria-checked={on} data-ir-row tabIndex={k === tabTo ? 0 : -1}
               className={`ir-row${on ? ' on' : ''}`} disabled={disabled} onClick={() => pick(o.id)}>
               {kind === 'choice' ? <span className="ir-key" aria-hidden="true">{letter(k)}</span> : null}
-              <span className="ir-lbl"><span className="ir-name">{o.label}</span>{o.description ? <span className="ir-sub">{o.description}</span> : null}</span>
+              <span className="ir-lbl"><span className="ir-name"><TextWithFormulas>{o.label}</TextWithFormulas></span>{o.description ? <span className="ir-sub"><TextWithFormulas>{o.description}</TextWithFormulas></span> : null}</span>
               {on ? <span className="ir-tick">{CHECK}</span> : null}
             </button>
           );
@@ -417,9 +418,9 @@ export function InputRequestCard({ request, disabled, onAnswer, entered, refused
       <form className="ir-card" aria-labelledby={head ? ids.title : undefined} aria-label={head ? undefined : 'Answer the question'} onKeyDown={cardKeys}
         onSubmit={(e) => { e.preventDefault(); primary(); }}>
         <div className="ir-body" ref={body}>
-          {head ? <p className="ir-title" id={ids.title}>{head}</p> : null}
-          <p className="ir-q" id={ids.prompt}>{q.prompt}</p>
-          {q.description ? <p className="ir-desc" id={ids.desc}>{q.description}</p> : null}
+          {head ? <p className="ir-title" id={ids.title}><TextWithFormulas>{head}</TextWithFormulas></p> : null}
+          <p className="ir-q" id={ids.prompt}><TextWithFormulas>{q.prompt}</TextWithFormulas></p>
+          {q.description ? <p className="ir-desc" id={ids.desc}><TextWithFormulas>{q.description}</TextWithFormulas></p> : null}
           {answer}
           {refusedHere && (kind !== 'number' || !refused?.param) ? <p className="ir-hint bad ir-refused" role="alert">{refusedHere}</p> : null}
         </div>

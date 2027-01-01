@@ -38,6 +38,7 @@ each Python package's beside it in site-packages.
     React / ReactDOM     MIT
     ReifyUI              MIT
     highlight.js         BSD-3-Clause
+    KaTeX                MIT
     Mermaid              MIT
     Apache ECharts       Apache-2.0
     Tiptap, ProseMirror  MIT
