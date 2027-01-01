@@ -1357,9 +1357,9 @@ def test_a_secret_answer_serves_the_turns_commands_and_is_kept_nowhere(tmp_path,
     job = {"prompt": f"Answer to your question: a secret, in the environment variable {name}.",
            "model": "gpt-4o", "cwd": str(tmp_path), "tools_disabled": [], "shell": {"on": True, "why": "", "withhold": [name]}}
 
-    def turn():
+    def turn(answer):
         client = _FakeOpenAIClient([{"tool_calls": [{"id": "c1", "name": "exec", "arguments": use}]},
-                                    {"tool_calls": [{"id": "c2", "name": "read_file", "arguments": {"path": "got.txt"}}]}, {"text": f"Done: {secret}"}])
+                                    {"tool_calls": [{"id": "c2", "name": "read_file", "arguments": {"path": "got.txt"}}]}, {"text": answer}])
         events = []
         res = asyncio.run(dd._run(job, events.append, client=client))
         assert res["subtype"] == "success"
@@ -1373,13 +1373,13 @@ def test_a_secret_answer_serves_the_turns_commands_and_is_kept_nowhere(tmp_path,
         return said, dd.state_path(tmp_path, res["session_id"]).read_text(encoding="utf-8")
 
     monkeypatch.setenv(name, secret)
-    said, kept = turn()
+    said, kept = turn(f"Done: {secret}")
     assert (tmp_path / "got.txt").read_text() == secret
     assert f"v={realtime_shell.HIDDEN} set" in said["c1"] and secret not in said["c1"]
     assert "[redacted]" in said["c2"]      # read_file gave the model the file as it is; the record goes out without the value
     assert secret not in kept and name in kept
     monkeypatch.delenv(name)
-    said, kept = turn()
+    said, kept = turn("Done.")           # nothing of the value is left for the model to say
     assert " set" not in said["c1"] and (tmp_path / "got.txt").read_text() == "" and secret not in kept
 
 
