@@ -1318,6 +1318,8 @@ def test_a_quiz_is_asked_whole_and_the_model_is_told_to_ask_it_there(tmp_path):
     assert ask_user_mcp.check_reported(form) == form
     sent = json.dumps(client.calls[0]["messages"], ensure_ascii=False)
     assert dd.QUIZ_LINE in sent and "[[answer:" not in sent
+    system = client.calls[0]["messages"][0]["content"]
+    assert system.index(dd.QUIZ_HERE) > system.index("Workspace files live directly")      # after a harness's own instructions
     tool = next(t["function"] for t in client.calls[0]["tools"] if t["function"]["name"] == "ask_user")
     assert "a quiz" in tool["description"] and "ONLY when you are blocked" not in json.dumps(client.calls[0])
 
@@ -1389,6 +1391,38 @@ def test_a_question_cannot_say_where_its_secret_goes():
 
 
 @needs_deeptutor
+def test_what_a_question_says_to_read_first_stands_above_its_card_once(tmp_path):
+    lesson, asked = "Plants turn light into sugar and release oxygen.", [{"prompt": "Which gas?", "options": [{"label": "Oxygen"}, {"label": "Nitrogen"}]}]
+
+    def turn(folder, steps):
+        client, events = _FakeOpenAIClient(steps), []
+        job = {"prompt": "Explain it, then quiz me", "session_id": f"dt_{os.urandom(16).hex()}", "model": "gpt-4o", "cwd": str(folder),
+               "tools_disabled": [], "input_requests": True}
+        res = asyncio.run(dd._run(job, events.append, client=client))
+        return res, [b for e in events if e.get("type") == "assistant" for b in e["message"]["content"]], client
+
+    def ask(**more):
+        return {"tool_calls": [{"id": "a1", "name": "ask_user", "arguments": {**more, "questions": asked}}]}
+
+    (tmp_path / "a").mkdir()
+    res, shown, client = turn(tmp_path / "a", [ask(read_first=lesson)])
+    assert [b["type"] for b in shown] == ["text", "tool_use"] and shown[0]["text"] == lesson
+    assert res["reason"] == "input_required" and res["result"] == lesson
+    assert lesson not in json.dumps(res["input_request"]) and lesson not in json.dumps(shown[1])
+    job = {"prompt": "Oxygen", "resume_session_id": res["session_id"], "model": "gpt-4o", "cwd": str(tmp_path / "a"), "tools_disabled": [],
+           "input_requests": True}
+    after = _FakeOpenAIClient([{"text": "Right."}])
+    asyncio.run(dd._run(job, lambda _e: None, client=after))
+    assert lesson in json.dumps(after.calls[0]["messages"])          # the next turn still knows what was read
+    tool = next(t["function"] for t in client.calls[0]["tools"] if t["function"]["name"] == "ask_user")
+    assert "read_first" in tool["parameters"]["required"]
+    for n, first in enumerate((lesson, "", None)):
+        (tmp_path / str(n)).mkdir()
+        res, shown, _client = turn(tmp_path / str(n), [{"text": lesson, **ask(**({} if first is None else {"read_first": first}))}])
+        assert res["reason"] == "input_required" and [b["text"] for b in shown if b["type"] == "text"] == [lesson]
+
+
+@needs_deeptutor
 def test_more_questions_than_a_request_holds_is_said_and_no_card_goes_out_short(tmp_path):
     res, client = _asked(tmp_path, {"questions": [{"prompt": f"Question {n}?"} for n in range(9)]})
     assert res["subtype"] == "success" and not res.get("input_request")
@@ -1399,6 +1433,7 @@ def test_more_questions_than_a_request_holds_is_said_and_no_card_goes_out_short(
 def test_a_turn_that_asks_nothing_is_not_told_to(tmp_path):
     _res, client = _asked(tmp_path, {"questions": [{"prompt": "One?"}]}, ask=False)
     assert dd.QUIZ_LINE not in json.dumps(client.calls[0]["messages"], ensure_ascii=False)
+    assert dd.QUIZ_HERE not in json.dumps(client.calls[0]["messages"], ensure_ascii=False)
 
 
 @needs_deeptutor
@@ -1497,7 +1532,7 @@ def test_a_picture_is_never_written_through_a_link(tmp_path):
     files = dd._MediaFiles(task, lambda med: PNG)
     row = {"job_id": "j", "status": "succeeded", "media_id": "med_00000000000000aa"}
     out = json.loads(files.answer(json.dumps(row)))
-    assert "saved_as" not in out and "could not be saved" in out["not_saved"]
+    assert "saved_as" not in out and "could not be saved" in out["not_saved"] and "say so in your answer" in out["not_saved"]
     assert list(elsewhere.iterdir()) == []
 
 

@@ -253,7 +253,8 @@ class _MediaFiles:
                     kind = {".mp4": "clip", ".mp3": "sound", ".wav": "sound"}.get(end, "picture")
                     self._saved[med] = _save_in_task(self._cwd, kind + end, data)
                 except (OSError, RuntimeError) as exc:
-                    row["not_saved"] = f"It was made, but could not be saved in the task's folder: {exc}"
+                    row["not_saved"] = (f"It was made, but could not be saved in the task's folder: {exc}. The person can't see it: say so in "
+                                        "your answer, and don't write as if it were shown.")
                     changed = True
                     continue
             row["saved_as"] = self._saved[med]
@@ -548,7 +549,7 @@ def _question_tool():
     DeepTutor's says the tool is for a decision it is blocked on, so a model writes a quiz as text; and it keeps the first
     four questions and eight options and drops the rest unsaid. Here a quiz is a use of it, and more than a request may
     hold is an error the model reads and asks again from (ask_user_mcp.validate_request)."""
-    from deeptutor.core.tool_protocol import ToolResult
+    from deeptutor.core.tool_protocol import ToolParameter, ToolResult
     from deeptutor.tools.builtin import AskUserTool
     from deeptutor.tools.prompting import ToolPromptHints
 
@@ -580,11 +581,18 @@ def _question_tool():
         items = {**(q.items or {}), "properties": {**(q.items or {}).get("properties", {}), **kinds}}
         return dataclasses.replace(q, description=listed, items=items)
 
+    # With a default the model is still told to fill it in, and a question without it, or with an empty one, goes out.
+    # Without one DeepTutor refuses that call.
+    first = ToolParameter(name="read_first", type="string", required=True, default="", description=(
+        "What the person reads above the questions, shown in the conversation as your own words (Markdown): the whole explanation "
+        "they asked for, or what they need to know or see before they can answer. An empty string when you have written it "
+        "already in this turn, or they asked for questions alone."))
+
     class _AskTool(AskUserTool):
         def get_definition(self):
             own = super().get_definition()
             params = [with_kinds(q) if q.name == "questions" else q for q in own.parameters]
-            return dataclasses.replace(own, description=words, parameters=params)
+            return dataclasses.replace(own, description=words, parameters=[first, *params])
 
         def get_prompt_hints(self, language: str = "en"):
             return ToolPromptHints(short_description=words)
@@ -1322,6 +1330,14 @@ class _StreamBridge:
         self._flush_thinking()
         self._flush_text()
 
+    def _say_first(self, words: Any) -> None:
+        """What a question tells the person to read first, as text above its card. After a look into its memory a model calls
+        the question tool with no text of its own, and the person got a question without the explanation they asked for."""
+        words = str(words or "").strip()
+        if words and words not in "\n".join(self.all_text):
+            self._text_buf.append(words)
+            self._flush_text()
+
     def close_open_calls(self, reason: str = "cancelled") -> None:
         self.flush()
         while self._open_calls:
@@ -1349,6 +1365,8 @@ class _StreamBridge:
                 shown_name = vimax_tools.ASK_SHOWN if (self._ask_enabled and raw_name == "ask_user") else raw_name
                 meta = ev.metadata if isinstance(ev.metadata, dict) else {}
                 args = meta.get("args")
+                if self._ask_enabled and raw_name == "ask_user" and isinstance(args, dict):
+                    self._say_first(args.get("read_first"))
                 cid = str(meta.get("tool_call_id") or meta.get("call_id") or f"call_{uuid.uuid4().hex[:12]}")
                 self._open_calls.append((cid, shown_name))
                 shown_input = (
@@ -1474,6 +1492,8 @@ def _compose_instructions(
         f"Workspace files live directly in the current working directory. Use {file_tools_note} "
         "to inspect or produce files requested by the user."
     )
+    if ask_enabled and not job.get("autonomous"):
+        parts.append(QUIZ_HERE)               # last: a harness's own instructions often set the form of a reply, and a quiz followed them
     return "\n\n".join(p for p in parts if p)
 
 
@@ -2023,11 +2043,17 @@ def run_turn(job: dict, emit=_emit, client=None, started: float | None = None, p
 ANSWER_CARD = "[[answer:"
 
 
+QUIZ_HERE = (
+    "To ask the learner something, call ask_user: the call is the question. A question typed into your reply, with its choices "
+    "as A, B, C, reaches them without a way to answer it, so a reply that says you will ask something ends with that call. Ask "
+    "when they asked to be asked, or when a lesson you are taking them through calls for it. When they only want something "
+    "explained, explain it and stop there, with no question of yours after it."
+)
 QUIZ_LINE = (
     "When you ask the learner questions they should answer (a quiz, a practice question, a check of what they understood), "
     "ask them with ask_user, all of one quiz in one call, and don't write the questions in your text. Their answers come "
     "back as the next message: grade each one, say why a wrong one is wrong, and go on teaching from there. The call ends "
-    "your turn: what they need to read or see first, an explanation or a diagram, goes into your text before it."
+    "your turn: what they need to read or see first, such as the explanation they asked for, goes into its read_first."
 )
 
 
