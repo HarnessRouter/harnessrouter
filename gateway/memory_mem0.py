@@ -885,10 +885,19 @@ class Mem0Server(Mem0):
                     walk(x)
                 return
             field, op, val = str(f.get("field") or ""), f.get("op", "eq"), f.get("value")
+            # A predicate goes into the server's equality filter only when its key is free: a reserved key
+            # (user_id, the _RESERVED prefix) or one already taken would overwrite it, so it is applied here instead.
             if "or" not in f and op == "eq" and field.startswith("attributes.") and "." not in field[11:]:
-                flat[field[11:]] = val
+                key = field[11:]
+                if key == "user_id" or key.startswith(_RESERVED) or key in flat:
+                    later.append(f)
+                else:
+                    flat[key] = val
             elif "or" not in f and op == "eq" and field == "type":
-                flat[_RESERVED + "type"] = val
+                if _RESERVED + "type" in flat:
+                    later.append(f)
+                else:
+                    flat[_RESERVED + "type"] = val
             else:
                 later.append(f)
         walk(req.get("filters"))
