@@ -32327,7 +32327,10 @@ async def _kit_plugin_ensure(org: str, hid: str, v: dict, kit_plugin: dict,
 
     `replaces` are the names the kit's package had before (kit.json harness.replaces_packages): a
     package of one of those names is the kit's own under an old name, so it gives way to the
-    current one instead of being kept beside it."""
+    current one instead of being kept beside it.
+
+    The package stays as on or off as the one it replaces: a relaunch brings the kit's current
+    files and is not a request to switch them on. One that replaces nothing is installed on."""
     want = _plugin_read_package(kit_plugin["files"])
     have = _plugins_of(v)
     old = {e["name"] for e in have if e["name"] in replaces and e["name"] != want["name"]}
@@ -32339,8 +32342,10 @@ async def _kit_plugin_ensure(org: str, hid: str, v: dict, kit_plugin: dict,
         stored = await _plugin_files_of({"blob": same["blob"]}, org) if same.get("blob") else []
         if _plugin_files_key(stored) == _plugin_files_key(kit_plugin["files"]):
             return None
+    on = same["enabled"] if same else all(e["enabled"] for e in have if e["name"] in old)
     body = HarnessBody(name=str(v.get("name") or ""), base=str(v.get("base") or ""),
-                       plugins=[e for e in have if e["name"] != want["name"] and e["name"] not in old] + [kit_plugin])
+                       plugins=[e for e in have if e["name"] != want["name"] and e["name"] not in old]
+                       + [{**kit_plugin, "enabled": on}])
     await _environment_check_ref(org, body.environment)
     body.plugins = await _plugins_prepare(body, org, previous=have, reserved_mcp=reserved_mcp)
     await _vg_upsert("Harness", hid, {"plugins": json.dumps(body.plugins), "skills": json.dumps([]),
