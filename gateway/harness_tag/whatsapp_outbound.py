@@ -86,7 +86,8 @@ def stop_data(task_id: str) -> str:
 
 # ── Markdown → WhatsApp ──────────────────────────────────────────────────────
 _FENCE = re.compile(r"^\s*```(?!.*```)")                     # two ``` on one line are inline code, not a block
-_HEADING = re.compile(r"^\s{0,3}#{1,6}\s+(.*?)\s*#*\s*$")
+# closing #s count only after a space, as CommonMark reads them: the one in `# Learn C#` is part of the title
+_HEADING = re.compile(r"^\s{0,3}#{1,6}\s+(.*?)\s*(?:(?<=\s)#+)?\s*$")
 _TABLE_RULE = re.compile(r"^\s*\|[\s:|-]*-[\s:|-]*$")      # |---|:-:| — a table's rule line
 _CELL_END = re.compile(r"(?<!\\)\|")
 _BULLET = re.compile(r"^(\s*)[*+]\s+")

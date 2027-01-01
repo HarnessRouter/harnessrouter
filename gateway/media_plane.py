@@ -1417,8 +1417,11 @@ class Payload:
 
 
 def _b64(s: str) -> bytes:
+    cleaned = "".join(s.split())
+    if not cleaned:
+        raise MediaEmpty("the provider returned something that is not base64")
     try:
-        return base64.b64decode(s, validate=False)
+        return base64.b64decode(cleaned, validate=True)
     except (binascii.Error, ValueError) as e:
         raise MediaEmpty("the provider returned something that is not base64") from e
 

@@ -44,6 +44,7 @@ import contextlib
 import contextvars
 import dataclasses
 from datetime import datetime, timezone
+import http.client
 import importlib.util
 import json
 import logging
@@ -194,11 +195,15 @@ def _fetch_made(server: dict[str, Any], med: str) -> bytes:
     req = urllib.request.Request(f"{server['url']}/files/{med}", headers=server["headers"])
     try:
         with urllib.request.build_opener(_NoRedirect).open(req, timeout=120) as answer:
-            data = answer.read(_MEDIA_MAX + 1)
+            data, size = answer.read(_MEDIA_MAX + 1), str(answer.headers.get("content-length") or "")
     except urllib.error.HTTPError as exc:
         raise RuntimeError(f"it could not be fetched (HTTP {exc.code})") from None
+    except http.client.HTTPException:
+        raise RuntimeError("the connection broke while it was fetched") from None
     if len(data) > _MEDIA_MAX:
         raise RuntimeError(f"it is larger than {_MEDIA_MAX // (1024 * 1024)} MB")
+    if size.isdigit() and len(data) < int(size):            # read() gives what came, without a word, when the sender stops early
+        raise RuntimeError("the connection broke while it was fetched")
     if not data:
         raise RuntimeError("it came back empty")
     return data
@@ -1375,6 +1380,7 @@ class _StreamBridge:
         self._think_buf: list[str] = []
         self._open_calls: list[tuple[str, str]] = []  # (tool_use_id, shown_name)
         self._failed_calls: set[str] = set()
+        self._new_paragraph = False  # a tool ran or a stage ended since the last text
         self.all_text: list[str] = []
 
     def _flush_thinking(self) -> None:
@@ -1391,6 +1397,12 @@ class _StreamBridge:
         chunk = writable("".join(self._text_buf))
         self._text_buf.clear()
         if chunk:
+            if self._new_paragraph and chunk.strip():
+                # Clients join the pieces as they are, so "the answer." and "Now the next part" became one line.
+                before = "".join(self.all_text)
+                breaks = len(before) - len(before.rstrip("\n")) + len(chunk) - len(chunk.lstrip("\n"))
+                chunk = "\n" * max(0, 2 - breaks) + chunk if before.strip() else chunk
+                self._new_paragraph = False
             self.all_text.append(chunk)
             self._emit({"type": "assistant", "message": {"content": [{"type": "text", "text": chunk}]}})
 
@@ -1403,6 +1415,7 @@ class _StreamBridge:
         the question tool with no text of its own, and the person got a question without the explanation they asked for."""
         words = str(words or "").strip()
         if words and words not in "\n".join(self.all_text):
+            self._new_paragraph = True
             self._text_buf.append(words)
             self._flush_text()
 
@@ -1429,6 +1442,7 @@ class _StreamBridge:
                     self._text_buf.append(str(ev.content))
             elif kind == StreamEventType.TOOL_CALL:
                 self.flush()
+                self._new_paragraph = True
                 raw_name = str(ev.content or "")
                 shown_name = vimax_tools.ASK_SHOWN if (self._ask_enabled and raw_name == "ask_user") else raw_name
                 meta = ev.metadata if isinstance(ev.metadata, dict) else {}
@@ -1473,6 +1487,7 @@ class _StreamBridge:
                     self._emit({"type": "system", "subtype": "notice", "text": note})
             elif kind == StreamEventType.TOOL_RESULT:
                 self.flush()
+                self._new_paragraph = True
                 meta = ev.metadata if isinstance(ev.metadata, dict) else {}
                 raw_name = str(meta.get("tool") or "")
                 shown_name = vimax_tools.ASK_SHOWN if (self._ask_enabled and raw_name == "ask_user") else raw_name
@@ -1513,6 +1528,7 @@ class _StreamBridge:
                 })
             elif kind == StreamEventType.STAGE_END:
                 self.flush()
+                self._new_paragraph = True
         self.flush()
 
 

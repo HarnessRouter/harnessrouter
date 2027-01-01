@@ -41,6 +41,27 @@ def test_allowed(sql):
     assert check_readonly(sql)
 
 
+@pytest.mark.parametrize("engine, sql", [
+    ("postgres", "SELECT replace (phone, '-', '') AS phone FROM users"),
+    ("mysql", "SELECT REPLACE(phone, '-', '') AS phone FROM users"),
+    ("mysql", "SELECT TRUNCATE(AVG(price), 2) AS avg_price FROM orders"),
+    ("mysql", "SELECT INSERT(card, 1, 12, '****') AS card FROM payments"),
+])
+def test_a_function_named_like_a_write_is_allowed(engine, sql):
+    """REPLACE(...) was refused as the REPLACE statement, and a function cannot be aliased around the check."""
+    assert check_readonly(sql, engine) == sql
+
+
+@pytest.mark.parametrize("sql, why", [
+    ("REPLACE users (phone) VALUES (REPLACE('555-01', '-', ''))", "starts with REPLACE"),
+    ("SELECT replace(a, 'x', '') INTO backup FROM t", "contains INTO"),
+    ("WITH x AS (INSERT INTO t (a) VALUES (replace('a', 'a', 'b')) RETURNING a) SELECT a FROM x", "contains INSERT"),
+    ("WITH x AS (DELETE FROM t WHERE a = replace('a', 'a', 'b') RETURNING a) SELECT a FROM x", "contains DELETE"),
+])
+def test_a_write_beside_such_a_function_is_still_refused(sql, why):
+    assert why in refused(sql)
+
+
 # ── what must be refused ─────────────────────────────────────────────────────────
 
 @pytest.mark.parametrize("sql", [
