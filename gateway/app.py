@@ -12112,7 +12112,8 @@ _MODEL_CATALOG["mimo"] = {"default": "gpt-6.1-sol", "models": list(_MODEL_CATALO
 # person configured. Sonnet also reaches more of these bases' channels: TokenRouter refuses
 # gpt-6.2-sol with function tools on chat completions (_CHANNEL_REFUSES below) and serves Sonnet.
 for _b in ("jcode", "opensquilla", "nanobot", "zeroclaw",
-           "vibe", "docker-agent", "fast-agent", "dcode", "zcode", "jiuwenswarm", "fx", "dassi", "deeptutor"):
+           "vibe", "docker-agent", "fast-agent", "dcode", "zcode", "jiuwenswarm", "fx", "dassi", "deeptutor",
+           "tradingagents"):
     # _CHAT_BASE_DEFAULT, but dcode, which drives the Responses API (see _GPT_6_1_DEFAULT below)
     _MODEL_CATALOG[_b] = {"default": "gpt-6.1-sol" if _b == "dcode" else _CHAT_BASE_DEFAULT,
                           "models": list(_MODEL_CATALOG["kimi"]["models"])}
@@ -12165,14 +12166,13 @@ _MODEL_CATALOG["vimax"] = {"default": "gpt-5.5", "models": [   # ViMax's own def
 # scenarios per model, CLI 0.18.3): gpt-5.4, claude-sonnet-5.5 and claude-sonnet-5, each asked for
 # and each served as itself. The Messages wire it also speaks (an Anthropic CONNECTION, not an
 # Anthropic model id) is the Anthropic provider's column.
-_MODEL_CATALOG["tradingagents"] = {"default": "gpt-5.5", "models": ["gpt-5.5", "gpt-5.4"]}
 
 # Bases still qualifying their wider catalog. Each offers only the models measured on it so far, and
 # its default was chosen for that start rather than measured across every provider column, so the
 # catalog-wide rules for a measured base (gpt-6.1-sol leads the measured gpt-6 family wherever it is offered,
 # and is the default where it ran all five matrix scenarios) do not apply to it yet. This is the one
 # place that exception is written; a base leaves the set when its live column is in.
-_STILL_QUALIFYING: frozenset[str] = frozenset({"realtime", "vimax", "tradingagents"})
+_STILL_QUALIFYING: frozenset[str] = frozenset({"realtime", "vimax"})
 
 # _GPT_6_1_DEFAULT: gpt-6.1-sol is the default where gpt-5.4 was (2026-10-22: it costs less per token for more),
 # on the bases where it ran all five matrix scenarios through OpenAI, Azure and TokenRouter: codex, hermes, pi,
@@ -12742,6 +12742,10 @@ _CHANNEL_REFUSES[("harnessrouter", "dassi")] = _HR_API_SOL_REFUSED
 for _p in ("tokenrouter", "openai", "openai-api", "azure-foundry", "azure"):
     _CHANNEL_REFUSES[(_p, "deeptutor")] = _CHANNEL_REFUSES.get((_p, "deeptutor"), frozenset()) | _SOL_PASSTHROUGH_REFUSED
 _CHANNEL_REFUSES[("harnessrouter", "deeptutor")] = _HR_API_SOL_REFUSED
+# tradingagents sends function tools on every chat-completions request too.
+for _p in ("tokenrouter", "openai", "openai-api"):
+    _CHANNEL_REFUSES[(_p, "tradingagents")] = (_CHANNEL_REFUSES.get((_p, "tradingagents"), frozenset())
+                                               | _SOL_PASSTHROUGH_REFUSED)
 # TokenRouter's route for claude-fable-5-1 declines docker-agent's first turn before a word is written
 # (finish_reason content_filter, 3 of 3, 2026-10-25), while on the same route vibe passes with it and
 # docker-agent passes with claude-fable-5, claude-opus-5.5 and claude-sonnet-5.5, and docker-agent
