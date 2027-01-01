@@ -16,8 +16,8 @@ beforeEach(() => {
   el = document.createElement('div'); document.body.appendChild(el); root = createRoot(el);
 });
 afterEach(() => { act(() => root.unmount()); el.remove(); });
-const draw = (path: string, onOpen?: () => void) => act(async () => {
-  root.render(<ReplyPicture sid="hsess_1" path={path} alt="The orbit" onOpen={onOpen} />);
+const draw = (path: string, onOpen?: () => void, sid = 'hsess_1') => act(async () => {
+  root.render(<ReplyPicture sid={sid} path={path} alt="The orbit" onOpen={onOpen} />);
 });
 const blob = (text: string) => ({ size: text.length, text: async () => text });
 
@@ -49,5 +49,16 @@ test('a picture that cannot be read leaves its description', async () => {
 test('a file that is not a picture is not read', async () => {
   await draw('notes.pdf');
   expect(read).not.toHaveBeenCalled();
+  expect(el.textContent).toBe('The orbit');
+});
+
+test('another task with a file of the same name never shows this one\'s picture', async () => {
+  read.mockResolvedValueOnce(blob('png'));
+  await draw('orbit.png');
+  expect(el.querySelector('img')).not.toBeNull();
+  read.mockRejectedValueOnce(new Error('404'));
+  await draw('orbit.png', undefined, 'hsess_2');
+  expect(read).toHaveBeenLastCalledWith('/api/harness/a/hsess_2/orbit.png');
+  expect(el.querySelector('img')).toBeNull();
   expect(el.textContent).toBe('The orbit');
 });

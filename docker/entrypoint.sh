@@ -2196,10 +2196,21 @@ if not any(e.name == "fast-agent-acp" for e in md.distribution("fast-agent-mcp")
 # (measured — 368 files under ~/.jiuwenswarm while the variable pointed elsewhere), so the runner
 # copies the package's own config template itself.
 JIUWENSWARM_LOCKED="0.2.10"
+# The locked release gets two changes (runner/patches/jiuwenswarm_schedules_and_zone.py), and is not installed without them:
+# none of its own scheduled tasks, which nothing here starts, and the time of a message in UTC instead of Asia/Shanghai. They
+# are part of its identity, so a volume that holds it as released gets this one. Another version an operator chose stays as released.
+JIUWENSWARM_PATCH=/app/runner/patches/jiuwenswarm_schedules_and_zone.py
+jiuwenswarm_ident() {
+  if [ "$JIUWENSWARM_PIN" = "$JIUWENSWARM_LOCKED" ]; then
+    echo "$(lock_ident "$JIUWENSWARM_PIN" "$JIUWENSWARM_LOCKED" jiuwenswarm.lock.txt) changes:$(file_sha "$JIUWENSWARM_PATCH")"
+  else lock_ident "$JIUWENSWARM_PIN" "$JIUWENSWARM_LOCKED" jiuwenswarm.lock.txt; fi
+}
 install_jiuwenswarm() {
   jw_ver="${HR_JIUWENSWARM_VERSION:-$JIUWENSWARM_LOCKED}"; jw_ver="${jw_ver#v}"
   if [ "$jw_ver" = "$JIUWENSWARM_LOCKED" ]; then
     install_locked_venv "jiuwenswarm" "${HR_JIUWENSWARM_BASE_PYTHON:-python3}" "$TOOLS/jiuwenswarm-venv" jiuwenswarm.lock.txt jieba || return 1
+    python3 -I "$JIUWENSWARM_PATCH" "$(echo "$TOOLS"/jiuwenswarm-venv/lib/python3.*/site-packages/jiuwenswarm)" \
+      || { rm -rf "$TOOLS/jiuwenswarm-venv"; return 1; }
   else
     install_unlocked_venv "jiuwenswarm" "${HR_JIUWENSWARM_BASE_PYTHON:-python3}" "$TOOLS/jiuwenswarm-venv" "workswarm==$jw_ver" || return 1
   fi
@@ -2826,7 +2837,7 @@ install_backends() {
     install_base fast-agent "fast-agent" install_fast_agent || true
   fi
   JIUWENSWARM_PIN="${HR_JIUWENSWARM_VERSION:-$JIUWENSWARM_LOCKED}"; JIUWENSWARM_PIN="${JIUWENSWARM_PIN#v}"
-  if wanted jiuwenswarm && ! current jiuwenswarm "$(lock_ident "$JIUWENSWARM_PIN" "$JIUWENSWARM_LOCKED" jiuwenswarm.lock.txt)"; then
+  if wanted jiuwenswarm && ! current jiuwenswarm "$(jiuwenswarm_ident)"; then
     echo "[harnessrouter] installing JiuwenSwarm $JIUWENSWARM_PIN (Apache-2.0)…"
     install_base jiuwenswarm "JiuwenSwarm" install_jiuwenswarm || true
   fi
