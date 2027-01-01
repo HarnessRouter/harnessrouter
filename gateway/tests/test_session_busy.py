@@ -1819,8 +1819,11 @@ def test_a_call_made_without_a_lease_of_its_own_gives_the_session_back_too(play)
 def test_a_card_written_late_is_not_what_the_lists_show(play, monkeypatch, newer):
     async def scenario(g):
         sid, _ = await g.idle_session()
-        _, old = await g.running("one", sid)
         entered, resume, put = asyncio.Event(), asyncio.Event(), gw._trace_put
+        # Hold the first poll until Stop starts writing the card. Otherwise the turn can
+        # finish on the cancel flag first, leaving Stop no live turn to write a card for.
+        g.runner.stalls["poll", "one"] = entered
+        _, old = await g.running("one", sid)
 
         async def slow(key, data):
             if REQUEST.get() == "stop" and "/idx" in key:
@@ -1829,15 +1832,17 @@ def test_a_card_written_late_is_not_what_the_lists_show(play, monkeypatch, newer
             return await put(key, data)
         monkeypatch.setattr(gw, "_trace_put", slow)
         stop = g.stop(f"/v1/responses/{old}/cancel")
-        await entered.wait()
-        await g.free(sid)
-        _, new = await g.running("two", sid)
-        if newer == "has ended":
-            g.runner.finish.set()
+        try:
+            await entered.wait()
             await g.free(sid)
-            while (await g.response(new))["status"] == "in_progress":
-                await asyncio.sleep(0.01)
-        resume.set()
+            _, new = await g.running("two", sid)
+            if newer == "has ended":
+                g.runner.finish.set()
+                await g.free(sid)
+                while (await g.response(new))["status"] == "in_progress":
+                    await asyncio.sleep(0.01)
+        finally:
+            resume.set()
         assert (await stop).status_code == 200
         assert await g.card(sid) == (("running", new) if newer == "runs" else ("done", new))
         for item in [x["file_id"] for x in await gw._blob_list_all(f"{g.world.org}/idx")]:
