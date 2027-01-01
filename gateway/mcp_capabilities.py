@@ -71,11 +71,12 @@ _KINDS = {"skill": "skills", "plugin": "plugins", "mcp_server": "mcpServers"}
 _READ = {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True}
 _WRITE = {"readOnlyHint": False, "destructiveHint": True, "idempotentHint": True}
 _ASK = "This changes what the agent can do from its next task: ask the user first."
+_KEPT_OFF = "One that is switched off stays off when it is replaced."
 
 _TOOLS: list[tuple[str, dict, str, dict]] = [
     ("harness_skill_set", {**_WRITE, "openWorldHint": True},
-     f"Give a harness a skill, or replace the one it has under this name, and leave everything else as it is. {_ASK} Send "
-     "exactly one of `files`, `content` or `source`.",
+     f"Give a harness a skill, or replace the one it has under this name, and leave everything else as it is. "
+     f"{_KEPT_OFF} {_ASK} Send exactly one of `files`, `content` or `source`.",
      _obj(["harness_id", "name"], harness_id=_HID, name=_str("The skill's name, the same as in its SKILL.md."),
           files={**_FILES, "description": "The skill's folder, SKILL.md among the files."},
           content=_str("SKILL.md alone, for a skill of one file."),
@@ -85,12 +86,12 @@ _TOOLS: list[tuple[str, dict, str, dict]] = [
                   "description": "A public git repository to fetch the skill from now."})),
     ("harness_plugin_set", _WRITE,
      f"Install a plugin package on a harness, or replace the one it has under this name, and leave everything else as it "
-     f"is. A plugin can bring its own skills and MCP servers. {_ASK}",
+     f"is. A plugin can bring its own skills and MCP servers. {_KEPT_OFF} {_ASK}",
      _obj(["harness_id", "name", "files"], harness_id=_HID, name=_str("The plugin's name, the same as in its plugin.json."),
           files={**_FILES, "description": "The package, with plugin.json at its root."})),
     ("harness_server_set", _WRITE,
-     f"Give a harness an MCP server, or replace the one it has under this name, and leave everything else as it is. {_ASK} "
-     "Try the server with mcp_server_test before.",
+     f"Give a harness an MCP server, or replace the one it has under this name, and leave everything else as it is. "
+     f"{_KEPT_OFF} {_ASK} Try the server with mcp_server_test before.",
      _obj(["harness_id", "name", "url"], harness_id=_HID, name=_str("What the harness calls the server."),
           url=_str("The server's address."), transport={"type": "string", "enum": ["http", "sse"], "default": "http"},
           auth={"type": "string", "description": f"The server's bearer token: {_AUTH}. Empty for none."},
@@ -165,18 +166,19 @@ async def _change(seam: Seam, hid: str, change: Callable[[dict], None]) -> dict:
 
 
 async def _put(seam: Seam, hid: str, kind: str, name: str, entry: Callable[[dict | None], dict]) -> dict:
-    """One entry added, or the one of its name replaced in its place."""
-    was = {}
+    """One entry added and on, or the one of its name replaced in its place and as on or off as it was."""
+    was: dict = {}
 
     def change(h: dict) -> None:
         held = h[_KINDS[kind]]
         old = _find(held, name)
-        was["held"] = old is not None
-        new = entry(old)
+        was["held"], was["on"] = old is not None, old is None or _on(old)
+        new = {**entry(old), "enabled": was["on"]}
         h[_KINDS[kind]] = [new if e is old else e for e in held] if old is not None else [*held, new]
     saved = await _change(seam, hid, change)
-    return {"saved": saved, "answer": {"harness_id": hid, "kind": kind, "name": name, "enabled": True,
-                                       "replaced": was["held"]}}
+    now = _find(saved[_KINDS[kind]], name)
+    return {"saved": saved, "answer": {"harness_id": hid, "kind": kind, "name": name,
+                                       "enabled": was["on"] if now is None else _on(now), "replaced": was["held"]}}
 
 
 async def _skill_set(seam: Seam, a: dict) -> dict:
@@ -184,7 +186,7 @@ async def _skill_set(seam: Seam, a: dict) -> dict:
     if len(given) != 1:
         raise BadArgument("send exactly one of `files`, `content` or `source`.")
     out = await _put(seam, a["harness_id"], "skill", a["name"], lambda old: {
-        **({"id": old["id"]} if old and old.get("id") else {}), "name": a["name"], given[0]: a[given[0]], "enabled": True})
+        **({"id": old["id"]} if old and old.get("id") else {}), "name": a["name"], given[0]: a[given[0]]})
     entry = _find(out["saved"]["skills"], a["name"]) or {}
     source = entry.get("source") if isinstance(entry.get("source"), dict) else {}
     return {**out["answer"], **({"source": _pick(source, "url", "ref", "path", "commit")} if source else {})}
@@ -192,7 +194,7 @@ async def _skill_set(seam: Seam, a: dict) -> dict:
 
 async def _plugin_set(seam: Seam, a: dict) -> dict:
     out = await _put(seam, a["harness_id"], "plugin", a["name"], lambda old: {
-        "name": a["name"], "files": a["files"], "enabled": True})
+        "name": a["name"], "files": a["files"]})
     entry = _find(out["saved"]["plugins"], a["name"]) or {}
     return {**out["answer"], "skills": [str(s.get("name") or "") for s in entry.get("skills") or []],
             "mcp_servers": [str(s.get("name") or "") for s in entry.get("mcpServers") or []],
@@ -213,7 +215,7 @@ async def _server_set(seam: Seam, a: dict) -> dict:
             raise BadArgument(f"the server has {' and '.join(missing)} set and the call leaves it out. Send it again, or "
                               "empty to clear it. Nothing was changed.")
         return {**({"id": old["id"]} if old and old.get("id") else {}), "name": a["name"], "url": a["url"],
-                "transport": a.get("transport", "http"), "enabled": True,
+                "transport": a.get("transport", "http"),
                 **({"auth": a["auth"]} if a.get("auth") else {}), **({"headers": a["headers"]} if a.get("headers") else {})}
     return (await _put(seam, a["harness_id"], "mcp_server", a["name"], entry))["answer"]
 

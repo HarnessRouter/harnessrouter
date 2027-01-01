@@ -147,6 +147,23 @@ def test_a_new_plugin_leaves_a_switched_off_one_off(api):
     assert [(p["name"], p["enabled"]) for p in held(api, hid)["plugins"]] == [("tidy", False), ("other", True)]
 
 
+@pytest.mark.parametrize("kind, tool, args", [
+    ("skill", "harness_skill_set", {"content": SKILL.format("it") + "More words."}),
+    ("plugin", "harness_plugin_set", {"files": [{**PLUGIN[0], "content": PLUGIN[0]["content"].replace("tidy", "it")}, PLUGIN[1]]}),
+    ("mcp_server", "harness_server_set", {"url": "https://search.good.example/mcp"})])
+def test_a_replaced_one_stays_as_on_or_off_as_it_was_and_the_answer_says_so(api, kind, tool, args):
+    hid = made(api)
+
+    def put() -> tuple:
+        got = ok(call(api, tool, harness_id=hid, name="it", **args))
+        (entry,) = held(api, hid)[mc._KINDS[kind]]
+        return got["replaced"], got["enabled"], entry["enabled"]
+    assert put() == (False, True, True), "a new one starts on"
+    assert put() == (True, True, True)
+    ok(call(api, "harness_capability_switch", harness_id=hid, kind=kind, name="it", enabled=False))
+    assert put() == (True, False, False), "someone switched it off: a replacement doesn't bring it back"
+
+
 def test_a_change_made_in_between_is_never_overwritten(api, monkeypatch):
     hid = made(api, **FULL)
     read = gw.get_harness_public
