@@ -8,6 +8,8 @@ import '@/studio/styles/chrome.css';
 import '@/studio/styles/page.css';
 import '@/studio/styles/dialog.css';
 import '@/studio/styles/traces.css';
+import 'katex/dist/katex.min.css';
+import '@/components/formula/formula.css';
 import 'reifyui/styles/chat.css';
 // chip.css carries the Chip / Popover / CascadeMenu skins (the hosted tree inlines them in its
 // chat.css; the package factors them out) — without it every chip menu renders bare.

@@ -10,6 +10,8 @@ import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import rehypeSanitize from 'rehype-sanitize';
 import { ArtifactPanel, FileCard } from 'reifyui/agent-chat';
+import { CodeOrFormula } from '@/components/formula/Formula';
+import { withFormulas } from '@/lib/formulas';
 import { authHeaders, containerFileUrl, downloadFile, fetchFileBlob, type RespFile } from '@/lib/chat';
 import { harnessFetch } from '@/lib/hfetch';
 import { isInternalOutput, type Msg } from '@/lib/conversation';
@@ -200,7 +202,8 @@ function ZipAll({ url, count, name }: { url: string; count: number; name: string
   );
 }
 
-const md = (text: string) => <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeSanitize]}>{text}</ReactMarkdown>;
+const MD_PARTS = { code: CodeOrFormula };
+const md = (text: string) => <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeSanitize]} components={MD_PARTS}>{withFormulas(text)}</ReactMarkdown>;
 const fetchFile = (u: string) => harnessFetch(u, { headers: authHeaders() });
 const pdfOf = (u: string) => u.replace(/\/content(\?|$)/, '/pdf$1');
 async function parseWorkbook(buf: ArrayBuffer) {
