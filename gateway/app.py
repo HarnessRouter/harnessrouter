@@ -2636,6 +2636,11 @@ async def _effective_model_map() -> dict[str, str]:
     return mm
 
 
+# These harnesses' commands get no credential of the runner's, the image one (HR_IMAGE_KEY) included: the image skill's
+# script can't work there, so their turns are given neither.
+_NO_IMAGE_CREDENTIAL = frozenset({"deeptutor", "realtime", "tradingagents", "vimax"})
+
+
 async def _image_auth(sid: str, backend: str) -> dict | None:
     """Broker credentials for image generation, or None when nothing can serve an image model.
 
@@ -2646,7 +2651,7 @@ async def _image_auth(sid: str, backend: str) -> dict | None:
     are usually different providers: a Claude Code harness runs on Anthropic, which has no image
     API, so reusing the turn's credential would relay /images/generations there and 404.
     """
-    if not sid or (SANDBOX_TRUST != "owner" and not HR_BROKER_IMAGES):
+    if not sid or backend in _NO_IMAGE_CREDENTIAL or (SANDBOX_TRUST != "owner" and not HR_BROKER_IMAGES):
         return None
     mm = await _effective_image_model_map()
     if not mm:
@@ -15058,7 +15063,7 @@ async def _resp_execute(translator: _RespTranslator, *, org: str, member: str, s
             await _vertex_upsert(sid, {"models_seen": ",".join(seen + [model_req])})
     # Independent of which chat connection wins below: images are usually a different provider.
     image_auth = await _image_auth(sid, backend)
-    skills, skills_suppressed = _without_shadowing_image_skill(skills, skills_suppressed, image_auth, mcp_servers)
+    skills, skills_suppressed = _without_shadowing_image_skill(skills, skills_suppressed, image_auth, mcp_servers, backend)
     if "plugins" in rec:        # the record says what the turn was given, so after that change
         rec["plugins"].update(skills=[s_.get("name") for s_ in skills], skills_off=skills_suppressed)
     vision_auth = await _vision_auth(sid, backend) if backend == "hermes" else None
@@ -26886,7 +26891,7 @@ _IMAGE_SKILL = "imagegen"
 
 
 def _without_shadowing_image_skill(skills: list[dict], suppressed: list[str], image_auth: dict | None,
-                                   mcp_servers: list[dict]) -> tuple[list[dict], list[str]]:
+                                   mcp_servers: list[dict], backend: str = "") -> tuple[list[dict], list[str]]:
     """The built-in image skill works only through the turn's image credential (HR_IMAGE_*); with
     none its script refuses, "image generation is not configured for this Harness". On a harness
     that also carries the media tools, an agent read the skill first, took that sentence as final
@@ -26896,12 +26901,13 @@ def _without_shadowing_image_skill(skills: list[dict], suppressed: list[str], im
 
     Where the turn has no other way to make an image the skill stays, which is where this differs
     from the hosted service: on a self-hosted instance the person asking is the operator, and the
-    skill's refusal is what says to add an integration that serves an image model. A harness's own
+    skill's refusal is what says to add an integration that serves an image model. Except on a base whose
+    commands never get the credential (_NO_IMAGE_CREDENTIAL): no integration helps there. A harness's own
     skill of that name (files of its own, or a plugin's) is the harness's and stays."""
     builtin = (_builtin_skills().get(_IMAGE_SKILL) or {}).get("files")
     media = _HOSTED_MCP_PREFIX + _MEDIA_SERVER
-    if image_auth or not builtin or not any(
-            str(s.get("url") or "").split("?", 1)[0].rstrip("/").endswith(media) for s in mcp_servers or []):
+    if image_auth or not builtin or not (backend in _NO_IMAGE_CREDENTIAL or any(
+            str(s.get("url") or "").split("?", 1)[0].rstrip("/").endswith(media) for s in mcp_servers or [])):
         return skills, suppressed
     if any(s.get("name") == _IMAGE_SKILL and (s.get("plugin") or s.get("files") != builtin) for s in skills):
         return skills, suppressed
@@ -31835,6 +31841,8 @@ async def _setup_bases(org: str) -> dict:
         takes = bool(b.get("skills", True))
         bases[bid] = {"name": b["label"], "default": d if d in runs else runs[0], "models": list(runs), "skills": takes,
                       "environments": bool(b.get("environments", True)), "auto": takes and bid not in _SETUP_NOT_AUTO}
+        if backend in _NO_IMAGE_CREDENTIAL:
+            bases[bid]["image_skill"] = False
     return bases
 
 
@@ -33399,7 +33407,8 @@ async def list_bases(request: Request) -> dict:
             # skills of its own at run time that nothing outside a turn can enumerate, so
             # `builtinSkillsEnumerable` stays False: the console must say "and it brings its own"
             # rather than presenting this list as everything the agent has.
-            "builtinSkills": ([dict(s) for s in builtin_skills] if b.get("skills", True) else []),
+            "builtinSkills": ([dict(s) for s in builtin_skills if s["name"] != _IMAGE_SKILL or backend not in _NO_IMAGE_CREDENTIAL]
+                              if b.get("skills", True) else []),
             "builtinSkillsEnumerable": False,
             "takesSkills": bool(b.get("skills", True)),
             # False for a base whose runtime is remote (qoder): an environment is mounted on this

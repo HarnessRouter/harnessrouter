@@ -372,6 +372,7 @@ def settle(args: dict, inv: dict, base_req: str, model_req: str, seen: dict, job
     unread = set(inv.get("unread") or [])
     skills = sx._pick(args.get("skills"), inv.get("skills") or {}, MAX_SKILLS) if b.get("skills", True) else []
     plugins = sx._pick(args.get("plugins"), inv.get("plugins") or {}, MAX_PLUGINS)
+    skills, plugins = sx.images(b, skills, plugins, inv.get("plugins") or {})
     apps = sx._pick(_apps_of(args.get("apps")), inv.get("apps") or {}, MAX_APPS)
     servers = sx._pick(args.get("mcp_servers"), inv.get("mcp") or {}, MAX_SERVERS)
     env = str(args.get("environment") or "")

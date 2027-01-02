@@ -321,7 +321,7 @@ const DOT: Record<string, string> = { running: ' run', failed: ' bad', done: ' o
  *  setup was made (ms), whether it is the one open, whether it is playing, and opening it. */
 export interface RecordedRow { title: string; at: number; on: boolean; running?: boolean; onOpen?: () => void }
 
-export function TaskList({ setupName, list, f, setF, current, isNew, newOpen = isNew, recorded = null, recordedRetry, onOpen, onNew, onGone }: {
+export function TaskList({ setupName, list, f, setF, current, isNew, newOpen = isNew, recorded = null, recordedRetry, onOpen, onNew, onGone, waits }: {
   setupName: string;
   list: TaskList;
   f: TaskFilter;
@@ -341,6 +341,8 @@ export function TaskList({ setupName, list, f, setF, current, isNew, newOpen = i
   onNew: () => void;
   /** a task deleted from its row */
   onGone: (sid: string) => void;
+  /** the task stopped for a person's answer, where the page knows it: its card only says that it stopped */
+  waits?: (sid: string) => boolean;
 }) {
   useFeedTurns();      // a row's dot follows the feed (a turn's start and end) the moment it says so
   const [searching, setSearching] = useState(false);
@@ -472,7 +474,7 @@ export function TaskList({ setupName, list, f, setF, current, isNew, newOpen = i
         })}
         {listed.map((c) => {
           const sid = c.session_id, st = liveStateOf(c, feedTurnOf(sid)), sel = !isNew && sid === current, made = createdMs(c);
-          const word = STATE_WORD[st] || '';
+          const word = st === 'incomplete' && waits?.(sid) ? 'Needs an answer' : STATE_WORD[st] || '';
           const title = titleOf(c);
           // a task not running (a running one is stopped first) can be deleted from its row
           const canDel = st !== 'running';

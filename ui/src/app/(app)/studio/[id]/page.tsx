@@ -25,6 +25,7 @@ import type { TraceCard } from '@/lib/revamp-data';
 import { AgentHead, StackPanel, tabOf, useMedia, useSideOff, type SetupTab } from '@/components/hrui/setup/parts';
 import { Playground, type Slot } from '@/components/hrui/setup/Playground';
 import type { BranchDraft } from '@/components/hrui/setup/branch';
+import { requestExpired } from '@/components/hrui/setup/InputRequestCard';
 import { SetupSettings } from '@/components/hrui/setup/SetupSettings';
 import { channelOf, PublishPage, type Channel } from '@/components/hrui/setup/Publish';
 import { hasSettingsDraft, layerOf, useBrickNav, type CapTab, type LayerKey } from '@/components/hrui/setup/settingsModel';
@@ -37,7 +38,7 @@ import { FilesPanel, type OpenFile } from '@/components/hrui/setup/TurnFiles';
 import { PreviewGrip, usePreviewWidth } from '@/components/hrui/setup/PreviewGrip';
 import { BrowserControl, BrowserSlot, browserStepsOf, stepOf, useTaskBrowser } from '@/components/hrui/setup/BrowserSlot';
 import { TurnSteps, type TurnStepsOf } from '@/components/hrui/setup/AgentTurns';
-import { getPaneState, setPaneState, useConvState } from '@/lib/conversation';
+import { getConvState, getPaneState, setPaneState, useConvState, type AsstMsg } from '@/lib/conversation';
 import { isVoiceBase } from '@/lib/harness';
 import { takeFirstTest, type FirstTest } from '@/components/hrui/start/check';
 import { useBuildOf } from '@/components/hrui/start/build';
@@ -350,6 +351,11 @@ export default function SetupPage() {
     const past = tb.live?.open ? [] : browserStepsOf(taskMsgs);
     tb.show(past.length ? past[past.length - 1] : null);
   };
+  // a task read in this tab says itself what it stopped for; the list's card only says that it stopped
+  const waits = (sid: string) => {
+    const last = [...(getConvState(sid)?.msgs || [])].reverse().find((m): m is AsstMsg => m.role === 'assistant');
+    return last?.status === 'incomplete' && !!last.inputRequest && !requestExpired(last.inputRequest);
+  };
   return (
     <TurnSteps.Provider value={turnSteps}>
     {/* the preview's width is the page's (--pv-w), so the bar's tabs follow it as it is dragged */}
@@ -359,7 +365,7 @@ export default function SetupPage() {
         <TaskList setupName={row.h.name} list={list} f={f} setF={setF} current={testSid} isNew={isNew && !recOn} newOpen={!!slot && !slot.resume && !recOn}
           recorded={recShown ? { title: recShown.request, at: madeAt, on: recOn, running: recRunning, onOpen: openRecorded } : null}
           recordedRetry={rec.failed ? rec.retry : undefined}
-          onOpen={openTest} onNew={() => newTest()} onGone={gone} />
+          onOpen={openTest} onNew={() => newTest()} onGone={gone} waits={waits} />
         <div className="tk-d">
           {!slot ? (
             list.ready ? (list.failed && !list.all.length ? (

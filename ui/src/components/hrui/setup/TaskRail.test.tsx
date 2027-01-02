@@ -46,9 +46,9 @@ const frame = (sid: string, type: string, harness = H): FeedFrame => ({ session_
 let root: Root;
 let el: HTMLElement;
 let list: TL;
-function Rail({ cards = [] as TraceCard[] }) {
+function Rail({ cards = [] as TraceCard[], waits }: { cards?: TraceCard[]; waits?: (sid: string) => boolean }) {
   list = useTaskList(H, cards, 0);
-  return <TaskList setupName="Alpha" list={list} f={NO_FILTER} setF={() => undefined} current={null} isNew={false} onOpen={() => undefined} onNew={() => undefined} onGone={() => undefined} />;
+  return <TaskList setupName="Alpha" list={list} f={NO_FILTER} setF={() => undefined} current={null} isNew={false} onOpen={() => undefined} onNew={() => undefined} onGone={() => undefined} waits={waits} />;
 }
 const text = () => (el.textContent || '').replace(/\s+/g, ' ');
 const flush = async () => { for (let i = 0; i < 6; i++) await act(async () => { await Promise.resolve(); }); };
@@ -301,6 +301,15 @@ describe('the rows', () => {
     const del = Array.from(el.querySelectorAll('button.tk-rdel')).map((b) => b.getAttribute('aria-label'));
     expect(del).toEqual(['Delete task Task s_done', 'Delete task Task s_bad']);
     // a row says when the task last did something and how it ended, never who sent it
+    expect(text()).toContain('Task s_bad1 min ago · Failed');
+  });
+
+  test('a task that stopped for an answer says so; one that stopped short, and one of any other state, read as before', async () => {
+    harnessFetch.mockResolvedValueOnce(ok({ sessions: [card('s_ask', 'incomplete'), card('s_cut', 'incomplete'), card('s_bad', 'failed')], cursor: '' }));
+    await act(async () => { root.render(<Rail waits={(sid) => sid !== 's_cut'} />); });
+    await flush();
+    expect(text()).toContain('Task s_ask1 min ago · Needs an answer');
+    expect(text()).toContain('Task s_cut1 min ago · Incomplete');
     expect(text()).toContain('Task s_bad1 min ago · Failed');
   });
 

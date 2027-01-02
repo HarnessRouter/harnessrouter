@@ -129,7 +129,8 @@ def test_catalog_routes_match_uncached_per_base_views(monkeypatch, scenario):
             d = str((gw._MODEL_CATALOG.get(bk) or {}).get("default") or "")
             takes = bool(b.get("skills", True))
             setup[bid] = {"name": b["label"], "default": d if d in runs else runs[0], "models": runs, "skills": takes,
-                          "environments": bool(b.get("environments", True)), "auto": takes and bid not in gw._SETUP_NOT_AUTO}
+                          "environments": bool(b.get("environments", True)), "auto": takes and bid not in gw._SETUP_NOT_AUTO,
+                          **({"image_skill": False} if bk in gw._NO_IMAGE_CREDENTIAL else {})}
         return bases, models, setup
 
     exp_bases, exp_models, exp_setup = asyncio.run(uncached())
