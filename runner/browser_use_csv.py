@@ -1,4 +1,4 @@
-"""A bounded CSV export in the session root. No shell, arbitrary paths or browser access."""
+"""Bounded CSV and text exports in the session root. No shell, arbitrary paths or browser access."""
 import csv
 import hashlib
 import io
@@ -40,6 +40,20 @@ def export_csv(root: Path, disabled, filename: str, rows_json: str, previous_sha
         data = encode_rows(rows_json)
     except (ValueError, RecursionError, csv.Error):
         return False, "Use a small rectangular JSON array of strings without NUL characters."
+    return _save(root, filename, data, previous_sha256)
+
+
+def export_text(root: Path, disabled, filename: str, text: str):
+    if "write_text" in disabled:
+        return False, "Text export is disabled."
+    if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}\.txt", filename):
+        return False, "Use a simple filename such as notes.txt."
+    if len(text) > 128_000 or "\0" in text:
+        return False, "Use a small text file without NUL characters."
+    return _save(root, filename, text.encode("utf-8"), "")
+
+
+def _save(root, filename, data, previous_sha256):
     target = root / filename
     try:
         with tempfile.NamedTemporaryFile(dir=root, delete=False) as temp:
@@ -63,5 +77,5 @@ def export_csv(root: Path, disabled, filename: str, rows_json: str, previous_sha
     except FileExistsError:
         return False, "File exists. To update your export supply its previous SHA256."
     except OSError:
-        return False, "Could not save CSV in the workspace."
+        return False, "Could not save file in the workspace."
     return True, f"Saved {filename} SHA256 {hashlib.sha256(data).hexdigest()}"

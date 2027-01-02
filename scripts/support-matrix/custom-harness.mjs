@@ -241,6 +241,8 @@ try {
         method: 'POST', headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
           name: `matrix custom ${base}`, base,
+          ...(base === 'browser-use' && process.env.BROWSER_USE_MODEL
+            ? { default_model: process.env.BROWSER_USE_MODEL } : {}),
           system_prompt: 'You follow your skills exactly.',
           skills: [SKILL('matrix-stamp', nonce)],
           // the stamp the script must read: it exists ONLY here, never in a prompt or a skill file

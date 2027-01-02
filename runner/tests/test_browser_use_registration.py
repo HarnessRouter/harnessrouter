@@ -108,7 +108,7 @@ def exercise(server, backend, fixture, notice):
         for data in fixture.requests:
             assert data["model"] == case and "Use the fixture workspace." in str(data["messages"])
             names = sorted(t["function"]["name"] for t in data["tools"])
-            expected = ["browser_extract_text", "write_csv"]
+            expected = ["browser_extract_text", "write_csv", "write_text"]
             if case in ("question", "answer"):
                 expected.insert(0, "ask_user")
             assert names == expected, (case, names)

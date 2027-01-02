@@ -38,8 +38,8 @@ def test_public_base_capabilities(monkeypatch):
     assert row["status"] == "ready" and row["backend"] == BASE
     assert row["takesInputRequests"] and row["takesSkills"] and not row["takesEnvironments"]
     assert isinstance(row["builtinSkills"], list) and not row["defaultModel"]
-    assert len(row["tools"]) == 10 and len(_ACTIONS) == 8
-    assert {t["name"] for t in row["tools"]} == _ACTIONS | {"write_csv", "run_skill"}
+    assert len(row["tools"]) == 11 and len(_ACTIONS) == 8
+    assert {t["name"] for t in row["tools"]} == _ACTIONS | {"write_csv", "write_text", "run_skill"}
     assert all(t["enforcement"] == "hard" for t in row["tools"])
 
 

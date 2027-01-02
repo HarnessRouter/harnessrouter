@@ -37,7 +37,7 @@ def _validate(rows, *, loading=False):
             continue
         if len(row) != 4 or not row[2]:
             raise ValueError("Invalid Browser Use tool entry")
-        if row[1] not in _ACTIONS | {"write_csv", "run_skill"} and not re.fullmatch(r"mcp__[A-Za-z0-9_-]+__[A-Za-z0-9_-]+", row[1]):
+        if row[1] not in _ACTIONS | {"write_csv", "write_text", "run_skill"} and not re.fullmatch(r"mcp__[A-Za-z0-9_-]+__[A-Za-z0-9_-]+", row[1]):
             raise ValueError("Invalid Browser Use tool entry")
         kind, name, cid, value = row
         payload = json.loads(value)

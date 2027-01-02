@@ -154,6 +154,17 @@ try {
     // conversation itself; memory is measured by its own column (memories/).
     const hid = await page.evaluate(async (base) => { const r = await fetch('/api/harness/v1/harnesses', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: `matrix ${base} ${Date.now()}`, base, memory: 'none' }) }); return r.ok ? (await r.json()).id : ''; }, h).catch(() => '');
     if (!hid) { log(`HARNESS ${h} could not be made into a setup`); continue; }
+    if (h === 'browser-use') {
+      // A new setup has no implicit browser access. Grant only navigation on this matrix setup.
+      const granted = await page.evaluate(async (id) => {
+        const r = await fetch(`/api/harness/v1/harnesses/${id}/servers/plugs`, {
+          method: 'POST', headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ plugs: ['browser'], tools: { browser: ['navigate'] } }),
+        });
+        return r.ok;
+      }, hid);
+      if (!granted) throw new Error('Could not attach the managed browser to the Browser Use matrix setup');
+    }
     await openNewTask(hid);
     // the menu starts from the console's placeholder list and takes the gateway's catalog when it
     // lands: the catalog says how many models this harness serves, so wait until the menu has them

@@ -132,7 +132,7 @@ def runner_roundtrip(s, job, workspace):
     assert all(code in (200, 202) for _, code in s.rpc)
     assert any(msg["method"] == "tools/list" for msg, _ in s.rpc)
     calls = [{"name": "browser_navigate", "arguments": {"url": s.page}}]
-    names = ["browser_navigate"]
+    names = ["browser_navigate", "write_text"]
     if s.export:
         calls.append({"name": "browser_extract_text", "arguments": {}})
         names += ["browser_extract_text", "write_csv"]

@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import uuid
 
 from browser_use_browser import BrowserAccess, browser_agent, call_custom, custom_tools, validate_plugs
-from browser_use_csv import export_csv
+from browser_use_csv import export_csv, export_text
 import browser_use_skills
 from browser_use_history import run_turn
 from browser_use_input import enabled, incomplete
@@ -77,6 +77,8 @@ async def _turn(job, token):
                         stop.set()
                 elif name in custom:
                     ok, text = await asyncio.to_thread(call_custom, custom, name, args)
+                elif name == "write_text":
+                    ok, text = await asyncio.to_thread(export_text, cwd, job["tools_disabled"], **args)
                 elif name == "write_csv":
                     ok, text = await asyncio.to_thread(export_csv, cwd, job["tools_disabled"], **args)
                 elif access is not None:
@@ -87,6 +89,7 @@ async def _turn(job, token):
             return {"ok": ok, "text": text}
 
         agent = browser_agent(llm, access.names if access else (), invoke, custom=custom, can_ask=enabled(job),
+                              can_write_text="write_text" not in job["tools_disabled"],
                               can_export="write_csv" not in job["tools_disabled"],
                               autonomous=job.get("autonomous", False), can_run=bool(scripts),
                               agent_doc="\n\n".join(filter(None, (job["agent_doc"], notes))))

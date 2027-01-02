@@ -78,6 +78,17 @@ class BackendTests(unittest.TestCase):
         call_custom(tools, "mcp__docs__lookup", {"arguments_json": '{"nested":[true]}'})
         client.call.assert_called_once_with("lookup", {"nested": [True]})
 
+    def test_text_artifact_is_create_only_and_scoped(self):
+        from browser_use_csv import export_text
+
+        for name in ("../other.txt", "nested/file.txt", ".env", "script.py", "test.csv"):
+            self.assertFalse(export_text(self.cwd, [], name, "HELLO")[0])
+        self.assertFalse(export_text(self.cwd, ["write_text"], "hello.txt", "HELLO")[0])
+        self.assertFalse(export_text(self.cwd, [], "hello.txt", "x" * 128001)[0])
+        self.assertTrue(export_text(self.cwd, [], "hello.txt", "HELLO")[0])
+        self.assertFalse(export_text(self.cwd, [], "hello.txt", "changed")[0])
+        self.assertEqual((self.cwd / "hello.txt").read_bytes(), b"HELLO")
+
     def test_invalid_limits_or_interpreter(self):
         for args in (dict(max_turns=0), dict(timeout_seconds=-1), dict(python="python")):
             with self.subTest(args=args), self.assertRaises(ValueError):

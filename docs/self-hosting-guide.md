@@ -1924,6 +1924,17 @@ It cannot run Python against the browser. The browser closes at the end of
 each turn. A follow-up can use earlier observations, but it must reopen the
 page to check its current contents.
 
+A setup can also use Streamable HTTP MCP tools through the runner relay. Each
+appears as `mcp__server__tool`. Stdio and legacy SSE servers are not supported
+by this driver. The `write_text` tool creates a new, small `.txt` file in the
+workspace root and cannot replace an existing file.
+
+Only install skills you trust. The driver reads the current bundle's SKILL.md.
+On a sandboxed runner with network confinement it can run an installed Python
+script by ID with `run_skill`. The script runs in the session workspace with
+standard-library Python and can change workspace files. It cannot take a
+model-supplied command or script body. Disable `run_skill` to withhold execution.
+
 ### TradingAgents
 
 Add `tradingagents` to `HR_BACKENDS`. Choose an OpenAI, OpenRouter, Vercel AI

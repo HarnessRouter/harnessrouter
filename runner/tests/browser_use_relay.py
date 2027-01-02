@@ -102,7 +102,7 @@ def exercise(s, cwd):
                 plugs.update(name="docs", disabled_tools=["browser_snapshot", "python", "browser_navigate"])
             servers = server._mcp_through_relay([plugs])
             tokens.append(servers[0]["url"].split("/")[-2])
-            disabled = ["mcp__plugs__browser_navigate", "write_csv"]
+            disabled = ["mcp__plugs__browser_navigate", "write_csv", "write_text"]
             if case == "disabled":
                 disabled.append(READ)
             env = dict(HOME=cwd, OPENAI_API_KEY="ambient-key", HTTP_PROXY="http://invalid")
