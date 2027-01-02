@@ -3200,7 +3200,8 @@ async def _prior_session_totals(prefix: str, manifest: dict | None = None) -> tu
 def _card_title(prior: dict, user_text: str, sid: str) -> tuple[str, bool]:
     """A session card's title, and whether a person chose it. A chosen title (PATCH /v1/sessions,
     `title_custom` on the card) survives every later turn; otherwise the card is named after the
-    first line of this turn's message, and failing that after the session. ONE decision for the
+    first line of the task's first message and keeps that name (an answer to a question, a "yes, go on",
+    is no name for the task), and failing that after the session. ONE decision for the
     running card written at accept and the terminal card written at finish: the finish used to
     name the card from the message on its own, so a name the person had given lasted exactly
     until the next turn ended (a kit's "Direct message" session was renamed after the question it
@@ -3208,6 +3209,9 @@ def _card_title(prior: dict, user_text: str, sid: str) -> tuple[str, bool]:
     chosen = str(prior.get("title") or "") if str(prior.get("title_custom") or "") == "1" else ""
     if chosen:
         return chosen, True
+    first = str(prior.get("title") or "")
+    if first and first not in (sid[:16], "Voice call"):        # those two stand in until there is a message
+        return first, False
     text = (user_text or "").strip()
     return (text.splitlines()[0][:120] if text else sid[:16]), False
 

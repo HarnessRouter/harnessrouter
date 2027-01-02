@@ -9,12 +9,13 @@ import { createRoot, type Root } from 'react-dom/client';
 
 const harnessFetch = jest.fn();
 const toast = jest.fn();
+let mockPanel: { renderMarkdown: (text: string) => { props: Record<string, unknown> & { onOpen: (path: string) => void } } };
 jest.mock('react-markdown', () => ({ __esModule: true, default: () => null }));
 jest.mock('remark-gfm', () => ({ __esModule: true, default: () => null }));
 jest.mock('rehype-sanitize', () => ({ __esModule: true, default: () => null }));
 jest.mock('reifyui/agent-chat', () => ({
   FileCard: ({ name }: { name: string }) => <div className="uic-filecard">{name}</div>,
-  ArtifactPanel: () => null,
+  ArtifactPanel: (p: typeof mockPanel) => { mockPanel = p; return null; },
 }));
 jest.mock('@/lib/chat', () => ({
   authHeaders: () => ({ 'x-harness-org': 'org_1' }),
@@ -26,7 +27,7 @@ jest.mock('@/lib/hfetch', () => ({ harnessFetch: (...a: unknown[]) => harnessFet
 jest.mock('@/lib/conversation', () => ({ isInternalOutput: (n?: string) => n === 'AGENTS.md' }));
 jest.mock('../toast', () => ({ toast: (m: string) => toast(m) }));
 
-import { archiveOf, FileCards, filesOf, linkedFile, plainSentence, zipFileName } from './TurnFiles';
+import { archiveOf, FileCards, FilesPanel, filesOf, linkedFile, plainSentence, zipFileName } from './TurnFiles';
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
@@ -125,7 +126,7 @@ describe('a reply link opens its file in the preview', () => {
     const to = linkedFile(made, 'site/index v2.html', 'hsess_1');
     expect(to?.key).toBe('path:site/index v2.html');
     expect(to?.files.slice(0, 1)).toEqual(made);
-    expect(to?.files[1]).toEqual({ key: 'path:site/index v2.html', name: 'index v2.html', path: 'site/index v2.html',
+    expect(to?.files[1]).toEqual({ key: 'path:site/index v2.html', name: 'index v2.html', path: 'site/index v2.html', sid: 'hsess_1',
       url: '/api/harness/a/hsess_1/site/index%20v2.html' });
   });
 
@@ -133,4 +134,14 @@ describe('a reply link opens its file in the preview', () => {
     expect(linkedFile(made, 'notes.md', undefined)).toBeNull();
     expect(linkedFile(made, 'notes.md', '')).toBeNull();
   });
+});
+
+test('a Markdown file in the preview is drawn with its own place, its task and the files beside it; a file it names opens there', () => {
+  const made = filesOf([{ role: 'assistant', status: 'done', files: [file(1, { filename: 'reports/report.md' }), file(2, { filename: 'reports/charts/a.svg' })] }] as unknown as Parameters<typeof filesOf>[0]);
+  const onSelect = jest.fn();
+  act(() => { root.render(<FilesPanel harnessId="chrn_1" files={made} active="cfile_1" onSelect={onSelect} onClose={() => {}} overlay={false} />); });
+  const drawn = mockPanel.renderMarkdown('![Price](charts/a.svg)').props;
+  expect(drawn).toMatchObject({ text: '![Price](charts/a.svg)', sid: 'hsess_1', harnessId: 'chrn_1', file: 'reports/report.md', produced: ['reports/report.md', 'reports/charts/a.svg'] });
+  drawn.onOpen('reports/charts/a.svg');
+  expect(onSelect).toHaveBeenCalledWith('cfile_2');
 });

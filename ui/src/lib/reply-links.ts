@@ -18,19 +18,32 @@ export function isWorkspaceHref(href: string): boolean {
     || (!href.startsWith('/') && /\.[A-Za-z0-9]{1,8}$/.test(href));
 }
 
+/** The link as decoded, or as written when it has a stray %. `./src/index.ts` and `src/./index.ts` name `src/index.ts`. */
+function decodedHref(href: string): string {
+  let written = href;
+  try { written = decodeURIComponent(href); } catch { /* a stray %: the link as written */ }
+  return written.replace(/(^|\/)(?:\.\/)+/g, '$1');
+}
+
 /** A link names only a file inside the task's folder: a path with a `..` or `.` part names none. */
 const outside = (path: string): boolean => path.split('/').some((x) => x === '..' || x === '.');
+
+/** A file of this very task written by its full place on the machine (`/data/workspaces/<the task's id>/a/b.svg`), as
+ *  `/workspace/a/b.svg`; any other link, another task's included, as it is. */
+function ownPlace(href: string, sid?: string): string {
+  const at = sid ? `/data/workspaces/${sid}/` : '';
+  const from = href.replace(/^sandbox:/, '');
+  return at && from.startsWith(at) ? `/workspace/${from.slice(at.length)}` : href;
+}
 
 /** What a reply's link names: null when it is not a file of the workspace (a web address, an anchor,
  *  an address of the console's own), '' when it names a file the task did not make (drawn as plain
  *  text), otherwise the file's path in the workspace. `made`: the paths of the files the task made;
- *  with none known yet, a name is taken as written. */
-export function replyFilePath(href: string | undefined, made: readonly string[] = []): string | null {
-  if (!href) return null;
-  let written = href;
-  try { written = decodeURIComponent(href); } catch { /* a stray %: the link as written */ }
-  // `./src/index.ts` and `src/./index.ts` name `src/index.ts`.
-  written = written.replace(/(^|\/)(?:\.\/)+/g, '$1');
+ *  with none known yet, a name is taken as written. `sid`: the task's id, for a file named by its full place. */
+export function replyFilePath(link: string | undefined, made: readonly string[] = [], sid?: string): string | null {
+  if (!link) return null;
+  const href = ownPlace(link, sid);
+  const written = decodedHref(href);
   if (!isWorkspaceHref(href)) {
     // Extensionless names are links only when the task actually produced that relative path.
     if (/^(?:[a-z][a-z0-9+.-]*:|[/?#])/i.test(written)) return null;
@@ -52,6 +65,18 @@ export function replyFilePath(href: string | undefined, made: readonly string[] 
     }
   }
   return path;
+}
+
+/** What a link written inside one of the task's own files names (`opened`: that file's path): the file the task made at that
+ *  place beside it, then whatever the same link names in an answer. Nothing is reached by going up (`..`). */
+export function filePathBeside(opened: string, href: string | undefined, made: readonly string[] = [], sid?: string): string | null {
+  const written = decodedHref(href || '');
+  if (written && !/^(?:[a-z][a-z0-9+.-]*:|[/?#])/i.test(written)) {
+    if (outside(written)) return '';
+    const beside = opened.split('/').slice(0, -1).concat(written).join('/');
+    if (made.includes(beside)) return beside;
+  }
+  return replyFilePath(href, made, sid);
 }
 
 /** A `sandbox:` link, as some agents write the files they made. Markdown's own sanitizer blanks a

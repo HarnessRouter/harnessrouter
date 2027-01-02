@@ -1,13 +1,13 @@
 'use client';
 // How an agent's prose is drawn in a task (its replies, a trace step's content): Markdown, with the
 // links a reply makes to files of its own workspace pointed at the task's file address.
-import { createContext, useContext, useEffect, useMemo, useRef, type MouseEvent } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, type MouseEvent } from 'react';
 import ReactMarkdown, { defaultUrlTransform, type Components, type UrlTransform } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { ReplyPicture } from './ReplyPicture';
 import { CodeOrFormula } from '@/components/formula/Formula';
 import { withFormulas } from '@/lib/formulas';
-import { isSandboxHref, pathSegments, replyFilePath } from '@/lib/reply-links';
+import { filePathBeside, isSandboxHref, pathSegments, replyFilePath } from '@/lib/reply-links';
 
 // Agent replies name workspace files as /workspace/... or sandbox: links, which point nowhere as
 // written. They resolve against the files this task produced (lib/reply-links), at the task's own
@@ -27,8 +27,10 @@ const asked = (e: MouseEvent) => e.button !== 0 || e.metaKey || e.ctrlKey || e.s
 // components are made from, each new list was a new kind of picture, and every one was taken down and read again.
 const Produced = createContext<string[] | undefined>(undefined);
 
-export function Md({ text, sid, harnessId, produced, onOpen }: {
+export function Md({ text, sid, harnessId, produced, onOpen, file }: {
   text: string; sid?: string; harnessId?: string; produced?: string[];
+  /** the text is this file of the task, opened: its links and pictures are looked for beside it first */
+  file?: string;
   /** open a file of this task in the signed-in view (the preview beside the conversation) */
   onOpen?: (path: string) => void;
 }) {
@@ -36,11 +38,14 @@ export function Md({ text, sid, harnessId, produced, onOpen }: {
   const open = useRef(onOpen);
   useEffect(() => { open.current = onOpen; });
   const canOpen = !!onOpen;
+  const ofTask = !!sid && !!harnessId;
+  const pathOf = useCallback((href: string | undefined, made?: string[]) => (file ? filePathBeside(file, href, made, sid)
+    : ofTask ? replyFilePath(href, made, sid) : null), [file, sid, ofTask]);
   const components = useMemo<Components>(() => ({
     code: CodeOrFormula,
     a: function ReplyLink({ href, children }) {
       const produced = useContext(Produced);
-      const path = sid && harnessId ? replyFilePath(href, produced) : null;
+      const path = pathOf(href, produced);
       if (path === '') return <>{children}</>;
       if (path && sid && harnessId) {
         const onClick = canOpen ? (e: MouseEvent) => {
@@ -53,22 +58,23 @@ export function Md({ text, sid, harnessId, produced, onOpen }: {
             target="_blank" rel="noreferrer" onClick={onClick}>{children}</a>
         );
       }
-      if (href && isSandboxHref(href)) return <>{children}</>;   // no task to resolve it against
+      if (path || (href && isSandboxHref(href))) return <>{children}</>;   // no task to resolve it against
+      if (href?.startsWith('#')) return <a href={href}>{children}</a>;   // a footnote and its way back, on this page
       return <a href={href} target="_blank" rel="noreferrer">{children}</a>;
     },
     img: function ReplyImage({ src, alt }) {
       const produced = useContext(Produced);
       const from = typeof src === 'string' ? src : '';
-      const path = sid && harnessId ? replyFilePath(from, produced) : null;
-      if (path && sid) {
+      const path = pathOf(from, produced);
+      if (path && sid && harnessId) {
         return <ReplyPicture sid={sid} path={path} alt={alt} made={!!produced?.includes(path)}
           onOpen={canOpen ? () => open.current?.(path) : undefined} />;
       }
-      if (path === '' || !from || isSandboxHref(from)) return <>{alt}</>;
+      if (path !== null || !from || isSandboxHref(from)) return <>{alt}</>;
       // a picture elsewhere is a link: drawn, it would tell that server who reads the answer, and when
       return <a href={from} target="_blank" rel="noreferrer">{alt || from}</a>;
     },
-  }), [sid, harnessId, canOpen]);
+  }), [sid, harnessId, canOpen, pathOf]);
   return (
     <Produced.Provider value={produced}>
       <ReactMarkdown remarkPlugins={[remarkGfm]} urlTransform={keepSandbox} components={components}>{withFormulas(text)}</ReactMarkdown>

@@ -51,3 +51,46 @@ test('another file in its place never leaves the old picture there', async () =>
   await draw(['orbit.svg', 'later.svg'], 'later.svg');
   expect(el.querySelector('img')).toBeNull();
 });
+
+const SVG = `data:image/svg+xml;charset=utf-8,${encodeURIComponent('<svg/>')}`;
+const report = (text: string, file = 'reports/report.md') => act(async () => {
+  root.render(<Md text={text} sid="hsess_1" harnessId="chrn_1" file={file} onOpen={() => undefined}
+    produced={['charts/a.svg', 'reports/report.md', 'reports/charts/a.svg']} />);
+});
+
+test('an opened report draws the picture beside it, read with the sign-in, an SVG only as an image', async () => {
+  await report('![Price](charts/a.svg)');
+  expect(read.mock.calls).toEqual([['/api/harness/a/hsess_1/reports/charts/a.svg']]);
+  expect(el.querySelector('img')?.getAttribute('src')).toBe(SVG);
+  expect(el.querySelector('svg, iframe, object, embed')).toBeNull();
+  await report('![Price](charts/a.svg)', 'report.md');
+  expect(read).toHaveBeenLastCalledWith('/api/harness/a/hsess_1/charts/a.svg');
+});
+
+test.each(['../charts/a.svg', '%2e%2e/charts/a.svg', 'charts/../../charts/a.svg', 'missing.svg'])('an opened report reads nothing for %s: its words stay', async (src) => {
+  await report(`![Price](${src})`);
+  expect(el.querySelector('img, a')).toBeNull();
+  expect(el.textContent).toBe('Price');
+  expect(read).not.toHaveBeenCalled();
+});
+
+test.each(['https://elsewhere.example/a.svg', '//elsewhere.example/a.svg', '/data/workspaces/hsess_2/charts/a.svg'])('%s is a link the reader may choose, in an answer and in an opened report', async (src) => {
+  await report(`![Price](${src})`);
+  expect(el.querySelector('img')).toBeNull();
+  expect(el.querySelector('a')?.getAttribute('href')).toBe(src);
+  await draw(['charts/a.svg'], src);
+  expect(el.querySelector('img')).toBeNull();
+  expect(read).not.toHaveBeenCalled();
+});
+
+test('this task\'s own file by its full place is drawn like any other', async () => {
+  await draw(['charts/a.svg'], '/data/workspaces/hsess_1/charts/a.svg');
+  expect(read.mock.calls).toEqual([['/api/harness/a/hsess_1/charts/a.svg']]);
+  expect(el.querySelector('img')).not.toBeNull();
+});
+
+test('a report opened with no task to read from keeps a picture\'s words, never a dead link', async () => {
+  await act(async () => { root.render(<Md text="![Price](charts/a.svg)" file="report.md" produced={['charts/a.svg', 'report.md']} />); });
+  expect(el.innerHTML).toBe('Price');
+  expect(read).not.toHaveBeenCalled();
+});

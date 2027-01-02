@@ -6,19 +6,17 @@
 // sign-in (a bare src would be refused), so the preview fetches through harnessFetch, and
 // spreadsheets parse with the console's own xlsx.
 import { useEffect, useMemo, useState } from 'react';
-import ReactMarkdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
-import rehypeSanitize from 'rehype-sanitize';
 import { ArtifactPanel, FileCard } from 'reifyui/agent-chat';
-import { CodeOrFormula } from '@/components/formula/Formula';
-import { withFormulas } from '@/lib/formulas';
 import { authHeaders, containerFileUrl, downloadFile, fetchFileBlob, type RespFile } from '@/lib/chat';
 import { harnessFetch } from '@/lib/hfetch';
 import { isInternalOutput, type Msg } from '@/lib/conversation';
 import { pathSegments } from '@/lib/reply-links';
 import { toast } from '../toast';
+import { Md } from './TaskThread';
 
-export type OpenFile = { key: string; name: string; url: string; path?: string; size?: number; turn?: number };
+export type OpenFile = { key: string; name: string; url: string; path?: string; size?: number; turn?: number;
+  /** the task it is a file of */
+  sid?: string };
 
 const TEXT = /\.(md|markdown|txt|json|csv|tsv|log|ya?ml|xml|html?|css|jsx?|tsx?|py|sh|sql|toml|ini|env)$/i;
 const IMAGE = /\.(png|jpe?g|gif|webp|avif|bmp)$/i;
@@ -65,7 +63,7 @@ export function filesOf(msgs: Msg[]): OpenFile[] {
       if (seen.has(k)) continue;
       seen.add(k);
       const bytes = (f as RespFile & { bytes?: number }).bytes;
-      out.push({ key: k, name: base(f.filename), url: containerFileUrl(f), path: f.filename, turn,
+      out.push({ key: k, name: base(f.filename), url: containerFileUrl(f), path: f.filename, turn, sid: f.container_id,
         ...(typeof bytes === 'number' ? { size: bytes } : {}) });
     }
   }
@@ -74,13 +72,13 @@ export function filesOf(msgs: Msg[]): OpenFile[] {
 
 /** What opens when a reply's link names a file of its task (#594), as the preview's files and the one
  *  shown: the file's own entry when the conversation made it, read by its id with the sign-in as its
- *  card is; otherwise the file at that path in the task's workspace, through the signed-in read by
+ *  card is; a folder at the first file made in it; otherwise the file at that path in the task's workspace, through the signed-in read by
  *  path (the gateway's /a/{session}/{path}, which asks what the content read asks). Null with no task. */
 export function linkedFile(files: OpenFile[], path: string, sid?: string): { files: OpenFile[]; key: string } | null {
-  const hit = files.find((f) => f.path === path);
+  const hit = files.find((f) => f.path === path) || files.find((f) => (f.path || '').startsWith(`${path.replace(/\/+$/, '')}/`));
   if (hit) return { files, key: hit.key };
   if (!sid || !path) return null;
-  const own: OpenFile = { key: `path:${path}`, name: base(path), path,
+  const own: OpenFile = { key: `path:${path}`, name: base(path), path, sid,
     url: `/api/harness/a/${encodeURIComponent(sid)}/${pathSegments(path)}` };
   return { files: [...files, own], key: own.key };
 }
@@ -202,8 +200,6 @@ function ZipAll({ url, count, name }: { url: string; count: number; name: string
   );
 }
 
-const MD_PARTS = { code: CodeOrFormula };
-const md = (text: string) => <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeSanitize]} components={MD_PARTS}>{withFormulas(text)}</ReactMarkdown>;
 const fetchFile = (u: string) => harnessFetch(u, { headers: authHeaders() });
 const pdfOf = (u: string) => u.replace(/\/content(\?|$)/, '/pdf$1');
 async function parseWorkbook(buf: ArrayBuffer) {
@@ -217,11 +213,18 @@ async function parseWorkbook(buf: ArrayBuffer) {
 }
 
 /** The preview: docked beside the conversation, or a drawer from the right where the page is narrow. */
-export function FilesPanel({ files, active, onSelect, onClose, overlay }: {
+export function FilesPanel({ files, active, onSelect, onClose, overlay, harnessId }: {
   files: OpenFile[]; active: string | null; onSelect: (key: string) => void; onClose: () => void; overlay: boolean;
+  /** the setup the files' task is of, for the links in a Markdown file */
+  harnessId?: string;
 }) {
   const list = useMemo(() => files, [files]);
-  if (!active || !list.some((f) => f.key === active)) return null;
+  const paths = useMemo(() => files.map((f) => f.path || ''), [files]);
+  const file = list.find((f) => f.key === active);
+  if (!active || !file) return null;
+  // a Markdown file is drawn as an answer is: its pictures and links are this task's own files, or plain links
+  const md = (text: string) => <Md text={text} sid={file.sid} harnessId={harnessId} produced={paths} file={file.path}
+    onOpen={(path) => { const to = linkedFile(files, path); if (to) onSelect(to.key); }} />;
   return (
     <ArtifactPanel files={list} active={active} onSelect={onSelect} onClose={onClose} overlay={overlay}
       fetchFile={fetchFile} renderMarkdown={md} officePdfUrl={pdfOf} parseWorkbook={parseWorkbook}
