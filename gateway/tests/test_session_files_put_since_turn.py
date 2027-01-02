@@ -183,6 +183,47 @@ async def test_cold_restore_keeps_the_agents_changes_and_only_replays_later_app_
     assert rec["app_writes_reapplied"] == 1
 
 
+@pytest.mark.parametrize("fails", ["the write", "the read of what was saved"])
+async def test_a_save_that_could_not_be_put_back_is_tried_again(box, monkeypatch, capsys, fails):
+    """The turn's own checkpoint is newer than the save, so no later restore would put it back."""
+    for name in ("a.md", "b.md"):
+        await box.put(name, b"by a person")
+    box.live.clear()                                     # a cold sandbox
+    monkeypatch.setattr(gw, "_REAPPLY_PAUSES", (0, 0), raising=False)
+    on, name = (gw.BACKING.workspace, "write") if fails == "the write" else (gw, "_capture_state")
+    real, calls = getattr(on, name), []
+
+    async def once(*a, **k):
+        calls.append(a[1] if fails == "the write" else "")
+        if len(calls) == 1:
+            raise httpx.ConnectError("gone for a moment")
+        return await real(*a, **k)
+    monkeypatch.setattr(on, name, once)
+    assert await gw._reapply_app_writes(box.sid, 1.0) == 2
+    assert box.live == {"a.md": b"by a person", "b.md": b"by a person"}
+    assert len(calls) == (3 if fails == "the write" else 2)      # only what failed is asked again
+    assert "not put back" not in capsys.readouterr().out
+
+
+async def test_a_save_that_can_never_be_put_back_ends_the_tries_and_is_logged(box, monkeypatch, capsys):
+    await box.put("a.md", b"by a person")
+    monkeypatch.setattr(gw, "_REAPPLY_PAUSES", (0, 0), raising=False)
+    calls = []
+
+    async def never(*a):
+        calls.append(a)
+        return False
+    monkeypatch.setattr(gw.BACKING.workspace, "write", never)
+    assert await gw._reapply_app_writes(box.sid, 1.0) == 0 and len(calls) == 3
+    out = capsys.readouterr().out
+    assert "app writes not put back" in out and "a.md" not in out
+
+
+async def test_the_time_of_the_save_is_not_in_the_sessions_answer(box):
+    await box.record(ws_checkpoint_at="300.0")
+    assert "ws_checkpoint_at" not in await gw.session_detail(box.sid, None)
+
+
 async def test_an_archive_saved_while_a_turn_ran_counts_from_when_it_was_saved(box):
     """It commits nothing, so its git folder is as old as the turn before; the session says when it was taken."""
     now = time.time()

@@ -7913,7 +7913,7 @@ async def session_detail(sid: str, request: Request) -> dict:
     (title, model, event_count, last_response_id, result)."""
     org, v = await _owned_session(request, sid)
     out = {"session_id": sid,
-           **{k: val for k, val in v.items() if k not in ("id", "pk", "label", "turn_lease", "ws_key", "ws_key_before")}}
+           **{k: val for k, val in v.items() if k not in ("id", "pk", "label", "turn_lease", "ws_key", "ws_key_before", "ws_checkpoint_at")}}
     if "branched_from" in out:
         out["branched_from"] = _branch_origin(out["branched_from"])
     base = _prefix_from_vertex(sid, v)
@@ -18744,6 +18744,9 @@ async def _cfile_by_name(sid: str, state=None) -> dict[str, str]:
     return {name: cid for name, (cid, _app) in (state[0] if state else await _newest_captures(sid)).items()}
 
 
+_REAPPLY_PAUSES = (0.3, 1.0)          # then what could not be put back is tried again
+
+
 async def _reapply_app_writes(sid: str, checkpoint_at: float = 0.0) -> int:
     """Put back the files an APP wrote since the last checkpoint, into a freshly hydrated workspace.
 
@@ -18755,25 +18758,37 @@ async def _reapply_app_writes(sid: str, checkpoint_at: float = 0.0) -> int:
     A checkpoint can contain an agent edit or deletion without a new capture for that path.
     The newest capture may therefore still be the app's older copy. Replay only writes after
     the checkpoint, whether it was taken mid-turn or at the end. For older sessions without
-    a checkpoint time, keep the original newest-capture rule."""
-    stamps: dict[str, float] = {}
-    try:
-        caps = ((await _capture_state(sid, stamps))[0] if checkpoint_at
-                else await _newest_captures(sid))
-    except Exception:  # noqa: BLE001 — blob store unavailable: the turn still runs
-        return 0
+    a checkpoint time, keep the original newest-capture rule.
+
+    The turn that runs now ends in a newer checkpoint, and no later restore looks at these writes again. So one
+    that can't be put back is tried again, and one that still can't is said in the log."""
+    left: dict[str, str] | None = None
     n = 0
-    for name, (cid, from_app) in caps.items():
-        if not from_app or not _ws_path_allowed(name):    # an app's write of this kind from before the rule stays out
-            continue
-        if checkpoint_at and stamps.get(name, 0.0) <= checkpoint_at:
-            continue
-        try:
-            got = await _container_file_bytes(sid, cid)
-            if got and await BACKING.workspace.write(sid, name, got[0]):
-                n += 1
-        except Exception:  # noqa: BLE001
-            continue
+    for pause in (*_REAPPLY_PAUSES, None):
+        if left is None:
+            stamps: dict[str, float] = {}
+            try:
+                caps = ((await _capture_state(sid, stamps))[0] if checkpoint_at
+                        else await _newest_captures(sid))
+                left = {name: cid for name, (cid, from_app) in caps.items()
+                        if from_app and _ws_path_allowed(name)    # an app's write of this kind from before the rule stays out
+                        and not (checkpoint_at and stamps.get(name, 0.0) <= checkpoint_at)}
+            except Exception:  # noqa: BLE001 — blob store unavailable: the turn still runs
+                pass
+        for name, cid in list((left or {}).items()):
+            try:
+                got = await _container_file_bytes(sid, cid)
+                if got and await BACKING.workspace.write(sid, name, got[0]):
+                    del left[name]
+                    n += 1
+            except Exception:  # noqa: BLE001
+                continue
+        if left is not None and not left:
+            break
+        if pause is not None:
+            await asyncio.sleep(pause)
+    if left is None or left:
+        print(f"[hydrate] app writes not put back sid={sid} {'unread' if left is None else len(left)}", flush=True)
     if n:
         print(f"[hydrate] re-applied {n} app write(s) sid={sid}", flush=True)
     return n
