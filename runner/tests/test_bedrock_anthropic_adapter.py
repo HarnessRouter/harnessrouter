@@ -14,6 +14,7 @@ import pathlib
 import struct
 import sys
 import threading
+import urllib.error
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -162,5 +163,51 @@ def test_adapter_matches_messages_with_query_string():
         out = json.loads(urllib.request.urlopen(req, timeout=10).read())
         assert out["type"] == "message"
         assert seen["path"] == "/model/m/invoke"     # adapted, not blind-forwarded
+    finally:
+        up.shutdown()
+
+
+def test_adapter_answers_when_every_try_is_refused_for_a_field():
+    # Each refusal names one more field Bedrock does not take. Four in a row used all the
+    # tries, and the adapter then read an answer it never got (None.read): the client got a
+    # dropped connection, not the provider's 400.
+    fields = ["context_management", "container", "mcp_servers", "output_config", "betas"]
+    tries = []
+
+    class FakeBedrock(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def do_POST(self):  # noqa: N802
+            got = json.loads(self.rfile.read(int(self.headers["content-length"])))
+            tries.append(sorted(got))
+            left = [f for f in fields if f in got]
+            if left:
+                data = json.dumps({"message": f"{left[0]}: Extra inputs are not permitted"}).encode()
+                self.send_response(400)
+            else:
+                data = b'{"type": "message", "content": []}'
+                self.send_response(200)
+            self.send_header("content-type", "application/json")
+            self.send_header("content-length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def log_message(self, *a):
+            pass
+
+    up = ThreadingHTTPServer(("127.0.0.1", 0), FakeBedrock)
+    threading.Thread(target=up.serve_forever, daemon=True).start()
+    try:
+        base, tok = _bedrock_anthropic_route(f"http://127.0.0.1:{up.server_address[1]}", "k")
+        body = {"model": "m", "max_tokens": 8, "messages": [], **{f: {} for f in fields}}
+        req = urllib.request.Request(base + "/messages", data=json.dumps(body).encode(), method="POST",
+                                     headers={"authorization": f"Bearer {tok}"})
+        try:
+            urllib.request.urlopen(req, timeout=10)
+            raise AssertionError("expected the provider's refusal")
+        except urllib.error.HTTPError as e:
+            assert e.code == 400
+            assert b"Extra inputs are not permitted" in e.read()
+        assert len(tries) == 4
     finally:
         up.shutdown()

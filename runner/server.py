@@ -8075,9 +8075,10 @@ def _drop_empty_messages(body: bytes) -> bytes:
                 # shape VT Code actually sends (measured: `messages.9.content`, refused by Google
                 # AND by OpenAI through the gateway). An early version of this read a list as
                 # "structured, leave alone" and the repair then never fired on the body it was
-                # written for.
-                return not any(str((p or {}).get("text") or "").strip() if isinstance(p, dict)
-                               else str(p or "").strip() for p in c)
+                # written for. A part that is not text (a picture, a file) is content whatever it
+                # says: a turn that is only a screenshot is not empty.
+                return not any((str(p.get("text") or "").strip() if p.get("type") in ("text", None) else True)
+                               if isinstance(p, dict) else str(p or "").strip() for p in c)
             return not str(c or "").strip()
 
         keep = []
@@ -11107,7 +11108,7 @@ class _HermesRelayHandler(http.server.BaseHTTPRequestHandler):
         # claude-code's context_management, 2026-08-27). Strip exactly the field the provider
         # names and retry — a fixed strip-list would silently rot as either side moves.
         resp = None
-        for _ in range(4):
+        for attempt in range(4):
             req = urllib.request.Request(url, data=json.dumps(obj).encode(), method="POST",
                                          headers={"authorization": f"Bearer {key}",
                                                   "content-type": "application/json",
@@ -11123,7 +11124,8 @@ class _HermesRelayHandler(http.server.BaseHTTPRequestHandler):
                 # measured live from dsh's client); walk it — ints are list indices — and pop
                 # the leaf. A path that no longer resolves means we already stripped it and the
                 # provider is complaining about something else: fall through and surface it.
-                if m and _pop_json_path(obj, m.group(1).decode()):
+                # So does the last try's refusal: there is no try left to send the body without it.
+                if m and attempt < 3 and _pop_json_path(obj, m.group(1).decode()):
                     continue
                 self.send_response(e.code)
                 self.send_header("content-type", e.headers.get("content-type") or "application/json")
