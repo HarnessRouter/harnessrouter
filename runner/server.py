@@ -8960,7 +8960,9 @@ def _gemini_schema(node):
         # constants becomes one enum; any other choice becomes its first member under the node's
         # own description, which is what the model reads.
         members = [m for m in out.pop("anyOf") if isinstance(m, dict) and m.get("type") != "null"]
-        if len(members) < len(node.get("anyOf") or []):
+        # the choice as written, anyOf or oneOf (anyOf wins when both are given, as above)
+        choices = node.get("anyOf") if isinstance(node.get("anyOf"), list) else node.get("oneOf")
+        if len(members) < len(choices or []):
             out["nullable"] = True
         if members and all("enum" in m and "properties" not in m and "items" not in m for m in members):
             out = {**members[0], **out, "enum": [x for m in members for x in m["enum"]]}

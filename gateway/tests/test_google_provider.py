@@ -165,3 +165,11 @@ def test_a_nullable_choice_gets_a_type():
     two = gw._gemini_schema({"anyOf": [{"type": "string"}, {"type": "integer"}, {"type": "null"}], "description": "either"})
     assert two == {"type": "string", "nullable": True, "description": "either"}      # no anyOf leaves the relay
     assert gw._gemini_schema({"anyOf": [{"type": "null"}]}) == {"type": "string", "nullable": True}
+
+
+def test_a_nullable_one_of_stays_nullable():
+    # oneOf is read as anyOf, and its null member is `nullable` the same way
+    assert gw._gemini_schema({"oneOf": [{"type": "integer"}, {"type": "null"}], "description": "line"}) == {"type": "integer", "nullable": True, "description": "line"}
+    assert gw._gemini_schema({"oneOf": [{"const": "a"}, {"const": "b"}, {"type": "null"}]}) == {"type": "string", "enum": ["a", "b"], "nullable": True}
+    assert gw._gemini_schema({"oneOf": [{"type": "null"}]}) == {"type": "string", "nullable": True}
+    assert "nullable" not in gw._gemini_schema({"oneOf": [{"const": "a"}, {"const": "b"}]})
