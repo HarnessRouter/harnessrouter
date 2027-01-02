@@ -8075,9 +8075,10 @@ def _drop_empty_messages(body: bytes) -> bytes:
                 # shape VT Code actually sends (measured: `messages.9.content`, refused by Google
                 # AND by OpenAI through the gateway). An early version of this read a list as
                 # "structured, leave alone" and the repair then never fired on the body it was
-                # written for.
-                return not any(str((p or {}).get("text") or "").strip() if isinstance(p, dict)
-                               else str(p or "").strip() for p in c)
+                # written for. A part that is not text (a picture, a file) is content whatever it
+                # says: a turn that is only a screenshot is not empty.
+                return not any((str(p.get("text") or "").strip() if p.get("type") in ("text", None) else True)
+                               if isinstance(p, dict) else str(p or "").strip() for p in c)
             return not str(c or "").strip()
 
         keep = []

@@ -168,3 +168,15 @@ def test_that_refusal_is_recognised_and_an_unrelated_400_is_not():
                                        b'"param":"messages.5.content"}}')
     assert not _empty_message_refused(400, b"Assistant message must have either content or tool_calls")
     assert not _empty_message_refused(500, b"user message must have content")
+
+
+def test_a_turn_that_carries_only_a_picture_is_not_empty():
+    # Once one empty turn was refused, every later request of the turn is trimmed. A user turn
+    # that is just a screenshot has no text part, and was dropped with the empty ones: the model
+    # went on without the picture, and nobody was told.
+    shot = {"type": "image_url", "image_url": {"url": "data:image/png;base64,iVBORw0KGgo="}}
+    body = _body([{"role": "user", "content": "what is on the screen?"},
+                  {"role": "user", "content": [shot]},
+                  {"role": "user", "content": [{"type": "text", "text": ""}]}])
+    out = json.loads(_drop_empty_messages(body))["messages"]
+    assert [m["content"] for m in out] == ["what is on the screen?", [shot]]
