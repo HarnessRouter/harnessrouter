@@ -1,7 +1,9 @@
 """Goose and Codex count a whole conversation; a message reports what it added."""
 import json
+import os
 import pathlib
 import sqlite3
+import threading
 
 import pytest
 
@@ -109,6 +111,60 @@ def test_a_codex_record_that_cannot_be_read_is_unread(tmp_path):
     assert rn._usage_before(rn._codex_to_claude, ["codex", "exec", "hi"], {"CODEX_HOME": str(tmp_path)}, str(tmp_path)) == {}
 
 
+META = json.dumps({"type": "session_meta", "payload": {"id": "t-1"}}) + "\n"
+
+
+def _counted(n):
+    return META + '{"payload": {"type": "token_count", "info": {"total_token_usage": {"input_tokens": %s}}}}\n' % n
+
+
+def _pipe(f):
+    os.mkfifo(f)
+
+
+@pytest.mark.parametrize("plant", [
+    lambda f: f.write_text(META + '{"payload": ' + "[" * 200_000 + "\n"), _pipe,
+    lambda f: f.write_text(_counted('"x"')), lambda f: f.write_text(_counted("1e999")),
+], ids=["a line nested without end", "a pipe", "a count that is no number", "a count without end"])
+@pytest.mark.parametrize("path", ["exec", "app-server"])
+def test_a_rollout_the_agent_wrote_never_keeps_a_message_from_starting(tmp_path, plant, path):
+    _rollout(tmp_path, _tokens(1000, 50))
+    f, = tmp_path.glob("sessions/**/*.jsonl")
+    f.unlink()
+    plant(f)
+    got = _within(8, lambda: rn._usage_before(rn._codex_to_claude, EXEC, {"CODEX_HOME": str(tmp_path)}, str(tmp_path))
+                  if path == "exec" else rn._codex_total(tmp_path, "t-1"))
+    assert got is None and _exec(got, _tokens(1700, 80))["usage_unread"] is True
+
+
+@pytest.mark.parametrize("plant", ["a view without end", "a pipe", "words for counts"])
+def test_a_goose_database_the_agent_wrote_never_keeps_a_message_from_starting(tmp_path, plant):
+    if plant == "words for counts":
+        _goose_db(tmp_path, [("a", MINE, None, "many", "x", 0, 0)])
+    else:
+        d = rn._goose_root(str(tmp_path)) / "data" / "sessions"
+        d.mkdir(parents=True)
+        if plant == "a pipe":
+            os.mkfifo(d / "sessions.db")
+        else:
+            with sqlite3.connect(d / "sessions.db") as db:
+                db.execute("CREATE VIEW sessions AS WITH RECURSIVE n(id) AS (SELECT 1 UNION ALL SELECT id + 1 FROM n) "
+                           "SELECT id, 'x' AS name FROM n")
+    got = _within(8, lambda: rn._usage_before(rn._goose_to_claude, RESUMED, {}, str(tmp_path)))
+    assert got is None
+    assert _goose_says(tmp_path, got, input_tokens=1700, output_tokens=80)["usage_unread"] is True
+
+
+def _within(seconds, ask):
+    """What `ask` answers, or a failure when it doesn't in that time."""
+    got = []
+    t = threading.Thread(target=lambda: got.append(ask()), daemon=True)
+    t.start()
+    t.join(seconds)
+    assert got, "no answer: the message would not start"
+    return got[0]
+
+
 SERVER = '''#!/usr/bin/env python3
 import json, os, sys
 say = lambda **m: print(json.dumps(m), flush=True)
@@ -134,6 +190,7 @@ for line in sys.stdin:
     ((1000, 50), (1000, 50), (1700, 80), (700, 30)),      # its second message, on this machine or on another
     ((1000, 50), (1000, 50), None, ()),                   # one that failed before a model call
     ((1000, 50), (1000, 50), (300, 60), None),            # codex started its count again
+    ("a line nested without end", (1000, 50), (1700, 80), None),     # the message runs, its count is unread
 ])
 def test_the_app_server_reports_what_the_message_added(tmp_path, monkeypatch, saved, old, now, added):
     def camel(t): return t and {"inputTokens": t[0], "outputTokens": t[1]}
@@ -141,10 +198,14 @@ def test_the_app_server_reports_what_the_message_added(tmp_path, monkeypatch, sa
     home.mkdir(), bins.mkdir()
     (bins / "codex").write_text(SERVER)
     (bins / "codex").chmod(0o755)
-    monkeypatch.setenv("PATH", f"{bins}:{__import__('os').environ['PATH']}")
-    if saved:
+    monkeypatch.setenv("PATH", f"{bins}:{os.environ['PATH']}")
+    if isinstance(saved, str):
+        _rollout(home)
+        f, = home.glob("sessions/**/*.jsonl")
+        f.write_text(META + '{"payload": ' + "[" * 200_000 + "\n")
+    elif saved:
         _rollout(home, _tokens(*saved))
-    env = {**__import__("os").environ, "CODEX_HOME": str(home), "HOME": str(home), "COUNTS": json.dumps([camel(old), camel(now)])}
+    env = {**os.environ, "CODEX_HOME": str(home), "HOME": str(home), "COUNTS": json.dumps([camel(old), camel(now)])}
     rn._turns["u-1"] = {"events": [], "done": False, "status": "running", "created": 0}
     try:
         rn._run_codex_appserver_bg("u-1", str(tmp_path), env, "gpt-5.5", "hi", "t-1" if saved else None, 60, None)

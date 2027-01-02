@@ -5088,7 +5088,7 @@ class _CodexRollout:
     def read(self) -> None:
         if self.path is None:
             hits = sorted((self.cfg_dir / "sessions").rglob(f"rollout-*-{self.thread_id}.jsonl")) if self.thread_id else []
-            if not hits:
+            if not hits or not hits[-1].is_file():       # a pipe of that name would never answer
                 return
             self.path = hits[-1]
         try:
@@ -5653,6 +5653,8 @@ def _codex_resume_thread_id(cfg_dir: "pathlib.Path", wanted: str | None) -> str 
         return None
     ids: list[tuple[float, str]] = []
     for path in paths:
+        if not os.path.isfile(path):
+            continue                    # a pipe of that name would never answer
         try:
             with open(path) as fh:
                 for line in fh:
@@ -5672,11 +5674,15 @@ def _codex_resume_thread_id(cfg_dir: "pathlib.Path", wanted: str | None) -> str 
 def _codex_total(cfg_dir: "pathlib.Path", thread_id: str | None) -> dict | None:
     """The tokens codex had counted for this thread, from its rollout: a resumed thread counts on from there.
     {} when it counted none yet, None when the rollout can't be read."""
-    rollout = _CodexRollout(cfg_dir, thread_id or "")
-    rollout.read()
-    if not rollout.offset:
+    try:
+        rollout = _CodexRollout(cfg_dir, thread_id or "")
+        rollout.read()
+        if not rollout.offset or not all(isinstance(v, int) for v in rollout.total.values()):
+            return None
+        return _norm_token_usage(rollout.total) if rollout.total else {}
+    except Exception as e:  # noqa: BLE001 — the agent can write this file, and a message starts whatever it holds
+        print(f"[usage] the count before this message could not be read: {type(e).__name__}", flush=True)
         return None
-    return _norm_token_usage(rollout.total) if rollout.total else {}
 
 
 def _codex_web_search_off(tools_disabled: list[str] | None) -> bool:
@@ -15356,12 +15362,15 @@ def _goose_has_session(root: pathlib.Path, name: str) -> bool:
 def _goose_total(root: pathlib.Path) -> dict | None:
     """The tokens goose had counted for this conversation, as its `complete` event adds them up (get_session_usage_totals
     in crates/goose/src/session/session_manager.rs: the session with its subagents', each the larger of its two counts).
-    None when the database can't say."""
+    None when the database can't say, or not within two seconds: the agent can write it."""
     counts = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens")
-    db = None
+    path, db, until = root / "data" / "sessions" / "sessions.db", None, time.monotonic() + 2
+    if not path.is_file():
+        return None
     try:
-        db = sqlite3.connect(f"file:{root / 'data' / 'sessions' / 'sessions.db'}?mode=ro", uri=True, timeout=2)
-        ids = db.execute("SELECT id FROM sessions WHERE name = ? OR id = ?", (_GOOSE_SESSION_NAME,) * 2).fetchall()
+        db = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=2)
+        db.set_progress_handler(lambda: time.monotonic() > until, 10_000)
+        ids = db.execute("SELECT id FROM sessions WHERE name = ? OR id = ?", (_GOOSE_SESSION_NAME,) * 2).fetchmany(2)
         if len(ids) != 1:
             return None
         rows = db.execute(
@@ -15384,12 +15393,17 @@ def _goose_total(root: pathlib.Path) -> dict | None:
 
 def _usage_before(normalize, cmd: list[str], env: dict, cwd: str) -> dict | None:
     """What a CLI that counts a whole conversation had counted before this message, read from the conversation as it is
-    saved, so that it holds on another machine too. {} for a conversation that starts here."""
-    if normalize is _goose_to_claude and cmd[-1] == "-r":
-        return _goose_total(_goose_root(cwd))
-    if normalize is _codex_to_claude and cmd[:3] == ["codex", "exec", "resume"]:
-        home = pathlib.Path(env.get("CODEX_HOME") or (pathlib.Path(env.get("HOME") or cwd) / ".codex"))
-        return _codex_total(home, _codex_resume_thread_id(home, None))
+    saved, so that it holds on another machine too. {} for a conversation that starts here. The agent can write what is
+    read here, so nothing in it keeps the message from starting: None, and the count is unread."""
+    try:
+        if normalize is _goose_to_claude and cmd[-1] == "-r":
+            return _goose_total(_goose_root(cwd))
+        if normalize is _codex_to_claude and cmd[:3] == ["codex", "exec", "resume"]:
+            home = pathlib.Path(env.get("CODEX_HOME") or (pathlib.Path(env.get("HOME") or cwd) / ".codex"))
+            return _codex_total(home, _codex_resume_thread_id(home, None))
+    except Exception as e:  # noqa: BLE001
+        print(f"[usage] the count before this message could not be read: {type(e).__name__}", flush=True)
+        return None
     return {}
 
 
