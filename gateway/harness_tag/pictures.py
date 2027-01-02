@@ -8,10 +8,11 @@ from __future__ import annotations
 import re
 from urllib.parse import unquote
 
-# code is matched first and kept as written: a picture named inside it is an example, not a picture
+# Code is matched first and kept as written: a picture named inside it is an example, not a picture. Every part has a
+# length limit, so a long answer made of half pictures is read as fast as any other.
 _CODE_OR_PICTURE = re.compile(
     r"(?P<code>```.*?(?:```|\Z)|`[^`\n]+`)"
-    r"|!\[(?P<alt>[^\]\n]*)\]\([ \t]{0,8}(?:<(?P<held>[^>\n]+)>|(?P<src>[^\s)]+))(?:[ \t]{1,8}(?:\"[^\"\n]*\"|'[^'\n]*'))?[ \t]{0,8}\)", re.S)
+    r"|!\[(?P<alt>[^\]\n]{0,300})\]\([ \t]{0,8}(?:<(?P<held>[^>\n]{1,500})>|(?P<src>[^\s)]{1,500}))(?:[ \t]{1,8}(?:\"[^\"\n]{0,300}\"|'[^'\n]{0,300}'))?[ \t]{0,8}\)", re.S)
 
 
 def as_words(text: str) -> str:

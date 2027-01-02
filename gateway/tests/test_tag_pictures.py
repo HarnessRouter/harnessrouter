@@ -1,4 +1,6 @@
 """A chat is told a picture of the answer in words (pictures.py)."""
+import time
+
 import pytest
 from harness_tag import pictures
 
@@ -16,3 +18,11 @@ from harness_tag import pictures
     ("", "")])
 def test_a_picture_is_said_in_words(answer, said):
     assert pictures.as_words(answer) == said
+
+
+@pytest.mark.parametrize("piece", ["![a](", "![", "`", "![a](<", '![a](b "'])
+def test_a_long_answer_of_half_pictures_is_read_fast(piece):
+    answer = piece * (60_000 // len(piece))
+    began = time.perf_counter()
+    assert pictures.as_words(answer) == answer
+    assert time.perf_counter() - began < 1
