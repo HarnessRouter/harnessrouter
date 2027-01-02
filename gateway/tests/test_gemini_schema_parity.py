@@ -36,6 +36,7 @@ SCHEMAS = [
     {"anyOf": [{"type": "string"}, {"type": "integer"}, {"type": "null"}], "description": "either"},
     {"anyOf": [{"type": "string", "enum": ["x"]}, {"type": "string", "enum": ["y"]}]},
     {"anyOf": [{"type": "null"}]},
+    {"oneOf": [{"type": "integer"}, {"type": "null"}], "description": "line"},
     {"type": ["string", "null"], "enum": ["pending", "in_progress", "completed", None]},   # grok's todo_write status
     {"enum": [None]},
     {"type": "object", "properties": {}},
