@@ -491,7 +491,7 @@ offers you providers that work.
 | `harnessrouter` | Claude Code, Codex, Hermes, Pi, DeepSeek Harness, OpenCode, Kilo Code, Qwen Code, Gemini CLI, Cline, Oh My Pi, goose, Kimi Code CLI, MiniMax Code, Grok Build, Aider, OpenHands, Agent Zero, CheetahClaws, MiMo Code, jcode, OpenSquilla, nanobot, ZeroClaw, System One (the open-weight models `laya`, `openthai-systemone` and `system-one-phase2`, served by the hosted service and billed to the key's credits), Deep Agents Code, fast-agent, Docker Agent, Mistral Vibe, Z Code, JiuwenSwarm, ViMax, fx, Dassi, DeepTutor |
 | `vercel` | Claude Code, Codex, Hermes, Pi, DeepSeek Harness, OpenCode, Kilo Code, Qwen Code, Cline, Oh My Pi, goose, Kimi Code CLI, MiniMax Code, Grok Build, Aider, OpenHands, Agent Zero, CheetahClaws, MiMo Code, jcode, OpenSquilla, nanobot, ZeroClaw, Deep Agents Code, fast-agent, Docker Agent, Mistral Vibe, Z Code, JiuwenSwarm, ViMax, fx, Dassi, DeepTutor, TradingAgents |
 | `llmtr` | Claude Code, Codex, Hermes, Pi, DeepSeek Harness, OpenCode, Kilo Code, Qwen Code, Cline, Oh My Pi, goose, Kimi Code CLI, MiniMax Code, Grok Build, Aider, OpenHands, Agent Zero, MiMo Code, jcode, OpenSquilla, nanobot, ZeroClaw, Deep Agents Code, fast-agent, Docker Agent, Mistral Vibe, Z Code, JiuwenSwarm, ViMax, fx, Dassi, DeepTutor |
-| `custom` | Claude Code, Codex (Responses format), Hermes, Pi, DeepSeek Harness, OpenCode, Kilo Code, Qwen Code, Cline, Oh My Pi, goose, Kimi Code CLI, MiniMax Code, Grok Build, Aider, OpenHands, Agent Zero, MiMo Code, jcode, OpenSquilla, nanobot, ZeroClaw, CheetahClaws (OpenAI format), Deep Agents Code (Responses format), fast-agent (OpenAI format), Docker Agent (OpenAI format), Mistral Vibe (OpenAI format), Z Code, JiuwenSwarm, ViMax (OpenAI format), JiuwenSwarm (OpenAI format), fx (OpenAI format), Dassi (OpenAI format), DeepTutor (OpenAI format), TradingAgents (OpenAI format) |
+| `custom` | Claude Code, Codex (Responses format), Hermes, Pi, DeepSeek Harness, OpenCode, Kilo Code, Qwen Code, Cline, Oh My Pi, goose, Kimi Code CLI, MiniMax Code, Grok Build, Aider, OpenHands, Agent Zero, MiMo Code, jcode, OpenSquilla, nanobot, ZeroClaw, CheetahClaws (OpenAI format), Deep Agents Code (Responses format), fast-agent (OpenAI format), Docker Agent (OpenAI format), Mistral Vibe (OpenAI format), Z Code, JiuwenSwarm, ViMax (OpenAI format), JiuwenSwarm (OpenAI format), fx (OpenAI format), Dassi (OpenAI format), DeepTutor (OpenAI format), TradingAgents (OpenAI format), Browser Use (OpenAI format) |
 
 </details>
 
@@ -1909,6 +1909,19 @@ not a coding agent: its tools are the harness's MCP servers' and `run_command`, 
 the task's sandbox with no network (offered where the runner's sandbox and its network filter are on). See
 [Realtime Harness setup and verification](realtime.md) for connections, installation, sessions
 and what is not measured yet.
+
+### Browser Use
+
+Add `browser-use` to `HR_BACKENDS` and enable the session browser for the harness.
+Choose an explicit model on a custom OpenAI-format Chat Completions connection
+that supports tool calls. Browser Use has no default model while qualification
+is in progress. The installer puts Browser Use 1.0.12 in its own Python environment.
+
+The agent can navigate, check the URL, take a page snapshot and extract text
+through the gateway. It can also write a CSV in the workspace with `write_csv`.
+It cannot run Python against the browser. The browser closes at the end of
+each turn. A follow-up can use earlier observations, but it must reopen the
+page to check its current contents.
 
 ### TradingAgents
 

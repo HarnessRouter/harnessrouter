@@ -31,6 +31,7 @@ DEFAULTS = {
     # HarnessRouter API, and the pass-through channels grey it (_CHANNEL_REFUSES).
     "jiuwenswarm": "claude-sonnet-5.5",
     "realtime": "gpt-realtime-2.1",
+    "browser-use": "",  # Requires an explicit model on a custom connection.
     "tradingagents": "claude-sonnet-5.5",
     "vimax": "gpt-5.5",
     # Z Code, opt-in: the newest Sol (GPT 5.4 is never a default, Richard 2026-12-05)

@@ -47,7 +47,12 @@ def test_each_placeholder_list_and_default_is_the_catalog_s():
         cat = gw._MODEL_CATALOG[backend]
         assert models == cat["models"], cid
         assert default == cat["default"], cid
-        assert default in models, cid
+        if backend == "browser-use":
+            # Custom connection only. Never suggest an unqualified model at startup.
+            assert cid == backend and backend in gw._STILL_QUALIFYING
+            assert models == [] and default == "", cid
+        else:
+            assert default in models, cid
 
 
 def test_the_console_default_helper_reads_the_server_first():
