@@ -248,7 +248,7 @@ async def test_an_app_copy_newer_than_the_mid_turn_checkpoint_is_put_back(monkey
     assert written == {"sheet.json": b"app copy"}
 
 
-async def test_after_an_end_of_turn_checkpoint_the_rule_is_unchanged(monkeypatch):
+async def test_without_a_checkpoint_time_the_newest_app_copy_is_still_put_back(monkeypatch):
     written = _captures(monkeypatch, [("cfile_app", "sheet.json", 200.0, "app")])
     assert await A._reapply_app_writes("s") == 1
     assert written == {"sheet.json": b"app copy"}

@@ -147,6 +147,83 @@ async def test_what_the_agent_did_with_the_file_in_a_later_turn_stands(box):
     assert await box.zipped() == {"kept.md": b"by the agent"}
 
 
+async def test_cold_restore_keeps_the_agents_changes_and_only_replays_later_app_saves(box, monkeypatch):
+    await box.put("draft.md", b"old draft")
+    await box.put("sheet.json", b"old sheet")
+    # The agent deletes one file and rewrites the other without producing a new capture.
+    del box.live["draft.md"]
+    box.live["sheet.json"] = b"agent edit"
+
+    async def runner(request):
+        if request.url.path == "/checkpoint":
+            # A Git timestamp can predate the save (the archive stores whole seconds).
+            return httpx.Response(200, content=_tar(box.live, time.time() - 1))
+        assert request.url.path == "/hydrate"
+        box.live.clear()
+        with tarfile.open(fileobj=io.BytesIO(request.content)) as tf:
+            for m in tf.getmembers():
+                if not m.name.startswith("./.git/"):
+                    box.live[m.name.removeprefix("./")] = tf.extractfile(m).read()
+        return httpx.Response(200, json={"restored": True})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(runner)) as client:
+        monkeypatch.setattr(gw, "_relay_client", lambda: client)
+        monkeypatch.setattr(gw, "POOL_ENDPOINT", "http://runner")
+        rec = {}
+        await gw._checkpoint(box.sid, rec)
+        assert rec["checkpointed"]
+        await box.put("notes.md", b"later save")
+        files = await box.listed()
+        assert set(files) == {"sheet.json", "notes.md"}
+        assert (await gw._container_file_bytes(box.sid, files["sheet.json"]["file_id"]))[0] == b"agent edit"
+        assert await box.zipped() == {"sheet.json": b"agent edit", "notes.md": b"later save"}
+        await gw._hydrate(box.sid, rec, force=True)
+    assert rec["hydrated"]
+    assert box.live == {"sheet.json": b"agent edit", "notes.md": b"later save"}
+    assert rec["app_writes_reapplied"] == 1
+
+
+@pytest.mark.parametrize("fails", ["the write", "the read of what was saved"])
+async def test_a_save_that_could_not_be_put_back_is_tried_again(box, monkeypatch, capsys, fails):
+    """The turn's own checkpoint is newer than the save, so no later restore would put it back."""
+    for name in ("a.md", "b.md"):
+        await box.put(name, b"by a person")
+    box.live.clear()                                     # a cold sandbox
+    monkeypatch.setattr(gw, "_REAPPLY_PAUSES", (0, 0), raising=False)
+    on, name = (gw.BACKING.workspace, "write") if fails == "the write" else (gw, "_capture_state")
+    real, calls = getattr(on, name), []
+
+    async def once(*a, **k):
+        calls.append(a[1] if fails == "the write" else "")
+        if len(calls) == 1:
+            raise httpx.ConnectError("gone for a moment")
+        return await real(*a, **k)
+    monkeypatch.setattr(on, name, once)
+    assert await gw._reapply_app_writes(box.sid, 1.0) == 2
+    assert box.live == {"a.md": b"by a person", "b.md": b"by a person"}
+    assert len(calls) == (3 if fails == "the write" else 2)      # only what failed is asked again
+    assert "not put back" not in capsys.readouterr().out
+
+
+async def test_a_save_that_can_never_be_put_back_ends_the_tries_and_is_logged(box, monkeypatch, capsys):
+    await box.put("a.md", b"by a person")
+    monkeypatch.setattr(gw, "_REAPPLY_PAUSES", (0, 0), raising=False)
+    calls = []
+
+    async def never(*a):
+        calls.append(a)
+        return False
+    monkeypatch.setattr(gw.BACKING.workspace, "write", never)
+    assert await gw._reapply_app_writes(box.sid, 1.0) == 0 and len(calls) == 3
+    out = capsys.readouterr().out
+    assert "app writes not put back" in out and "a.md" not in out
+
+
+async def test_the_time_of_the_save_is_not_in_the_sessions_answer(box):
+    await box.record(ws_checkpoint_at="300.0")
+    assert "ws_checkpoint_at" not in await gw.session_detail(box.sid, None)
+
+
 async def test_an_archive_saved_while_a_turn_ran_counts_from_when_it_was_saved(box):
     """It commits nothing, so its git folder is as old as the turn before; the session says when it was taken."""
     now = time.time()

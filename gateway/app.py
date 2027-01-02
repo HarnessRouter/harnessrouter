@@ -3613,6 +3613,11 @@ _HYDRATE_FAILED_MESSAGE = "This task's files and conversation could not be resto
 _HYDRATE_PAUSES = (1.0, 3.0, 6.0, 12.0, 24.0, 48.0, None)     # seven tries, 94 s: a sandbox's allocation under a burst
 
 
+def _checkpoint_time(v: dict) -> float:
+    """Older sessions recorded only mid-turn saves, and no time for a completed turn."""
+    return float(v.get("ws_mid_turn_at") or v.get("ws_checkpoint_at") or 0)
+
+
 async def _hydrate(sid: str, rec: dict, force: bool = False) -> None:
     """Restore the session's last checkpoint into the sandbox /workspace before the turn runs.
     `force` skips the warm-sandbox probe: the workspace is wiped and restored from the durable
@@ -3690,8 +3695,7 @@ async def _hydrate(sid: str, rec: dict, force: bool = False) -> None:
             # during one, #505). Anything an app wrote since then has just been wiped out of it, so put it back
             # before the agent opens the file. The warm-resume branch above returns early and never
             # reaches this: that workspace was never wiped, so it still holds those writes.
-            rec["app_writes_reapplied"] = await _reapply_app_writes(
-                sid, float(v.get("ws_mid_turn_at") or 0))
+            rec["app_writes_reapplied"] = await _reapply_app_writes(sid, _checkpoint_time(v))
         if not rec["hydrated"] and want_sha:
             # A checkpoint EXISTED (ws_sha on the vertex) but restoring it failed, every time. The turn
             # must not run on this workspace (the caller refuses it), and this turn must never
@@ -3812,6 +3816,7 @@ async def _checkpoint(sid: str, rec: dict, mid_turn: bool = False, *, response_i
                 if not await _turn_write(sid, rec.get("turn_lease") or "",
                                          {"checkpoint_bytes": str(nbytes), "git_head": git_head, "ws_sha": ws_sha,
                                           "ws_key": key[0] if key else "", "ws_key_before": str(before.get("ws_key") or ""),
+                                          "ws_checkpoint_at": str(taken_at),
                                           "ws_mid_turn_at": str(taken_at) if mid_turn else ""}):
                     rec["checkpoint_skipped_stale"] = True      # taken over while it was being saved
                     if key:
@@ -7908,7 +7913,7 @@ async def session_detail(sid: str, request: Request) -> dict:
     (title, model, event_count, last_response_id, result)."""
     org, v = await _owned_session(request, sid)
     out = {"session_id": sid,
-           **{k: val for k, val in v.items() if k not in ("id", "pk", "label", "turn_lease", "ws_key", "ws_key_before")}}
+           **{k: val for k, val in v.items() if k not in ("id", "pk", "label", "turn_lease", "ws_key", "ws_key_before", "ws_checkpoint_at")}}
     if "branched_from" in out:
         out["branched_from"] = _branch_origin(out["branched_from"])
     base = _prefix_from_vertex(sid, v)
@@ -18514,10 +18519,9 @@ async def _app_writes_since(sid: str, tf: tarfile.TarFile | None, state=None,
     had just put there was missing from the list, the archive and the share page, and one they had replaced came
     back with its old bytes. The hosted backing writes into the archive itself and leaves no capture.
 
-    When the checkpoint was taken is read from the archive: it is committed just before it is packed, so its newest
-    `.git` entry is from that moment. One taken while a turn ran commits nothing and is stamped on the session
-    instead (ws_mid_turn_at). A write from before that moment is already in the archive, or the agent has changed
-    or removed the file since, so it is left alone."""
+    The newest Git entry gives a lower bound for older archives. The session also records the save time:
+    Git timestamps can lose fractions of a second and a mid-turn checkpoint commits nothing. A write from
+    before the save is already in the archive, or the agent has changed or removed it since."""
     since, sub, pats = 0.0, "", ()
     if tf is not None:
         sub, pats = _ws_rules(tf)
@@ -18532,7 +18536,7 @@ async def _app_writes_since(sid: str, tf: tarfile.TarFile | None, state=None,
     if not wrote:
         return {}
     if tf is not None:
-        since = max(since, float((await _vertex_get(sid) or {}).get("ws_mid_turn_at") or 0))
+        since = max(since, _checkpoint_time(await _vertex_get(sid) or {}))
     return {n: cid for n, cid in wrote.items()
             if (stamps or {}).get(n, 0.0) > since and _ws_view(_ws_member(n, sub), sub, pats) == n}
 
@@ -18740,7 +18744,10 @@ async def _cfile_by_name(sid: str, state=None) -> dict[str, str]:
     return {name: cid for name, (cid, _app) in (state[0] if state else await _newest_captures(sid)).items()}
 
 
-async def _reapply_app_writes(sid: str, mid_turn_at: float = 0.0) -> int:
+_REAPPLY_PAUSES = (0.3, 1.0)          # then what could not be put back is tried again
+
+
+async def _reapply_app_writes(sid: str, checkpoint_at: float = 0.0) -> int:
     """Put back the files an APP wrote since the last checkpoint, into a freshly hydrated workspace.
 
     Hydrate restores the checkpoint, and the checkpoint is taken while a TURN runs or when it ends.
@@ -18748,35 +18755,40 @@ async def _reapply_app_writes(sid: str, mid_turn_at: float = 0.0) -> int:
     copy, write it back, and the person's rows would be gone — the same loss the durable capture
     fixes for reads, arriving one turn later instead.
 
-    The test is deliberately conservative: re-apply ONLY where the app's capture is the newest one
-    for that filename. If the agent touched the same file in its last turn, its capture is newer,
-    the checkpoint already holds it, and this leaves it alone. That way the repair can never be the
-    thing that overwrites the agent's work.
+    A checkpoint can contain an agent edit or deletion without a new capture for that path.
+    The newest capture may therefore still be the app's older copy. Replay only writes after
+    the checkpoint, whether it was taken mid-turn or at the end. For older sessions without
+    a checkpoint time, keep the original newest-capture rule.
 
-    `mid_turn_at`: the checkpoint restored was taken WHILE a turn ran, at that time (#505), and that
-    turn never ended: its sandbox died. The test above leans on the agent's edits being captured when
-    its turn ends, so here they are in the checkpoint and in no capture, and the app's older capture
-    still reads as the newest — re-applying it would put the app's copy over the agent's edit. An
-    app cannot write while a turn runs (_refuse_if_busy), so a capture written before the checkpoint
-    was taken is already in it, or the agent changed it since; only a newer one is put back."""
-    stamps: dict[str, float] = {}
-    try:
-        caps = ((await _capture_state(sid, stamps))[0] if mid_turn_at
-                else await _newest_captures(sid))
-    except Exception:  # noqa: BLE001 — blob store unavailable: the turn still runs
-        return 0
+    The turn that runs now ends in a newer checkpoint, and no later restore looks at these writes again. So one
+    that can't be put back is tried again, and one that still can't is said in the log."""
+    left: dict[str, str] | None = None
     n = 0
-    for name, (cid, from_app) in caps.items():
-        if not from_app or not _ws_path_allowed(name):    # an app's write of this kind from before the rule stays out
-            continue
-        if mid_turn_at and stamps.get(name, 0.0) <= mid_turn_at:
-            continue
-        try:
-            got = await _container_file_bytes(sid, cid)
-            if got and await BACKING.workspace.write(sid, name, got[0]):
-                n += 1
-        except Exception:  # noqa: BLE001
-            continue
+    for pause in (*_REAPPLY_PAUSES, None):
+        if left is None:
+            stamps: dict[str, float] = {}
+            try:
+                caps = ((await _capture_state(sid, stamps))[0] if checkpoint_at
+                        else await _newest_captures(sid))
+                left = {name: cid for name, (cid, from_app) in caps.items()
+                        if from_app and _ws_path_allowed(name)    # an app's write of this kind from before the rule stays out
+                        and not (checkpoint_at and stamps.get(name, 0.0) <= checkpoint_at)}
+            except Exception:  # noqa: BLE001 — blob store unavailable: the turn still runs
+                pass
+        for name, cid in list((left or {}).items()):
+            try:
+                got = await _container_file_bytes(sid, cid)
+                if got and await BACKING.workspace.write(sid, name, got[0]):
+                    del left[name]
+                    n += 1
+            except Exception:  # noqa: BLE001
+                continue
+        if left is not None and not left:
+            break
+        if pause is not None:
+            await asyncio.sleep(pause)
+    if left is None or left:
+        print(f"[hydrate] app writes not put back sid={sid} {'unread' if left is None else len(left)}", flush=True)
     if n:
         print(f"[hydrate] re-applied {n} app write(s) sid={sid}", flush=True)
     return n
@@ -18881,6 +18893,12 @@ async def session_workspace_files(sid: str, request: Request, changed: bool = Fa
     # keep the FIRST id per filename while the by-path read kept the NEWEST, so the listing could
     # hand out the id of a superseded capture and the two routes disagreed about the same file.
     cfile_by_name = await _cfile_by_name(sid, state)
+    if tf is not None and _checkpoint_time(v):
+        # A pre-checkpoint app capture may still be the newest capture, but the listing
+        # describes the archive's file. Its download must open those same bytes.
+        for path, (_, from_app) in state[0].items():
+            if from_app and path not in since:
+                cfile_by_name.pop(path, None)
     for path in gone - since.keys():          # its kept copy is no longer there: named by the archive's own id
         cfile_by_name.pop(path, None)
     rows: dict[str, int] = {}
