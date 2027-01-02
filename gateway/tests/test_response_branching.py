@@ -820,3 +820,56 @@ def test_a_workspace_key_cannot_branch_another_workspaces_response(env, monkeypa
     response = post(env)
     assert response.status_code == 200, response.text
 
+
+
+def _named(env, **card):
+    async def put():
+        base = f"{env['org']}/00000000000009_{env['sid']}"
+        await gw._vertex_upsert(env["sid"], {"trace_blob": base})
+        await gw._index_manifest(base, {"session_id": env["sid"], "harness_id": env["hid"], "status": "done", **card})
+        return base
+    return asyncio.run(put())
+
+
+def _name(base):
+    return asyncio.run(gw._prior_manifest(base)).get("title")
+
+
+def test_a_deleted_message_no_longer_names_its_task(env):
+    base = _named(env, title="user-0")
+    drop = lambda i: env["client"].delete(f"/v1/responses/{env['ids'][i]}")
+    assert drop(2).status_code < 300 and _name(base) == "user-0"       # a later one: the name stays
+    assert drop(0).status_code < 300 and _name(base) == "user-1"       # the first: the earliest one left names it
+    assert drop(1).status_code < 300 and _name(base) == env["sid"][:16]
+    assert gw._card_title({"title": _name(base)}, "Next message", env["sid"]) == ("Next message", False)
+
+
+def test_a_chosen_name_stays_when_its_message_is_deleted(env):
+    base = _named(env, title="user-0", title_custom="1")
+    assert env["client"].delete(f"/v1/responses/{env['ids'][0]}").status_code < 300
+    assert _name(base) == "user-0"
+
+
+def test_a_name_that_cannot_be_written_does_not_stop_the_delete(env, monkeypatch, capsys):
+    _named(env, title="user-0")
+
+    async def down(*_, **__):
+        raise RuntimeError("user-0")
+    monkeypatch.setattr(gw, "_index_manifest", down)
+    assert env["client"].delete(f"/v1/responses/{env['ids'][0]}").status_code < 300
+    assert asyncio.run(gw._resp_get(env["ids"][0])) is None
+    said = [x for x in capsys.readouterr().out.splitlines() if "[title]" in x]
+    assert said and "user-0" not in "".join(said)
+
+
+def test_a_message_deleted_while_its_turn_runs_does_not_name_the_task_at_its_end(env):
+    base = _named(env, title="user-0")
+    for rid in env["ids"]:
+        assert env["client"].delete(f"/v1/responses/{rid}").status_code < 300
+    gw._session_trace[env["sid"]] = {"prefix": base, "org": env["org"], "harness_id": env["hid"], "last_response_id": env["ids"][0]}
+    try:
+        asyncio.run(gw._trace_finalize(env["sid"], {"user_text": "user-0", "status": "completed", "output": [], "usage": {},
+                                                    "model": "claude"}))
+    finally:
+        gw._session_trace.pop(env["sid"], None)
+    assert _name(base) == env["sid"][:16]

@@ -3212,8 +3212,41 @@ def _card_title(prior: dict, user_text: str, sid: str) -> tuple[str, bool]:
     first = str(prior.get("title") or "")
     if first and first not in (sid[:16], "Voice call"):        # those two stand in until there is a message
         return first, False
-    text = (user_text or "").strip()
-    return (text.splitlines()[0][:120] if text else sid[:16]), False
+    return _first_line(user_text) or sid[:16], False
+
+
+def _first_line(text: str) -> str:
+    """What a message gives a task as its name."""
+    text = (text or "").strip()
+    return text.splitlines()[0][:120] if text else ""
+
+
+async def _title_left(sid: str, title: str = "") -> str:
+    """The name a task has by the messages still in it: `title` while one of them gives it, else the
+    earliest one's, else the stand-in, so the next message names it. Messages that can't be read give none."""
+    try:
+        lines = [x for x in (_first_line(t.get("user") or "") for t in (await _session_turns_data(sid, strict=True))["turns"]) if x]
+    except Exception as e:  # noqa: BLE001
+        print(f"[title] the task's messages could not be read sid={sid}: {type(e).__name__}", flush=True)
+        lines = []
+    return title if title in lines else (lines[0] if lines else sid[:16])
+
+
+async def _title_after_delete(sid: str) -> None:
+    """A message that was deleted no longer names its task. A name a person chose stays. The delete stands
+    whether or not this could be written."""
+    try:
+        v = await _vertex_get(sid) or {}
+        base = _prefix_from_vertex(sid, v)
+        m = await _prior_manifest(base) if base else {}
+        was = str(m.get("title") or "")
+        if not was or str(m.get("title_custom") or "") == "1" or was in (sid[:16], "Voice call"):
+            return
+        now = await _title_left(sid, was)
+        if now != was:
+            await _index_manifest(base, {**m, "title": now}, turn=str(v.get("turn_lease") or ""))
+    except Exception as e:  # noqa: BLE001
+        print(f"[title] the name of a deleted message could not be taken off sid={sid}: {type(e).__name__}", flush=True)
 
 
 async def _write_running_card(tr: dict, *, sid: str, org: str, member: str, harness_id: str,
@@ -3471,6 +3504,8 @@ async def _trace_finalize(sid: str, rec: dict) -> None:
     # cost so far (added to below) and the scope fields the index keys need.
     _pm = await _prior_manifest(tr["prefix"])
     title, chosen = _card_title(_pm, tr.get("title_text") or prompt, sid)
+    if str(_pm.get("title") or "") == sid[:16] != title:       # its message was deleted while the turn ran
+        title = await _title_left(sid)
     manifest = {
         "session_id": sid, "org_id": tr.get("org"), "tenant": tr.get("org"),
         "billing_org": tr.get("billing_org") or tr.get("org"),
@@ -17713,6 +17748,8 @@ async def delete_response(response_id: str, request: Request):
         except Exception:  # noqa: BLE001
             pass
         await _vg_upsert("HarnessResponse", response_id, {"status": "deleted", "deleted_at": str(now)})
+    if sid := str(rec.get("_session_id") or ""):
+        await _title_after_delete(sid)
 
 
 # ── Session sharing + artifact serving by path (HRP-011) ─────────────────────────────────
