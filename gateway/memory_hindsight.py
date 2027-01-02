@@ -693,7 +693,7 @@ class Hindsight(mp.Provider):
         unread: list[str] = []
         none_read, start = False, 0
         for kind in (["episode"], ["entity"], ["fact"]):
-            total = await self._kind_total(mid, kind[0])
+            total = await self._kind_total(mid, kind[0], include_all=req.get("include") == "all")
             end = start + total
             if at + size > start and at < end and len(rows) + len(unread) < size:
                 offset, room = max(at - start, 0), size - len(rows) - len(unread)
@@ -707,13 +707,14 @@ class Hindsight(mp.Provider):
             start = end
         return self._page(rows, unread, none_read, str(at + size) if at + size < start else None)
 
-    async def _kind_total(self, mid, kind) -> int:
+    async def _kind_total(self, mid, kind, include_all: bool = False) -> int:
         if kind == "entity":
             r = await self._call("GET", self._bank(mid) + "/entities", params={"limit": 1})
         elif kind == "episode":
             r = await self._call("GET", self._bank(mid) + "/documents", params={"tags": "t:episode", "limit": 1})
         else:
-            r = await self._call("GET", self._bank(mid) + "/memories/list", params={"limit": 1, "state": ACTIVE})
+            params = {"limit": 1} if include_all else {"limit": 1, "state": ACTIVE}
+            r = await self._call("GET", self._bank(mid) + "/memories/list", params=params)
         return int((r.json() or {}).get("total") or 0) if r.status_code == 200 else 0
 
     async def recall(self, mid, req):
