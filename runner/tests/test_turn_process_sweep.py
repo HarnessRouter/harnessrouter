@@ -43,4 +43,4 @@ def test_the_cli_env_carries_the_marker_and_the_kill_sites_pass_the_turn_id():
     src = pathlib.Path(__file__).resolve().parents[1].joinpath("server.py").read_text()
     assert "env = {**env, _TURN_MARK: turn_id}" in src
     assert '_kill_proc_tree(proc, turn_id)' in src
-    assert '_kill_proc_tree(proc, str(rec.get("turn_id") or ""))' in src
+    assert '_kill_proc_tree(proc, str(rec.get("turn_id") or ""), seen)' in src

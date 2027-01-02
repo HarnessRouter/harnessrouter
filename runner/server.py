@@ -21417,7 +21417,7 @@ def _sweep_turn_processes(turn_id: str) -> int:
     return killed
 
 
-def _kill_proc_tree(proc: subprocess.Popen, turn_id: str = "") -> None:
+def _kill_proc_tree(proc: subprocess.Popen, turn_id: str = "", seen: "dict[int, str] | None" = None) -> None:
     """SIGKILL the CLI's whole process GROUP (Popen uses start_new_session). Killing only
     the CLI leaves its shell children (e.g. a `sleep`) holding the inherited stdout pipe,
     which keeps the reader loop blocked until the child exits — a cancel/timeout then
@@ -21431,18 +21431,23 @@ def _kill_proc_tree(proc: subprocess.Popen, turn_id: str = "") -> None:
     session process runs as its own uid, and reading another uid's /proc/<pid>/environ needs
     CAP_SYS_PTRACE, which Docker does not grant. /proc/<pid>/stat is world-readable, so the tree is.
     The group is STOPPED first, so the CLI cannot start another command between the listing and the
-    kill; a stopped process still takes SIGKILL."""
+    kill; a stopped process still takes SIGKILL.
+
+    The group is named by the CLI's own pid, which is its group's: a driver that ended by itself in its grace
+    has no pid left to look a group up by, and what it started still runs in that group. `seen` is what such a
+    driver had started while it was there ({pid: when it began}, _stop_proc): nothing hangs below it any more."""
     try:
-        os.killpg(os.getpgid(proc.pid), signal.SIGSTOP)
+        os.killpg(proc.pid, signal.SIGSTOP)
     except Exception:  # noqa: BLE001
         pass
-    for pid in _descendant_pids(proc.pid):
+    left = [pid for pid, began in (seen or {}).items() if began and _proc_began(pid) == began]
+    for pid in dict.fromkeys([*_descendant_pids(proc.pid), *(d for pid in left for d in _descendant_pids(pid)), *left]):
         try:
             os.kill(pid, signal.SIGKILL)
         except OSError:
             pass
     try:
-        os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+        os.killpg(proc.pid, signal.SIGKILL)
     except Exception:  # noqa: BLE001
         try:
             proc.kill()
@@ -21453,6 +21458,16 @@ def _kill_proc_tree(proc: subprocess.Popen, turn_id: str = "") -> None:
             _sweep_turn_processes(turn_id)
         except Exception:  # noqa: BLE001
             pass
+
+
+def _proc_began(pid: int) -> str:
+    """When process `pid` began, in the kernel's ticks (/proc/<pid>/stat, field 22), or "" when it is gone or there is
+    no /proc. A pid is given out again after its process ended; the pid and this together are not."""
+    try:
+        stat = pathlib.Path("/proc", str(pid), "stat").read_text()
+        return stat[stat.rindex(")") + 2:].split()[19]
+    except (OSError, ValueError, IndexError):
+        return ""
 
 
 def _descendant_pids(root: int) -> list[int]:
@@ -21508,16 +21523,28 @@ def _stop_proc(proc: subprocess.Popen, rec: dict) -> None:
     before the kill the local backends get at once. A backend whose entry says `stop_grace` gets
     the same order for its own reason: its driver saves its state and says its result on the way
     out (realtime). The same path serves a cancel and the wall-clock cap. SIGTERM precedes the
-    SIGSTOP in _kill_proc_tree on purpose: a stopped process cannot run a handler."""
+    SIGSTOP in _kill_proc_tree on purpose: a stopped process cannot run a handler.
+
+    What the driver started is noted before the SIGTERM and all through the grace: once the driver has ended,
+    a command in a session of its own is neither below it nor in its group, and would go on working."""
+    seen: dict[int, str] = {}
+
+    def note() -> None:
+        for pid in _descendant_pids(proc.pid):
+            if pid not in seen:
+                seen[pid] = _proc_began(pid)
+
     if _stops_with_grace(str(rec.get("backend") or "")) and proc.poll() is None:
+        note()
         try:
             proc.send_signal(signal.SIGTERM)
         except Exception:  # noqa: BLE001
             pass
         deadline = time.monotonic() + _REMOTE_STOP_GRACE_S
         while time.monotonic() < deadline and proc.poll() is None:
+            note()
             time.sleep(0.05)
-    _kill_proc_tree(proc, str(rec.get("turn_id") or ""))
+    _kill_proc_tree(proc, str(rec.get("turn_id") or ""), seen)
 
 
 def _kill_capped(proc: subprocess.Popen, rec: dict) -> None:
