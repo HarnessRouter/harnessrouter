@@ -251,8 +251,8 @@ FS_AS = {
     "_omp_outranked": 1, "_opensquilla_transcript": 1, "_outranking_doc": 1, "_project_skills": 1, "_prompt_discard": 1,
     "_prompt_folder_drop": 1, "_prompt_handover": 3, "_prompt_watch.run": 1, "_rebuild_home": 1,
     "_rebuild_state_dirs": 1, "_rebuild_vibe_home": 1, "_remote_purge": 1, "_remove_turn_tmux_dir": 1,
-    "_resume_lost": 1, "_run_codex_appserver_bg": 1, "_run_hermes_proc": 5, "_run_hermes_proc._sweep": 1,
-    "_run_turn_proc": 1, "_sanitize_workspace_git": 1, "_start_turn": 4, "_vibe_export": 1,
+    "_resume_lost": 1, "_run_codex_appserver_bg": 2, "_run_hermes_proc": 5, "_run_hermes_proc._sweep": 1,
+    "_run_turn_proc": 2, "_sanitize_workspace_git": 1, "_start_turn": 4, "_vibe_export": 1,
     "_workspace_agents_section": 1, "_write_agent_doc": 1, "get_file": 1,
 }
 

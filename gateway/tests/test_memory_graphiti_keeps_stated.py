@@ -331,3 +331,92 @@ def test_revising_with_empty_title_clears_hr_title(monkeypatch, cleared_title):
     assert fetched["title"] == ""
     assert "hr_title" not in state["node"]["attributes"]
     assert ("DELETE", f"/groups/{mid}/episodes/{ep}") in requests
+
+
+def test_history_keeps_empty_past_attributes(monkeypatch):
+    import asyncio
+    import json
+    import httpx
+    import memory_graphiti as mg
+    import memory_hindsight as mh
+
+    mid = "hmem_hist"
+    uid = "1" * 32
+    rid_g, rid_h = mg.NODE + uid, mh.PREFIX + uid
+    writer = {"kind": "member", "id": "ada@example.com"}
+
+    def make_kept(include_attrs: bool) -> str:
+        snap = {
+            "v": 1,
+            "title": "t",
+            "content": [{"type": "text", "text": "v1"}],
+            "at": "2026-01-01T00:00:00.000Z",
+            "by": writer,
+            "world": {"valid_from": None, "valid_to": None},
+        }
+        if include_attrs:
+            snap["attributes"] = {}
+        return json.dumps([snap])
+
+    # Snapshot with explicit empty attributes ({}) keeps {} instead of head["attributes"]
+    kept_empty = make_kept(include_attrs=True)
+    monkeypatch.setattr(mg, "transport", httpx.MockTransport(
+        lambda req: httpx.Response(200, json=[]) if req.url.path.endswith("/episodes")
+        else httpx.Response(200, json={
+            "uuid": uid, "name": "t", "summary": "v2",
+            "attributes": {
+                "hr_stated": "1", "hr_type": "fact", "hr_version": 2,
+                "hr_written_at": "2026-01-02T00:00:00.000Z",
+                "hr_attributes": json.dumps({"team": "infra"}),
+                "hr_versions": kept_empty,
+            },
+        })
+    ))
+    monkeypatch.setattr(mh, "transport", httpx.MockTransport(
+        lambda req: httpx.Response(200, json={
+            "id": rid_h, "tags": ["t:fact"], "original_text": "v2",
+            "updated_at": "2026-01-02T00:00:00.000Z",
+            "document_metadata": {
+                "hr_stated": "1", "hr_type": "fact", "hr_version": "2",
+                "hr_attributes": json.dumps({"team": "infra"}),
+                "hr_versions": kept_empty,
+            },
+        })
+    ))
+
+    gp, hp = mg.Graphiti("http://graphiti.test", "k"), mh.Hindsight("http://hindsight.test", "k")
+    g_hist = asyncio.run(gp.history(mid, rid_g))
+    h_hist = asyncio.run(hp.history(mid, rid_h))
+    h_as_of = asyncio.run(hp.get(mid, rid_h, as_of="2026-01-01T12:00:00.000Z"))
+
+    assert [(v["version"], v["attributes"]) for v in g_hist] == [(1, {}), (2, {"team": "infra"})]
+    assert [(v["version"], v["attributes"]) for v in h_hist] == [(1, {}), (2, {"team": "infra"})]
+    assert h_as_of is not None and h_as_of["attributes"] == {}
+
+    # Older snapshot omitting "attributes" still falls back to head["attributes"]
+    kept_missing = make_kept(include_attrs=False)
+    monkeypatch.setattr(mg, "transport", httpx.MockTransport(
+        lambda req: httpx.Response(200, json=[]) if req.url.path.endswith("/episodes")
+        else httpx.Response(200, json={
+            "uuid": uid, "name": "t", "summary": "v2",
+            "attributes": {
+                "hr_stated": "1", "hr_type": "fact", "hr_version": 2,
+                "hr_written_at": "2026-01-02T00:00:00.000Z",
+                "hr_attributes": json.dumps({"team": "infra"}),
+                "hr_versions": kept_missing,
+            },
+        })
+    ))
+    monkeypatch.setattr(mh, "transport", httpx.MockTransport(
+        lambda req: httpx.Response(200, json={
+            "id": rid_h, "tags": ["t:fact"], "original_text": "v2",
+            "updated_at": "2026-01-02T00:00:00.000Z",
+            "document_metadata": {
+                "hr_stated": "1", "hr_type": "fact", "hr_version": "2",
+                "hr_attributes": json.dumps({"team": "infra"}),
+                "hr_versions": kept_missing,
+            },
+        })
+    ))
+    assert asyncio.run(gp.history(mid, rid_g))[0]["attributes"] == {"team": "infra"}
+    assert asyncio.run(hp.history(mid, rid_h))[0]["attributes"] == {"team": "infra"}

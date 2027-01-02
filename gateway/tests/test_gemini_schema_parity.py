@@ -13,6 +13,7 @@ import json
 import os
 import pathlib
 import sys
+import time
 
 import pytest
 
@@ -95,3 +96,115 @@ def test_a_nullable_enum_loses_its_null_member_in_every_copy():
     for name, mod in COPIES.items():
         out = mod._gemini_schema({"type": ["string", "null"], "enum": ["a", None]})
         assert out == {"type": "string", "enum": ["a"], "nullable": True}, (name, out)
+
+
+def _declared(mod, parameters: dict) -> dict:
+    tool = {"type": "function", "function": {"name": "create_order", "parameters": parameters}}
+    body = json.dumps({"model": "google/gemini-3.8-flash", "tools": [tool]}).encode()
+    return json.loads(mod._with_gemini_schemas(body))["tools"][0]["function"]["parameters"]["properties"]
+
+
+@pytest.mark.parametrize("name", COPIES)
+def test_a_parameter_declared_by_reference_keeps_its_type(name):
+    # Pydantic's schema for `address: Address`, `previous: list[Address]` and `status: Status = Field(description=...)`
+    address = {"type": "object", "properties": {"city": {"type": "string"}}, "required": ["city"]}
+    got = _declared(COPIES[name], {
+        "type": "object",
+        "properties": {"address": {"$ref": "#/$defs/Address"},
+                       "previous": {"type": "array", "items": {"$ref": "#/$defs/Address"}},
+                       "status": {"allOf": [{"$ref": "#/$defs/Status"}], "description": "where it stands"}},
+        "$defs": {"Address": address, "Status": {"type": "string", "enum": ["new", "paid"]}}})
+    assert got == {"address": address, "previous": {"type": "array", "items": address},
+                   "status": {"type": "string", "enum": ["new", "paid"], "description": "where it stands"}}
+
+
+@pytest.mark.parametrize("name", COPIES)
+def test_a_type_that_refers_to_itself_is_cut(name):
+    node = {"type": "object", "properties": {"children": {"type": "array", "items": {"$ref": "#/$defs/Node"}}}}
+    got = _declared(COPIES[name], {"type": "object", "properties": {"tree": {"$ref": "#/$defs/Node"}},
+                                   "$defs": {"Node": node}})
+    assert got == {"tree": {"type": "object", "properties": {
+        "children": {"type": "array", "items": {"type": "object"}}}}}
+
+
+@pytest.mark.parametrize("name", COPIES)
+def test_tangled_types_leave_the_other_parameters_whole_and_the_request_small(name):
+    address = {"type": "object", "properties": {"city": {"type": "string"}}, "required": ["city"]}
+    tangled = {f"T{i}": {"type": "object", "description": "d" * 200,
+                         "properties": {f"t{j}": {"$ref": f"#/$defs/T{j}"} for j in range(14) if j != i}}
+               for i in range(14)}
+    got = _declared(COPIES[name], {"type": "object", "properties": {"first": {"$ref": "#/$defs/T0"},
+                                                                     "address": {"$ref": "#/$defs/Address"}},
+                                   "$defs": {**tangled, "Address": address}})
+    assert got["address"] == address
+    assert got["first"]["properties"]["t1"] == {"type": "object", "description": "d" * 200}
+    assert len(json.dumps(got)) < 30_000
+
+
+def _sent(mod, tools: list[dict]) -> tuple[list[dict], int, float]:
+    body = json.dumps({"model": "google/gemini-3.8-flash", "tools": [
+        {"type": "function", "function": {"name": f"tool_{i}", "parameters": p}} for i, p in enumerate(tools)]}).encode()
+    began = time.process_time()
+    out = mod._with_gemini_schemas(body)
+    return [t["function"]["parameters"]["properties"] for t in json.loads(out)["tools"]], len(out) - len(body), time.process_time() - began
+
+
+@pytest.mark.parametrize("name", COPIES)
+def test_many_parameters_of_one_large_type_stay_small(name):
+    large = {"type": "object", "description": "d" * 20_000, "properties": {"q": {"type": "string"}}}
+    got, more, seconds = _sent(COPIES[name], [{"type": "object", "properties": {
+        f"p{i}": {"$ref": "#/$defs/Large", "description": f"number {i}"} for i in range(1000)}, "$defs": {"Large": large}}])
+    assert got[0]["p999"] == {"type": "object", "description": "number 999"}
+    assert more < 300_000 and seconds < 5
+
+
+@pytest.mark.parametrize("name", COPIES)
+def test_all_tools_of_a_request_share_one_limit(name):
+    address = {"type": "object", "description": "d" * 2000, "properties": {"city": {"type": "string"}}}
+    tool = {"type": "object", "properties": {f"a{i}": {"$ref": "#/$defs/Address"} for i in range(10)}, "$defs": {"Address": address}}
+    got, more, seconds = _sent(COPIES[name], [tool] * 200)
+    assert got[0]["a9"] == address                       # the first tools whole
+    assert got[-1]["a9"] == {"type": "object"}           # the last ones with their types
+    assert more < 300_000 and seconds < 5
+
+
+@pytest.mark.parametrize("name", COPIES)
+def test_the_way_to_a_small_result_is_limited_too(name, monkeypatch):
+    """The first level is small, the second jumps past a tool's limit: every try but the last is given up."""
+    jump = {"type": "object", "properties": {"a": {"$ref": "#/$defs/A"}}, "$defs": {
+        "A": {"type": "object", "properties": {"b": {"$ref": "#/$defs/B"}}},
+        "B": {"anyOf": [{"$ref": "#/$defs/C"}] * 220}, "C": {"type": "string", "description": "x" * 130}}}
+    city = {"type": "object", "properties": {"city": {"type": "string"}}}
+    last = {"type": "object", "properties": {"address": {"$ref": "#/$defs/Address"}, "note": {"type": "string"}}, "$defs": {"Address": city}}
+    mod, done = COPIES[name], []
+    written = mod._schema_with_refs_written
+
+    def counted(root, depth, limit):
+        out, added = written(root, depth, limit)
+        done.append((depth, added))
+        return out, added
+
+    monkeypatch.setattr(mod, "_schema_with_refs_written", counted)
+    got, more, seconds = _sent(mod, [jump] * 2000 + [last])
+    assert got[0]["a"]["properties"]["b"]                                              # the first tools keep what fits
+    assert got[-1] == {"address": {"type": "object"}, "note": {"type": "string"}}      # the last one goes out, with its types
+    assert sum(added for _, added in done) < 2 * mod._SCHEMA_REFS_MAX_WORK and seconds < 5
+    done.clear()
+    _sent(mod, [jump])
+    assert len(done) <= 6
+
+
+@pytest.mark.parametrize("name", COPIES)
+def test_what_allof_brings_together_is_not_gone_through_again_for_each_part(name):
+    parts = [{"type": "object", "properties": {f"p{i}": {"type": "string"}}, "required": [f"p{i}"]} for i in range(20_000)]
+    got, _, seconds = _sent(COPIES[name], [{"type": "object", "allOf": parts}])
+    assert len(got[0]) == 20_000 and seconds < 5
+
+
+@pytest.mark.parametrize("name", COPIES)
+def test_a_schema_too_deep_to_walk_goes_out_as_before(name):
+    deep = {"type": "string"}
+    for _ in range(600):
+        deep = {"type": "array", "items": deep}
+    got, more, _ = _sent(COPIES[name], [{"type": "object", "properties": {"deep": deep}}])
+    assert got[0]["deep"]["type"] == "array" and more < 1000

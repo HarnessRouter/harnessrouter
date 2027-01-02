@@ -5004,6 +5004,19 @@ def _norm_token_usage(u: dict | None) -> dict:
     return res
 
 
+def _usage_since(total: dict, before: dict | None) -> dict:
+    """What one message added, as the `usage` of its result event, from a CLI that counts a whole conversation
+    (goose, codex): its total now less the total saved before the message. A total that can't be compared (the one
+    before could not be read, or one that went down: codex starts its count again at a full context) is unread,
+    never a negative number and never the whole conversation. Nothing added, nothing reported."""
+    if not any(total.values()):
+        return {"usage": {}}            # the CLI counted nothing it could tell
+    if before is None or any(int(total.get(k) or 0) < int(v or 0) for k, v in before.items()):
+        return {"usage": {}, "usage_unread": True}
+    added = {k: int(v) - int(before.get(k) or 0) for k, v in total.items()}
+    return {"usage": added if any(added.values()) else {}}
+
+
 _CAMEL = re.compile(r"(?<=[a-z0-9])([A-Z])")
 
 
@@ -5070,11 +5083,12 @@ class _CodexRollout:
         self.offset = 0
         self.calls: list[tuple[str, str, dict]] = []    # (call_id, name, arguments), in the model's order
         self.answers: dict[str, str] = {}               # call_id -> the answer's text
+        self.total: dict = {}                           # the thread's tokens as codex last counted them
 
     def read(self) -> None:
         if self.path is None:
             hits = sorted((self.cfg_dir / "sessions").rglob(f"rollout-*-{self.thread_id}.jsonl")) if self.thread_id else []
-            if not hits:
+            if not hits or not hits[-1].is_file():       # a pipe of that name would never answer
                 return
             self.path = hits[-1]
         try:
@@ -5092,6 +5106,10 @@ class _CodexRollout:
                 p = (json.loads(line) or {}).get("payload")
             except (ValueError, AttributeError):
                 continue
+            if isinstance(p, dict) and p.get("type") == "token_count":
+                info = p.get("info")
+                if isinstance(info, dict) and isinstance(info.get("total_token_usage"), dict):
+                    self.total = info["total_token_usage"]
             if not isinstance(p, dict) or not p.get("call_id"):
                 continue
             cid = str(p["call_id"])
@@ -5275,7 +5293,7 @@ def _codex_to_claude(obj: dict, state: dict) -> list[dict]:
     if t == "turn.completed":
         return [{"type": "result", "subtype": "success", "is_error": False,
                  "result": state.get("final", ""),
-                 "usage": _norm_token_usage(obj.get("usage"))}]
+                 **_usage_since(_norm_token_usage(obj.get("usage")), state.get("usage_before", {}))}]
     if t in ("error", "turn.failed"):
         msg = obj.get("message") or (obj.get("error") or {}).get("message") or "codex error"
         return [{"type": "result", "subtype": "error", "is_error": True, "result": msg}]
@@ -5635,6 +5653,8 @@ def _codex_resume_thread_id(cfg_dir: "pathlib.Path", wanted: str | None) -> str 
         return None
     ids: list[tuple[float, str]] = []
     for path in paths:
+        if not os.path.isfile(path):
+            continue                    # a pipe of that name would never answer
         try:
             with open(path) as fh:
                 for line in fh:
@@ -5649,6 +5669,20 @@ def _codex_resume_thread_id(cfg_dir: "pathlib.Path", wanted: str | None) -> str 
     if wanted and any(i == wanted for _, i in ids):
         return wanted
     return max(ids)[1] if ids else None
+
+
+def _codex_total(cfg_dir: "pathlib.Path", thread_id: str | None) -> dict | None:
+    """The tokens codex had counted for this thread, from its rollout: a resumed thread counts on from there.
+    {} when it counted none yet, None when the rollout can't be read."""
+    try:
+        rollout = _CodexRollout(cfg_dir, thread_id or "")
+        rollout.read()
+        if not rollout.offset or not all(isinstance(v, int) for v in rollout.total.values()):
+            return None
+        return _norm_token_usage(rollout.total) if rollout.total else {}
+    except Exception as e:  # noqa: BLE001 — the agent can write this file, and a message starts whatever it holds
+        print(f"[usage] the count before this message could not be read: {type(e).__name__}", flush=True)
+        return None
 
 
 def _codex_web_search_off(tools_disabled: list[str] | None) -> bool:
@@ -8994,6 +9028,100 @@ def _gemini_schema(node):
     return out
 
 
+# What the `$ref`s of one tool's declaration may add to it, in characters, and how deep they are followed.
+# The declaration goes out with every request, and types that all refer to each other multiply at every level.
+_SCHEMA_REFS_MAX_CHARS = 30_000
+_SCHEMA_REFS_MAX_DEPTH = 32
+# What they may add to all the tools of one request together, and what may be written for that on the way,
+# passes given up as too long included: this runs while other requests wait.
+_SCHEMA_REFS_MAX_CHARS_ALL = 300_000
+_SCHEMA_REFS_MAX_WORK = 1_500_000
+
+
+def _schema_without_refs(root: dict, room: dict) -> dict:
+    """A tool's JSON schema with what each `$ref` and `allOf` stands for written in its place, since
+    Google's Schema has neither key. A model as a parameter's type is a `$ref` into `$defs` (Pydantic,
+    so most Python MCP servers), and with the key merely dropped the parameter was declared a string.
+    Keys beside the `$ref` win over the referred type's. A type that refers to itself is cut at its
+    second meeting, to its type and description. When the result is too long, references are followed
+    fewer levels, the most that fit (found by halving), so every parameter keeps its upper levels. The
+    first level stays as long as the request has room for it; past that a reference leaves its type alone.
+    `room` is what the request's tools may still add and still cost; one nested too deep to walk comes
+    back as it was."""
+    fits, over, best, depth = 0, _SCHEMA_REFS_MAX_DEPTH + 1, None, _SCHEMA_REFS_MAX_DEPTH
+    try:
+        while over - fits > 1 and room["work"] > 0:
+            limit = min(room["work"], room["added"], room["added"] if depth == 1 else _SCHEMA_REFS_MAX_CHARS)
+            out, added = _schema_with_refs_written(root, depth, limit)
+            room["work"] -= added
+            if added <= limit:
+                fits, best = depth, (out, added)
+            else:
+                over = depth
+            depth = (fits + over) // 2
+        out, added = best or _schema_with_refs_written(root, 0, float("inf"))
+    except RecursionError:
+        return root
+    room["added"] = max(0, room["added"] - added)
+    return out
+
+
+def _schema_with_refs_written(root: dict, depth: int, limit: float) -> tuple[dict, int]:
+    """The schema with its references followed `depth` levels down, and the characters they added.
+    It stops early, with an unfinished schema, once they add more than `limit`."""
+    added = 0
+
+    def below(key: str, value, seen: tuple):
+        if key == "properties" and isinstance(value, dict):
+            return {name: plain(prop, seen) for name, prop in value.items()}
+        if key in ("items", "anyOf", "oneOf"):
+            return [plain(x, seen) for x in value] if isinstance(value, list) else plain(value, seen)
+        return value
+
+    def plain(node, seen: tuple):
+        nonlocal added
+        if not isinstance(node, dict) or added > limit:
+            return node
+        own = {k: v for k, v in node.items() if k not in ("$ref", "allOf", "$defs", "definitions")}
+        if seen:
+            # what this node writes itself; the nodes below it count their own
+            flat = {k: list(v) if k == "properties" and isinstance(v, dict) else v for k, v in own.items()
+                    if k not in ("items", "anyOf", "oneOf")}
+            added += len(json.dumps(flat))
+        out = {k: below(k, v, seen) for k, v in own.items()}
+        parts = [plain(x, seen) for x in node["allOf"]] if isinstance(node.get("allOf"), list) else []
+        ref = node.get("$ref")
+        if isinstance(ref, str) and ref.startswith("#"):
+            target = root
+            for step in ref.split("/")[1:]:
+                step = urllib.parse.unquote(step).replace("~1", "/").replace("~0", "~")
+                target = target.get(step) if isinstance(target, dict) else None
+            if isinstance(target, dict) and (ref in seen or len(seen) >= depth):
+                cut = {"type": "object", **{k: target[k] for k in (("type", "description") if depth else ("type",)) if k in target}}
+                added += len(json.dumps(cut))
+                parts.append(cut)
+            elif isinstance(target, dict):
+                parts.append(plain(target, (*seen, ref)))
+        props = dict(out["properties"]) if isinstance(out.get("properties"), dict) else {}
+        required = dict.fromkeys(r for r in out["required"] if isinstance(r, str)) if isinstance(out.get("required"), list) else {}
+        for part in parts:
+            for k, v in part.items() if isinstance(part, dict) else ():
+                if k == "properties" and isinstance(v, dict):
+                    for name, prop in v.items():
+                        props.setdefault(name, prop)
+                elif k == "required" and isinstance(v, list):
+                    required.update(dict.fromkeys(r for r in v if isinstance(r, str)))
+                else:
+                    out.setdefault(k, v)
+        if parts and props:
+            out["properties"] = props
+        if parts and required:
+            out["required"] = list(required)
+        return out
+
+    return plain(root, ()), added
+
+
 def _with_gemini_schemas(body: bytes) -> bytes:
     """The chat request with every tool's parameters normalised for Google's validator; a tool
     that declares no parameter loses the empty declaration. A body without tools is untouched."""
@@ -9006,11 +9134,12 @@ def _with_gemini_schemas(body: bytes) -> bytes:
     if not isinstance(doc, dict) or not isinstance(doc.get("tools"), list):
         return body
     changed = False
+    room = {"added": _SCHEMA_REFS_MAX_CHARS_ALL, "work": _SCHEMA_REFS_MAX_WORK}
     for tool in doc["tools"]:
         fn = tool.get("function") if isinstance(tool, dict) else None
         if not isinstance(fn, dict) or not isinstance(fn.get("parameters"), dict):
             continue
-        params = _gemini_schema(fn["parameters"])
+        params = _gemini_schema(_schema_without_refs(fn["parameters"], room))
         if params.get("type") == "object" and not params.get("properties"):
             fn.pop("parameters")
         else:
@@ -14119,6 +14248,12 @@ def _opencode_npm(auth: Auth, model: str, pr: str) -> str:
     return "@ai-sdk/openai-compatible"   # /v1/chat/completions
 
 
+# opencode, kilo and mimo ask the turn's model for a title of the conversation, a second call that is billed, that their
+# own token counts leave out, and that nothing here shows: a task's name is the platform's. Without the agent that
+# writes it (`disable` removes it, opencode's agent.ts) no such call is made.
+_NO_TITLE = {"title": {"disable": True}}
+
+
 def _opencode_config(auth: Auth, model: str, cwd: str, mcp_servers: list[dict] | None,
                      skills_dir: str | None, tools_disabled: list[str] | None = None,
                      pr: str = "", backend: str = "opencode", key_env: str = "",
@@ -14187,8 +14322,7 @@ def _opencode_config(auth: Auth, model: str, cwd: str, mcp_servers: list[dict] |
     denies = {**_opencode_denies(tools_disabled), **(permission or {})}
     if denies:
         cfg["permission"] = denies
-    if agent:
-        cfg["agent"] = agent
+    cfg["agent"] = {**(agent or {}), **_NO_TITLE}
     if skills_dir:
         # `skills.paths` takes arbitrary directories, so the one _write_skills already produced is
         # named here directly. No mirroring into a per-CLI home, which is the trap codex and hermes
@@ -14791,6 +14925,7 @@ def _kilo_config(auth: Auth, model: str, cwd: str, mcp_servers: list[dict] | Non
         "enabled_providers": ["hr"],
         "snapshot": False,   # opencode's undo history, the 699 MB half of #193; see _opencode_config
         "permission": _kilo_denies(tools_disabled),
+        "agent": dict(_NO_TITLE),
     }
     mcp = _opencode_mcp(mcp_servers)
     if mcp:
@@ -15224,6 +15359,54 @@ def _goose_has_session(root: pathlib.Path, name: str) -> bool:
                 pass
 
 
+def _goose_total(root: pathlib.Path) -> dict | None:
+    """The tokens goose had counted for this conversation, as its `complete` event adds them up (get_session_usage_totals
+    in crates/goose/src/session/session_manager.rs: the session with its subagents', each the larger of its two counts).
+    None when the database can't say, or not within two seconds: the agent can write it."""
+    counts = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens")
+    path, db, until = root / "data" / "sessions" / "sessions.db", None, time.monotonic() + 2
+    if not path.is_file():
+        return None
+    try:
+        db = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=2)
+        db.set_progress_handler(lambda: time.monotonic() > until, 10_000)
+        ids = db.execute("SELECT id FROM sessions WHERE name = ? OR id = ?", (_GOOSE_SESSION_NAME,) * 2).fetchmany(2)
+        if len(ids) != 1:
+            return None
+        rows = db.execute(
+            "WITH RECURSIVE tree(id) AS (SELECT id FROM sessions WHERE id = ? UNION "
+            "SELECT s.id FROM sessions s JOIN tree ON s.parent_session_id = tree.id) SELECT "
+            + ", ".join(f"MAX(COALESCE(s.accumulated_{c}, 0), COALESCE(SUM(u.{c}), 0))" for c in counts)
+            + " FROM sessions s LEFT JOIN usage_ledger u ON u.session_id = s.id WHERE s.id IN (SELECT id FROM tree) GROUP BY s.id",
+            ids[0]).fetchall()
+    except Exception:  # noqa: BLE001 — another schema, mid-write, unreadable: not known
+        return None
+    finally:
+        if db is not None:
+            with contextlib.suppress(Exception):
+                db.close()
+    got = dict(zip(counts, (sum(r[i] for r in rows) for i in range(len(counts)))))
+    return _goose_usage({"input_tokens": got["input_tokens"], "output_tokens": got["output_tokens"],
+                         "cache_read_input_tokens": got["cache_read_tokens"],
+                         "cache_write_input_tokens": got["cache_write_tokens"]})
+
+
+def _usage_before(normalize, cmd: list[str], env: dict, cwd: str) -> dict | None:
+    """What a CLI that counts a whole conversation had counted before this message, read from the conversation as it is
+    saved, so that it holds on another machine too. {} for a conversation that starts here. The agent can write what is
+    read here, so nothing in it keeps the message from starting: None, and the count is unread."""
+    try:
+        if normalize is _goose_to_claude and cmd[-1] == "-r":
+            return _goose_total(_goose_root(cwd))
+        if normalize is _codex_to_claude and cmd[:3] == ["codex", "exec", "resume"]:
+            home = pathlib.Path(env.get("CODEX_HOME") or (pathlib.Path(env.get("HOME") or cwd) / ".codex"))
+            return _codex_total(home, _codex_resume_thread_id(home, None))
+    except Exception as e:  # noqa: BLE001
+        print(f"[usage] the count before this message could not be read: {type(e).__name__}", flush=True)
+        return None
+    return {}
+
+
 def _build_goose(provider: str, auth: Auth, model: str, prompt: str, cwd: str, env: dict,
                  resume_session_id: str | None = None, mcp_servers: list[dict] | None = None,
                  tools_disabled: list[str] | None = None, max_turns: int | None = None) -> list[str]:
@@ -15434,7 +15617,8 @@ def _goose_to_claude(obj: dict, state: dict) -> list[dict]:
         state["_goose_completed"] = True   # the eof handler must not emit a second result
         err = state.get("_goose_error") or ""
         ev = {"type": "result", "subtype": "error" if err else "success", "is_error": bool(err),
-              "result": err or state.get("final", ""), "usage": _goose_usage(obj)}
+              "result": err or state.get("final", ""),
+              **_usage_since(_goose_usage(obj), state.get("usage_before", {}))}
         served = state.get("_goose_served")
         if served:
             ev["model"] = served
@@ -22094,6 +22278,8 @@ def _run_turn_proc(turn_id: str, cmd: list[str], env: dict, cwd: str, normalize,
              # the turn's own prompt, where a transcript of the whole conversation begins this turn
              # (_opensquilla_transcript)
              "prompt": prompt}
+    with _fs_as(_session_uid(cwd)):
+        state["usage_before"] = _usage_before(normalize, cmd, env, cwd)
     result_ev = None
     # The generic step budget (#471): for a base with no limit flag of its own, tool calls are
     # counted in the normalised stream — every normaliser emits the same Claude-shaped tool_use
@@ -22596,6 +22782,7 @@ def _run_codex_appserver_bg(turn_id: str, cwd: str, env: dict, model: str, promp
     # Resume what is actually in this home (see _codex_resume_thread_id), sanitised like the exec
     # path; a follow-up whose rollout is gone starts fresh in the same workspace and says so.
     resume_thread = None
+    usage_before: dict | None = {}
     if resume_session_id:
         cfg_dir = pathlib.Path(env.get("CODEX_HOME") or (pathlib.Path(env.get("HOME") or cwd) / ".codex"))
         # This thread starts outside the turn's scope, and the home is the agent's: read and rewritten
@@ -22647,8 +22834,11 @@ def _run_codex_appserver_bg(turn_id: str, cwd: str, env: dict, model: str, promp
         proc.stdin.write(json.dumps(body) + "\n")  # type: ignore[union-attr]
         proc.stdin.flush()  # type: ignore[union-attr]
 
+    if resume_thread:
+        with _fs_as(_session_uid(cwd)):
+            usage_before = _codex_total(cfg_dir, resume_thread)
     errbuf: list[str] = []
-    usage: dict = {}
+    usage: dict = {}        # the thread's total: a resumed one counts on, and says its old total first
     turn_status = None
     thread_id = None
     rollout: _CodexRollout | None = None
@@ -22828,7 +23018,8 @@ def _run_codex_appserver_bg(turn_id: str, cwd: str, env: dict, model: str, promp
         res_txt = "\n\n".join(x for x in (state["final"].strip(), err_txt) if x)[:4000] or err_txt
     # stopped at its budget: incomplete, with the usage the app-server had counted so far
     ev = {"type": "result", "subtype": "error_max_turns" if stopped else "success" if ok else "error",
-          "is_error": not ok and not stopped, "result": res_txt, "usage": usage}   # surface the error in the trace
+          "is_error": not ok and not stopped, "result": res_txt,      # surface the error in the trace
+          **_usage_since(usage, usage_before)}
     if asked:
         # stopped at the model's question (#476): incomplete, with the question
         ok, stopped = True, False
