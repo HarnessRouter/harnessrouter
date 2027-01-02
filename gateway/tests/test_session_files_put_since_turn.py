@@ -147,6 +147,42 @@ async def test_what_the_agent_did_with_the_file_in_a_later_turn_stands(box):
     assert await box.zipped() == {"kept.md": b"by the agent"}
 
 
+async def test_cold_restore_keeps_the_agents_changes_and_only_replays_later_app_saves(box, monkeypatch):
+    await box.put("draft.md", b"old draft")
+    await box.put("sheet.json", b"old sheet")
+    # The agent deletes one file and rewrites the other without producing a new capture.
+    del box.live["draft.md"]
+    box.live["sheet.json"] = b"agent edit"
+
+    async def runner(request):
+        if request.url.path == "/checkpoint":
+            # A Git timestamp can predate the save (the archive stores whole seconds).
+            return httpx.Response(200, content=_tar(box.live, time.time() - 1))
+        assert request.url.path == "/hydrate"
+        box.live.clear()
+        with tarfile.open(fileobj=io.BytesIO(request.content)) as tf:
+            for m in tf.getmembers():
+                if not m.name.startswith("./.git/"):
+                    box.live[m.name.removeprefix("./")] = tf.extractfile(m).read()
+        return httpx.Response(200, json={"restored": True})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(runner)) as client:
+        monkeypatch.setattr(gw, "_relay_client", lambda: client)
+        monkeypatch.setattr(gw, "POOL_ENDPOINT", "http://runner")
+        rec = {}
+        await gw._checkpoint(box.sid, rec)
+        assert rec["checkpointed"]
+        await box.put("notes.md", b"later save")
+        files = await box.listed()
+        assert set(files) == {"sheet.json", "notes.md"}
+        assert (await gw._container_file_bytes(box.sid, files["sheet.json"]["file_id"]))[0] == b"agent edit"
+        assert await box.zipped() == {"sheet.json": b"agent edit", "notes.md": b"later save"}
+        await gw._hydrate(box.sid, rec, force=True)
+    assert rec["hydrated"]
+    assert box.live == {"sheet.json": b"agent edit", "notes.md": b"later save"}
+    assert rec["app_writes_reapplied"] == 1
+
+
 async def test_an_archive_saved_while_a_turn_ran_counts_from_when_it_was_saved(box):
     """It commits nothing, so its git folder is as old as the turn before; the session says when it was taken."""
     now = time.time()
