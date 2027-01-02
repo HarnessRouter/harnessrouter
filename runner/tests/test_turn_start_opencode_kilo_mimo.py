@@ -405,7 +405,7 @@ def test_every_mimo_turn_names_the_tools_it_may_use(tmp_path):
     none of its own, under mimo's own key (`tool_allowlist`). mimo's own question, plan_exit and cron are not on it,
     and `actor` starts only the two subagent types the list is on."""
     cfg = _mimo_cfg(tmp_path)
-    assert set(cfg["agent"]) == {"build", "plan", "compose", "general", "explore", "checkpoint-writer", "dream",
+    assert set(cfg["agent"]) == {"title", "build", "plan", "compose", "general", "explore", "checkpoint-writer", "dream",
                                  "distill"}
     for name in rs._MIMO_AGENTS:
         assert cfg["agent"][name] == {"tool_allowlist": list(rs._MIMO_TOOLS)}, name
@@ -804,6 +804,37 @@ def test_opencode_reads_no_npm_setting_from_the_workspace(box):
     assert _RegistryStandin.log == [], f"the workspace's registry was asked: {_RegistryStandin.log}"
     _family_verdict(box, ran, done)
 
+
+
+def _no_title_asked(box, cli: str, real: str):
+    """A message whose model calls tools once is two requests. A third is the CLI's own."""
+    _ran, done = _family_turn(box, cli, real, {})
+    assert done["status"] == "done", done
+    asked = [json.loads(r) for r in _OpenAIStandin.log]
+    assert len(asked) == 2, [str(r.get("messages"))[-200:] for r in asked]
+
+
+@pytest.mark.skipif(not os.environ.get("HR_TEST_OPENCODE_BIN"), reason="HR_TEST_OPENCODE_BIN names an opencode binary")
+def test_opencode_asks_the_model_for_the_message_and_no_title(box):
+    _no_title_asked(box, "opencode", os.environ["HR_TEST_OPENCODE_BIN"])
+
+
+@pytest.mark.skipif(not os.environ.get("HR_TEST_KILO_BIN"), reason="HR_TEST_KILO_BIN names a kilo binary")
+def test_kilo_asks_the_model_for_the_message_and_no_title(box):
+    """Kilo asks for its title as the message ends, and may be gone before the request is. So it is also asked, with the
+    configuration the message ran on, whether it has the agent that writes one."""
+    real, cfg, keep = os.environ["HR_TEST_KILO_BIN"], box["tmp"] / "kilo.json", box["tmp"] / "kilo-that-keeps-it"
+    keep.write_text(f"#!/bin/sh\ncp \"$KILO_CONFIG\" '{cfg}'\nexec '{real}' \"$@\"\n")
+    keep.chmod(0o755)
+    _no_title_asked(box, "kilo", str(keep))
+    asked = subprocess.run([real, "debug", "agent", "title"], cwd=box["tmp"], text=True, timeout=60, capture_output=True,
+                           env={**os.environ, "HOME": str(box["tmp"]), "KILO_CONFIG": str(cfg)})
+    assert cfg.exists() and "Agent title not found" in asked.stdout + asked.stderr, (asked.stdout + asked.stderr)[:300]
+
+
+@pytest.mark.skipif(not os.environ.get("HR_TEST_MIMO_BIN"), reason="HR_TEST_MIMO_BIN names a mimo binary")
+def test_mimo_asks_the_model_for_the_message_and_no_title(box):
+    _no_title_asked(box, "mimo", os.environ["HR_TEST_MIMO_BIN"])
 
 
 @pytest.mark.skipif(not os.environ.get("HR_TEST_MIMO_BIN"), reason="HR_TEST_MIMO_BIN names a mimo binary")

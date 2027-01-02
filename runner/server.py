@@ -14242,6 +14242,12 @@ def _opencode_npm(auth: Auth, model: str, pr: str) -> str:
     return "@ai-sdk/openai-compatible"   # /v1/chat/completions
 
 
+# opencode, kilo and mimo ask the turn's model for a title of the conversation, a second call that is billed, that their
+# own token counts leave out, and that nothing here shows: a task's name is the platform's. Without the agent that
+# writes it (`disable` removes it, opencode's agent.ts) no such call is made.
+_NO_TITLE = {"title": {"disable": True}}
+
+
 def _opencode_config(auth: Auth, model: str, cwd: str, mcp_servers: list[dict] | None,
                      skills_dir: str | None, tools_disabled: list[str] | None = None,
                      pr: str = "", backend: str = "opencode", key_env: str = "",
@@ -14310,8 +14316,7 @@ def _opencode_config(auth: Auth, model: str, cwd: str, mcp_servers: list[dict] |
     denies = {**_opencode_denies(tools_disabled), **(permission or {})}
     if denies:
         cfg["permission"] = denies
-    if agent:
-        cfg["agent"] = agent
+    cfg["agent"] = {**(agent or {}), **_NO_TITLE}
     if skills_dir:
         # `skills.paths` takes arbitrary directories, so the one _write_skills already produced is
         # named here directly. No mirroring into a per-CLI home, which is the trap codex and hermes
@@ -14914,6 +14919,7 @@ def _kilo_config(auth: Auth, model: str, cwd: str, mcp_servers: list[dict] | Non
         "enabled_providers": ["hr"],
         "snapshot": False,   # opencode's undo history, the 699 MB half of #193; see _opencode_config
         "permission": _kilo_denies(tools_disabled),
+        "agent": dict(_NO_TITLE),
     }
     mcp = _opencode_mcp(mcp_servers)
     if mcp:
