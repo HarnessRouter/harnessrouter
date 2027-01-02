@@ -158,3 +158,41 @@ def test_a_stored_version_that_is_no_number_reads_as_one(stored, read):
         node = {"uuid": "u", "attributes": {"hr_version": stored}, "summary": "w"}
         assert graphiti.Graphiti("http://g.test", "k")._node_out(MID, node)["version"] == 1
     assert json.dumps(mp.version_of(stored))
+
+
+def test_list_all_with_include_all_counts_invalidated_facts(monkeypatch):
+    facts = [
+        {"id": "f1", "text": "active", "fact_type": "world", "state": hindsight.ACTIVE},
+        {"id": "f2", "text": "old one", "fact_type": "world", "state": "invalidated"},
+        {"id": "f3", "text": "old two", "fact_type": "world", "state": "invalidated"},
+    ]
+
+    def handler(req):
+        path, q = req.url.path.split(f"/banks/{MID}", 1)[1], req.url.params
+        if path == "/memories/list":
+            state = q.get("state")
+            shown = [f for f in facts if not state or f["state"] == state]
+            at, n = int(q.get("offset") or 0), int(q["limit"])
+            return httpx.Response(200, json={"items": shown[at:at + n], "total": len(shown)})
+        return httpx.Response(200, json={"items": [], "total": 0})
+
+    monkeypatch.setattr(hindsight, "transport", httpx.MockTransport(handler))
+    p = hindsight.Hindsight("http://hindsight.test", "k")
+
+    # default (active only) returns only the valid fact
+    assert ids(run(p.list(MID, {}))["records"]) == ["f1"]
+
+    # include="all" paginates through both valid and invalidated facts
+    seen, cursor = [], None
+    while True:
+        page = run(p.list(MID, {"include": "all", "limit": 1, **({"cursor": cursor} if cursor else {})}))
+        seen += ids(page["records"])
+        cursor = page["next"]
+        if cursor is None:
+            break
+    assert seen == ["f1", "f2", "f3"]
+
+    # include="all" still returns invalidated facts when zero valid facts exist
+    facts[:] = facts[1:]
+    got = run(p.list(MID, {"include": "all"}))
+    assert ids(got["records"]) == ["f2", "f3"] and got["next"] is None
