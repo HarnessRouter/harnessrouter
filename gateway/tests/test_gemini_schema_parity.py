@@ -124,3 +124,17 @@ def test_a_type_that_refers_to_itself_is_cut(name):
                                    "$defs": {"Node": node}})
     assert got == {"tree": {"type": "object", "properties": {
         "children": {"type": "array", "items": {"type": "object"}}}}}
+
+
+@pytest.mark.parametrize("name", COPIES)
+def test_tangled_types_leave_the_other_parameters_whole_and_the_request_small(name):
+    address = {"type": "object", "properties": {"city": {"type": "string"}}, "required": ["city"]}
+    tangled = {f"T{i}": {"type": "object", "description": "d" * 200,
+                         "properties": {f"t{j}": {"$ref": f"#/$defs/T{j}"} for j in range(14) if j != i}}
+               for i in range(14)}
+    got = _declared(COPIES[name], {"type": "object", "properties": {"first": {"$ref": "#/$defs/T0"},
+                                                                     "address": {"$ref": "#/$defs/Address"}},
+                                   "$defs": {**tangled, "Address": address}})
+    assert got["address"] == address
+    assert got["first"]["properties"]["t1"] == {"type": "object", "description": "d" * 200}
+    assert len(json.dumps(got)) < 30_000

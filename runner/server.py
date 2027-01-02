@@ -8994,9 +8994,10 @@ def _gemini_schema(node):
     return out
 
 
-# How many `$ref`s of one tool's declaration are written out. Types that all refer to each other multiply
-# at every level; past this many, a type is cut as if it referred to itself.
-_SCHEMA_REFS_MAX = 200
+# What the `$ref`s of one tool's declaration may add to it, in characters, and how deep they are followed.
+# The declaration goes out with every request, and types that all refer to each other multiply at every level.
+_SCHEMA_REFS_MAX_CHARS = 30_000
+_SCHEMA_REFS_MAX_DEPTH = 32
 
 
 def _schema_without_refs(root: dict) -> dict:
@@ -9004,8 +9005,19 @@ def _schema_without_refs(root: dict) -> dict:
     Google's Schema has neither key. A model as a parameter's type is a `$ref` into `$defs` (Pydantic,
     so most Python MCP servers), and with the key merely dropped the parameter was declared a string.
     Keys beside the `$ref` win over the referred type's. A type that refers to itself is cut at its
-    second meeting, to its type and description."""
-    left = _SCHEMA_REFS_MAX
+    second meeting, to its type and description. When the result is too long, references are followed
+    one level less, until it fits, so every parameter keeps its upper levels; the first level always stays."""
+    for depth in range(_SCHEMA_REFS_MAX_DEPTH, 1, -1):
+        out, added = _schema_with_refs_written(root, depth, _SCHEMA_REFS_MAX_CHARS)
+        if added <= _SCHEMA_REFS_MAX_CHARS:
+            return out
+    return _schema_with_refs_written(root, 1, float("inf"))[0]
+
+
+def _schema_with_refs_written(root: dict, depth: int, limit: float) -> tuple[dict, int]:
+    """The schema with its references followed `depth` levels down, and the characters they added.
+    It stops early, with an unfinished schema, once they add more than `limit`."""
+    added = 0
 
     def below(key: str, value, seen: tuple):
         if key == "properties" and isinstance(value, dict):
@@ -9015,10 +9027,16 @@ def _schema_without_refs(root: dict) -> dict:
         return value
 
     def plain(node, seen: tuple):
-        nonlocal left
-        if not isinstance(node, dict):
+        nonlocal added
+        if not isinstance(node, dict) or added > limit:
             return node
-        out = {k: below(k, v, seen) for k, v in node.items() if k not in ("$ref", "allOf")}
+        own = {k: v for k, v in node.items() if k not in ("$ref", "allOf", "$defs", "definitions")}
+        if seen:
+            # what this node writes itself; the nodes below it count their own
+            flat = {k: list(v) if k == "properties" and isinstance(v, dict) else v for k, v in own.items()
+                    if k not in ("items", "anyOf", "oneOf")}
+            added += len(json.dumps(flat))
+        out = {k: below(k, v, seen) for k, v in own.items()}
         parts = [plain(x, seen) for x in node["allOf"]] if isinstance(node.get("allOf"), list) else []
         ref = node.get("$ref")
         if isinstance(ref, str) and ref.startswith("#"):
@@ -9026,10 +9044,11 @@ def _schema_without_refs(root: dict) -> dict:
             for step in ref.split("/")[1:]:
                 step = urllib.parse.unquote(step).replace("~1", "/").replace("~0", "~")
                 target = target.get(step) if isinstance(target, dict) else None
-            if isinstance(target, dict) and (ref in seen or left <= 0):
-                parts.append({"type": "object", **{k: target[k] for k in ("type", "description") if k in target}})
+            if isinstance(target, dict) and (ref in seen or len(seen) >= depth):
+                cut = {"type": "object", **{k: target[k] for k in ("type", "description") if k in target}}
+                added += len(json.dumps(cut))
+                parts.append(cut)
             elif isinstance(target, dict):
-                left -= 1
                 parts.append(plain(target, (*seen, ref)))
         for part in parts:
             for k, v in part.items() if isinstance(part, dict) else ():
@@ -9041,7 +9060,7 @@ def _schema_without_refs(root: dict) -> dict:
                     out.setdefault(k, v)
         return out
 
-    return plain(root, ())
+    return plain(root, ()), added
 
 
 def _with_gemini_schemas(body: bytes) -> bytes:
