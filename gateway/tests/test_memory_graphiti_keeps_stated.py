@@ -260,3 +260,74 @@ def test_our_server_never_extracts_into_one_of_our_fields_and_keeps_only_records
     fns = {n.name: n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
     assert 'fname.lower().startswith("hr_")' in ast.get_source_segment(src, fns["models_of"])   # a schema stored before
     assert '.get("hr_stated") == "1"' in ast.get_source_segment(src, fns["before_removal"])
+
+
+@pytest.mark.parametrize("cleared_title", ["", None])
+def test_revising_with_empty_title_clears_hr_title(monkeypatch, cleared_title):
+    import asyncio
+    import json
+    import httpx
+    import memory_graphiti as mg
+
+    mid, uid, ep = "hmem_keep", "0b6a0d5e-1111-4222-8333-444455556666", "ep-copy-1"
+    writer = {"kind": "member", "id": "ada@example.com"}
+    state = {
+        "node": {
+            "uuid": uid,
+            "name": "Initial Title",
+            "summary": "Body text",
+            "labels": ["Entity"],
+            "group_id": mid,
+            "created_at": "2026-11-15T08:00:00Z",
+            "episodes": [ep],
+            "attributes": {
+                "hr_stated": "1",
+                "hr_type": "fact",
+                "hr_version": 1,
+                "hr_written_at": "2026-11-15T08:00:00Z",
+                "hr_title": "Initial Title",
+                "hr_text": "Body text",
+                "hr_attributes": "{}",
+                "hr_refs": "[]",
+                "hr_writer": json.dumps(writer),
+            },
+        }
+    }
+    requests = []
+
+    def handle(req: httpx.Request) -> httpx.Response:
+        requests.append((req.method, req.url.path))
+        path, method = req.url.path, req.method
+        if path == "/check":
+            return httpx.Response(200, json={"ok": True, "server": mg.SERVER})
+        if path.endswith(f"/groups/{mid}/pending"):
+            return httpx.Response(200, json={"pending": 0})
+        if path.endswith(f"/groups/{mid}/episodes") and method == "GET":
+            return httpx.Response(200, json=[{"uuid": ep, "name": mg.READ + uid}])
+        if path.endswith(f"/groups/{mid}/nodes/{uid}"):
+            if method == "PUT":
+                body = json.loads(req.content)
+                state["node"] = {
+                    **state["node"],
+                    "name": body.get("name"),
+                    "summary": body.get("summary"),
+                    "attributes": body.get("attributes"),
+                }
+            return httpx.Response(200, json=state["node"])
+        return httpx.Response(200, json={"ok": True})
+
+    monkeypatch.setattr(mg, "transport", httpx.MockTransport(handle))
+    monkeypatch.setattr(mg, "_SERVERS", {})
+
+    async def scenario():
+        store = mg.Graphiti("http://graphiti.test", "k")
+        revised = await store.revise(mid, mg.NODE + uid, {"title": cleared_title}, writer)
+        fetched = await store.get(mid, mg.NODE + uid)
+        return revised, fetched
+
+    revised, fetched = asyncio.run(scenario())
+    assert revised["title"] == ""
+    assert fetched is not None
+    assert fetched["title"] == ""
+    assert "hr_title" not in state["node"]["attributes"]
+    assert ("DELETE", f"/groups/{mid}/episodes/{ep}") in requests

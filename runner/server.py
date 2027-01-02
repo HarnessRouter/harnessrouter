@@ -4397,6 +4397,18 @@ def _instructions_changed_note(doc_name: str, text: str) -> str:
             "</system-reminder>\n\n")
 
 
+# An answer shows a picture where its text places one as a Markdown image of the task's own file. A model that isn't told
+# draws the chart, saves it, and then says it can't show it, or answers with the picture's source.
+_PICTURES_LINE = ("When a picture file of this workspace belongs in your answer, place it there as a Markdown image with "
+                  "its path relative to the workspace: ![what it shows](path/to/picture.png). The person sees the "
+                  "picture at that spot.")
+
+
+def _with_pictures(agent_doc: str | None) -> str:
+    """The instructions of a base that reads no instruction file, with the same sentence on pictures."""
+    return "\n\n".join(x for x in ((agent_doc or "").rstrip(), _PICTURES_LINE) if x.strip())
+
+
 def _compose_agent_doc(cwd: str, backend: str, agent_doc: str | None, skills_meta: list[dict],
                        environment: dict | None = None) -> str:
     """The agent's instruction file for this turn, as the runner composes it from the harness's
@@ -4413,7 +4425,7 @@ def _compose_agent_doc(cwd: str, backend: str, agent_doc: str | None, skills_met
              "data) go in its `tmp/` folder, which is never shown to the user or saved with the "
              "work. Keep every file you write inside the workspace: nothing written outside it "
              "(/tmp, /app, the workspace parent directory, or your home directory) is collected, "
-             "and the user will never see it.", ""]
+             "and the user will never see it.", "", _PICTURES_LINE, ""]
     if backend == "hermes":
         lines += _HERMES_CHECK_SECTION
     lines += environments.doc_section(environment)
@@ -25041,7 +25053,7 @@ def _start_turn(req: TurnReq, identifier: str = "") -> dict:
                 driver_cmd=_driver_cmd, resume_session_id=req.resume_session_id,
                 mcp_servers=req.mcp_servers, tools_disabled=req.tools_disabled,
                 timeout_seconds=_turn_cap(req.timeout_seconds),
-                agent_doc=_realtime_doc(agent_doc, turn_environment, req.tools_disabled),
+                agent_doc=_with_pictures(_realtime_doc(agent_doc, turn_environment, req.tools_disabled)),
                 skills=installed_skills, shell={**_shell_policy(), "withhold": list(req.env_secret or [])},
                 input_requests=bool(req.input_requests), autonomous=bool(req.autonomous))
         elif backend == "vimax":
@@ -25058,7 +25070,7 @@ def _start_turn(req: TurnReq, identifier: str = "") -> dict:
                                       resume_session_id=req.resume_session_id, mcp_servers=req.mcp_servers,
                                       tools_disabled=req.tools_disabled,
                                       timeout_seconds=_turn_cap(req.timeout_seconds),
-                                      agent_doc=_realtime_doc(agent_doc, turn_environment, req.tools_disabled),
+                                      agent_doc=_with_pictures(_realtime_doc(agent_doc, turn_environment, req.tools_disabled)),
                                       skills=installed_skills,
                                       shell={**_shell_policy(), "withhold": list(req.env_secret or [])},
                                       # ask_user, built into the driver: no stdio server for this base

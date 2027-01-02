@@ -2,6 +2,12 @@
 
 All notable changes to the Unified Harness Protocol.
 
+## 2027-01-02, clarification: a picture inside an answer
+
+[Files §2.1](versions/2026-10-19/files.md#21-on-the-response). An answer may place a picture of the session as a
+Markdown image with the file's path relative to the workspace. A client should draw it there, or show its
+description. Nothing on the wire changes, and a client that shows the text alone stays valid.
+
 ## 2026-12-24, clarification: a form that asks for a secret
 
 [Tasks §3.2.1](versions/2026-10-19/tasks.md#321-question-sets-and-richer-questions). A `form` with a `secret`
