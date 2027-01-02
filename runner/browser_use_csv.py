@@ -27,8 +27,6 @@ def encode_rows(rows_json):
         for value in row:
             if not isinstance(value, str) or "\0" in value:
                 raise ValueError
-            if value.lstrip().startswith(("=", "+", "-", "@")) and not re.fullmatch(r"[+-]\d+(\.\d+)?", value):
-                raise ValueError
         writer.writerow(row)
     return output.getvalue().encode("utf-8")
 
@@ -41,7 +39,7 @@ def export_csv(root: Path, disabled, filename: str, rows_json: str, previous_sha
     try:
         data = encode_rows(rows_json)
     except (ValueError, RecursionError, csv.Error):
-        return False, "Use a small rectangular JSON array of strings without spreadsheet formulas."
+        return False, "Use a small rectangular JSON array of strings without NUL characters."
     target = root / filename
     try:
         with tempfile.NamedTemporaryFile(dir=root, delete=False) as temp:

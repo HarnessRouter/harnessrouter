@@ -36,11 +36,20 @@ class CsvTests(unittest.TestCase):
         self.assertEqual(self.file.read_bytes(), b"changed\r\n")
         self.assertEqual(list(self.root.iterdir()), [self.file])
 
+    def test_page_values_round_trip_verbatim(self):
+        rows = [["handle", "phone", "change", "text"],
+                ["@openai", "+1 555 0100", "-5%", "=1+1"],
+                [" @name", "+44 20", "-unknown", " =SUM(A1)"]]
+        ok, result = export_csv(self.root, [], self.file.name, json.dumps(rows))
+        self.assertTrue(ok, result)
+        with self.file.open(encoding="utf-8", newline="") as stream:
+            self.assertEqual(list(csv.reader(stream)), rows)
+
     def test_policy_path_and_data(self):
         self.assertFalse(export_csv(self.root, ["write_csv"], self.file.name, self.data)[0])
         for name in ("../escape.csv", ".harness/a.csv", "/x.csv", "file.py", "a\\b.csv"):
             self.assertFalse(export_csv(self.root, [], name, self.data)[0])
-        for data in ("{", "[]", "[[]]", '[[1]]', '[["a"],["a","b"]]', '[[" =SUM(A1)"]]', " " * 128001):
+        for data in ("{", "[]", "[[]]", '[[1]]', '[["a"],["a","b"]]', '[["a\\u0000b"]]', " " * 128001):
             self.assertFalse(export_csv(self.root, [], self.file.name, data)[0])
         self.assertFalse(list(self.root.iterdir()))
 
