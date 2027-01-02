@@ -135,6 +135,10 @@ def test_no_credential_reaches_the_turn(backend, provider, auth, monkeypatch):
     body = {"backend": backend, "provider": provider, "model": server.BACKENDS[backend]["default_model"],
             "prompt": "hi", "cwd": d, "auth": auth,
             "image_auth": {"base_url": "https://images.example/v1", "api_key": IMG_KEY, "model": "gpt-image-1"}}
+    if backend == "browser-use":
+        monkeypatch.setattr(server.browser_use_backend, "PYTHON", sys.executable)
+        body["model"] = "local-chat"
+        body["mcp_servers"] = [{"name": "plugs", "url": "https://plugs.example/mcp"}]
     if backend == "hermes":
         body["vision_auth"] = {"provider": "anthropic", "model": "claude-x", "api_key": VIS_KEY}
     r = TestClient(server.app).post("/turn", json=body)
@@ -150,6 +154,8 @@ def test_no_credential_reaches_the_turn(backend, provider, auth, monkeypatch):
             seen.append(json.dumps(TestClient(server.app).get(f"/turn/{tid}").json()))
     else:
         assert r.status_code in (400, 422), (r.status_code, r.text[:300])   # refused: nothing was handed over
+    if backend == "browser-use" and auth.get("base_url") and auth.get("api_format") != "anthropic":
+        assert r.status_code == 200 and spawned, "the valid Browser Use cases must exercise the driver"
     for s in spawned:
         seen += [json.dumps(s["cmd"]), json.dumps(s["env"] or {})]
     for f in pathlib.Path(d).rglob("*"):

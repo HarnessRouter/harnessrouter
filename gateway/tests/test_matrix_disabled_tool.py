@@ -85,6 +85,12 @@ def test_every_base_the_gateway_offers_is_in_the_dimension():
     assert not missing, f"the dimension would never measure {missing}"
 
 
+def test_browser_use_can_withhold_a_managed_browser_tool():
+    assert "browser-use" in _bases_in_dimension()
+    ids = _tool_ids(A._BASE_CATALOG["browser-use"])
+    assert "browser_navigate" in ids and PREFERRED.match("browser_navigate")
+
+
 def test_this_batchs_four_bases_are_there():
     for b in ("mimo", "jcode", "opensquilla", "nanobot"):
         assert b in _bases_in_dimension(), b

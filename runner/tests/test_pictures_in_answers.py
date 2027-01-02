@@ -6,7 +6,7 @@ import server
 WAY = "![what it shows]("
 
 
-@pytest.mark.parametrize("backend", sorted(set(server.BACKENDS) - {"systemone", "qoder", "realtime", "vimax", "dassi", "deeptutor", "tradingagents"}))
+@pytest.mark.parametrize("backend", sorted(set(server.BACKENDS) - {"systemone", "qoder", "realtime", "vimax", "dassi", "deeptutor", "tradingagents", "browser-use"}))
 def test_the_instruction_file_says_it_once(tmp_path, backend):
     assert server._compose_agent_doc(str(tmp_path), backend, "Be brief.", []).count(WAY) == 1
 

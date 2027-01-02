@@ -137,7 +137,10 @@ def test_every_model_the_console_offers_on_a_base_is_one_the_gateway_saves():
         models = re.findall(r"'([^']+)'", re.search(r"models: \[([^\]]*)\]", blk).group(1))
         default = re.search(r"defaultModel: '([^']*)'", blk).group(1)
         backend = app._backend_of_harness({"base": base})
-        refused += [(base, m) for m in models + [default] if not app._model_authorized(m, backend)]
+        if not default:
+            assert backend == "browser-use" and not models
+        offered = models + ([default] if default else [])
+        refused += [(base, m) for m in offered if not app._model_authorized(m, backend)]
     assert not refused, refused
 
 
