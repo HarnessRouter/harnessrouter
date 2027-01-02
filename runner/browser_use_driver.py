@@ -54,7 +54,7 @@ async def _turn(job, token):
             cid = uuid.uuid4().hex
             _emit({"type": "assistant", "message": {"content": [
                 {"type": "tool_use", "id": cid, "name": name if name == "write_csv" else "mcp__plugs__" + name,
-                 "input": args}]}})
+                 "input": {**args, "text": "[redacted]"} if name == "browser_type" else args}]}})
             ok, text = False, "Browser request failed."
             try:
                 if name == "write_csv":

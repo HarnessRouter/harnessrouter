@@ -80,6 +80,17 @@ class HistoryTests(unittest.TestCase):
         history.save(self.root, "s1", huge + self.rows)
         self.assertEqual(history.load(self.root, "s1"), self.rows)
 
+    def test_type_history_omits_field_and_preserves_submit(self):
+        args = {"ref": "e1", "text": "private input", "submit": True}
+        rows = [["user", "Search"], ["call", "browser_type", "c1", json.dumps(args)],
+                ["return", "browser_type", "c1", self.rows[2][3]], ["assistant", "Done"]]
+        history.save(self.root, "s1", rows)
+        self.assertNotIn("private input", self.path.read_text())
+        self.assertIs(json.loads(history.load(self.root, "s1")[1][3])["submit"], True)
+        rows[1][3] = json.dumps({"ref": True})
+        with self.assertRaises(ValueError):
+            history.save(self.root, "s1", rows)
+
     def test_row_budget_keeps_whole_turns(self):
         with patch.object(history, "_MAX_ROWS", 5):
             history.save(self.root, "s1", self.rows * 2)

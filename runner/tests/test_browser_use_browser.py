@@ -14,7 +14,7 @@ class BrowserAccessTests(unittest.TestCase):
         self.plugs.name = "plugs"
         self.plugs.tools.return_value = [{"name": name} for name in (
             "browser_navigate", "browser_get_url", "browser_snapshot", "browser_extract_text",
-            "browser_click", "browser_eval", "python", "finish_from_repl", "other_read")]
+            "browser_wait_for", "browser_eval", "python", "finish_from_repl", "other_read")]
 
     def test_policy_applies_at_both_boundaries(self):
         access = BrowserAccess.discover(self.plugs, ["browser_snapshot", "mcp__plugs__browser_get_url"])
@@ -24,6 +24,22 @@ class BrowserAccessTests(unittest.TestCase):
             with self.subTest(name=name), self.assertRaises(PermissionError):
                 access.call(name, {})
         self.plugs.call.assert_not_called()
+
+    def test_interactions_require_explicit_grants(self):
+        for action in ("browser_click", "browser_type", "browser_scroll", "browser_press_key"):
+            with self.subTest(action=action):
+                self.plugs.tools.return_value = [{"name": action}]
+                for off, server in (([action], {}), (["mcp__plugs__" + action], {}),
+                                    ([], {"disabled_tools": [action]})):
+                    denied = BrowserAccess.discover(self.plugs, off, server=server)
+                    self.assertFalse(denied.names)
+                    with self.assertRaises(PermissionError):
+                        denied.call(action, {})
+                self.plugs.call.assert_not_called()
+                self.plugs.call.return_value = (False, "revoked")
+                self.assertEqual(BrowserAccess.discover(self.plugs).call(action, {}), (False, "revoked"))
+                self.plugs.call.assert_called_once_with(action, {})
+                self.plugs.call.reset_mock()
 
     def test_server_and_harness_exclusions_are_additive(self):
         server = {"disabled_tools": ["browser_snapshot"], "disabledTools": ["browser_navigate"]}

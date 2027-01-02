@@ -76,6 +76,8 @@ class LocalTransport(BaseHTTPRequestHandler):
             action = csv_action(len(s.requests), data["messages"], s.page)
         elif len(s.requests) == 1:
             action = "browser_navigate", {"url": URL}
+        elif len(s.requests) <= 1 + len(s.interactions):
+            action = s.interactions[len(s.requests) - 2]
         message = {"role": "assistant", "content": "done"}
         if action:
             if s.revoke:
@@ -126,7 +128,7 @@ def runner_roundtrip(s, job, workspace):
     transcript = json.dumps(s.requests) + output
     if any(secret in transcript for secret in (plugs["auth"], browser.VENDOR_KEY, browser.CDP, s.key)):
         raise AssertionError("A credential or CDP address escaped")
-    assert len(s.requests) == (4 if s.export else 2)
+    assert len(s.requests) == (4 if s.export else 2 + len(s.interactions))
     assert all(code in (200, 202) for _, code in s.rpc)
     assert any(msg["method"] == "tools/list" for msg, _ in s.rpc)
     calls = [{"name": "browser_navigate", "arguments": {"url": s.page}}]
@@ -134,6 +136,9 @@ def runner_roundtrip(s, job, workspace):
     if s.export:
         calls.append({"name": "browser_extract_text", "arguments": {}})
         names += ["browser_extract_text", "write_csv"]
+    else:
+        names += ["browser_type", "browser_click", "browser_press_key", "browser_scroll"]
+        calls.extend({"name": name, "arguments": args} for name, args in s.interactions)
     assert [msg["params"] for msg, _ in s.rpc if msg["method"] == "tools/call"] == calls
     for req in s.requests:
         assert sorted(t["function"]["name"] for t in req["tools"]) == sorted(names)
@@ -262,9 +267,10 @@ def test_managed_browser_across_runner_restarts(client, world, monkeypatch, tmp_
     reg.record = browser._record()
     monkeypatch.setenv("HR_BACKENDS_INSTALLED", "browser-use")
     hid = browser._harness(client, base="browser-use", ask_user=False, disabled_tools=["browser_snapshot", "write_csv"])
-    # Exclude extract_text at the gateway, snapshot on the harness and click in the driver.
+    # Exclude extract_text at the gateway, snapshot on the harness. Allow all four interactions.
     include = browser._post(client, f"/v1/harnesses/{hid}/servers/plugs",
-                            {"plugs": ["browser"], "tools": {"browser": ["navigate", "snapshot", "click"]}})
+                            {"plugs": ["browser"], "tools": {"browser": [
+                                "navigate", "snapshot", "click", "type", "press_key", "scroll"]}})
     assert include.status_code == 200
     sid = browser._session_of(hid)
     invalid = browser._rpc(client, "invalid", "tools/list")
@@ -280,6 +286,13 @@ def test_managed_browser_across_runner_restarts(client, world, monkeypatch, tmp_
         try:
             for n in range(3):
                 s.revoke = n == 2
+                s.interactions = [
+                    [("browser_type", {"selector": "input#q", "text": "example", "submit": False}),
+                     ("browser_press_key", {"key": "Escape"})],
+                    [("browser_scroll", {"direction": "down", "pixels": 300}),
+                     ("browser_click", {"selector": "a.more"})],
+                    [],
+                ][n]
                 with monkeypatch.context() as patch:
                     resume = asyncio.run(dispatch(s, hid, sid, resume, tmp_path / f"turn-{n}", patch, vendor))
                 messages = s.requests[0]["messages"]
@@ -288,6 +301,11 @@ def test_managed_browser_across_runner_restarts(client, world, monkeypatch, tmp_
                     assert any(m["role"] == "tool" and marker in str(m["content"]) for m in messages)
                 else:
                     assert marker not in str(messages)
+                for reply, expected in zip(s.requests[2:], (("Typed 7 characters.", "Pressed Escape."),
+                                                            ("Scrolled down 300 pixels.", "Clicked."), ())[n],
+                                           strict=True):
+                    result = [m for m in reply["messages"] if m["role"] == "tool"][-1]
+                    assert expected in str(result["content"])
                 results = [m for m in s.requests[1]["messages"] if m["role"] == "tool"]
                 assert ("turned off" if s.revoke else marker) in str(results[-1]["content"])
                 assert len(vendor.created) == min(n + 1, 2)

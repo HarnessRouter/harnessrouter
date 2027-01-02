@@ -38,7 +38,7 @@ def test_public_base_capabilities(monkeypatch):
     assert row["status"] == "ready" and row["backend"] == BASE
     assert row["takesInputRequests"] and not row["takesSkills"] and not row["takesEnvironments"]
     assert not row["builtinSkills"] and not row["defaultModel"]
-    assert len(row["tools"]) == 5 and len(_ACTIONS) == 4
+    assert len(row["tools"]) == 9 and len(_ACTIONS) == 8
     assert {t["name"] for t in row["tools"]} == _ACTIONS | {"write_csv"}
     assert all(t["enforcement"] == "hard" for t in row["tools"])
 

@@ -1917,8 +1917,9 @@ Choose an explicit model on a custom OpenAI-format Chat Completions connection
 that supports tool calls. Browser Use has no default model while qualification
 is in progress. The installer puts Browser Use 1.0.12 in its own Python environment.
 
-The agent can navigate, check the URL, take a page snapshot and extract text
-through the gateway. It can also write a CSV in the workspace with `write_csv`.
+Through the gateway, the agent can navigate, check the URL, take a page snapshot,
+extract text, click, fill fields, press keys and scroll. You can disable these actions
+individually. It can also write a CSV in the workspace with `write_csv`.
 It cannot run Python against the browser. The browser closes at the end of
 each turn. A follow-up can use earlier observations, but it must reopen the
 page to check its current contents.

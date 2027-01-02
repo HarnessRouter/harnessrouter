@@ -1,9 +1,13 @@
 """Browser Use's text browser tools. Only the runner holds the session-bound plugs client."""
 import re
 from dataclasses import dataclass, field
+from typing import Literal
 
-# Initial extraction surface. A new gateway action is never enabled by discovery alone.
-_ACTIONS = frozenset({"browser_navigate", "browser_get_url", "browser_snapshot", "browser_extract_text"})
+# A new gateway action is never enabled by discovery alone.
+_ACTIONS = frozenset({
+    "browser_navigate", "browser_get_url", "browser_snapshot", "browser_extract_text",
+    "browser_click", "browser_type", "browser_press_key", "browser_scroll",
+})
 
 
 def validate_plugs(plugs):
@@ -76,7 +80,36 @@ def browser_agent(model, names, invoke, *, can_ask=False, autonomous=False, agen
             args["max_chars"] = max_chars
         return await invoke("browser_extract_text", args)
 
-    functions = (browser_navigate, browser_get_url, browser_snapshot, browser_extract_text)
+    def target(ref, selector):
+        if bool(ref) == bool(selector):
+            return None
+        return {"ref": ref} if ref else {"selector": selector}
+
+    async def browser_click(ref: str | None = None, selector: str | None = None) -> dict:
+        """Click using a current snapshot ref or a CSS selector."""
+        args = target(ref, selector)
+        if not args:
+            return {"ok": False, "text": "Supply exactly one ref or selector."}
+        return await invoke("browser_click", args)
+
+    async def browser_type(text: str, ref: str | None = None, selector: str | None = None,
+                           submit: bool = False) -> dict:
+        """Fill a field by current snapshot ref or CSS selector. Set submit to press Enter."""
+        args = target(ref, selector)
+        if not args:
+            return {"ok": False, "text": "Supply exactly one ref or selector."}
+        return await invoke("browser_type", {**args, "text": text, "submit": submit})
+
+    async def browser_press_key(key: str) -> dict:
+        """Press a key such as Escape on the current page."""
+        return await invoke("browser_press_key", {"key": key})
+
+    async def browser_scroll(direction: Literal["up", "down"] = "down", pixels: int = 600) -> dict:
+        """Scroll the current page vertically."""
+        return await invoke("browser_scroll", {"direction": direction, "pixels": pixels})
+
+    functions = (browser_navigate, browser_get_url, browser_snapshot, browser_extract_text,
+                 browser_click, browser_type, browser_press_key, browser_scroll)
     tools = [Tool(fn, sequential=True) for fn in functions if fn.__name__ in names]
     if not tools:
         raise ValueError("No authorized browser tools available")

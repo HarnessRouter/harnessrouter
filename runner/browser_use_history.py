@@ -42,7 +42,9 @@ def _validate(rows, *, loading=False):
         if not isinstance(payload, dict):
             raise ValueError("Invalid browser tool payload")
         if kind == "call" and cid not in pending:
-            if any(type(v) not in (int, str) for v in payload.values()):
+            if any(type(v) not in (int, str)
+                   and not (name == "browser_type" and k == "submit" and type(v) is bool)
+                   for k, v in payload.items()):
                 raise ValueError("Invalid browser tool arguments")
             pending[cid] = name
         elif kind == "return" and pending.pop(cid, None) == name:
@@ -71,6 +73,8 @@ def _redact(rows, private):
             name, cid, data = fields
             # Decode first so JSON escapes cannot hide a relay token.
             payload = {clean(k): clean(v) for k, v in json.loads(data).items()}
+            if kind == "call" and name == "browser_type" and "text" in payload:
+                payload["text"] = "[redacted]"
             yield [kind, name, clean(cid), json.dumps(payload, ensure_ascii=False)]
 
 
