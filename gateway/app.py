@@ -26377,6 +26377,25 @@ async def _browser_close(sid: str, reason: str) -> None:
     except Exception as e:  # noqa: BLE001
         print(f"[browser] {sid}: record not read at {reason}: {_error_shape(e)}", flush=True)
         return
+    if rec is None and s is None:
+        return
+
+    # Once delete commits, no reaper can find this browser. Protect even the wait for the
+    # delete reply, and finish the money row before the cancelled turn finalizes its trace.
+    close = asyncio.create_task(_browser_finish_close(sid, reason, rec, s))
+    _inflight.add(close)
+    close.add_done_callback(_inflight.discard)
+    close.add_done_callback(lambda t: None if t.cancelled() else t.exception())
+    try:
+        await asyncio.shield(close)
+    except asyncio.CancelledError:
+        # A second cancellation leaves the close running under the shutdown drain.
+        with contextlib.suppress(asyncio.CancelledError, Exception):
+            await asyncio.shield(close)
+        raise
+
+
+async def _browser_finish_close(sid: str, reason: str, rec: dict | None, s: browser_plane.Session | None) -> None:
     if rec is None or not await browser_plane.registry.delete(sid):
         # Stopped by another process (or never opened): that one writes the row; ours is only an
         # attachment to drop.
