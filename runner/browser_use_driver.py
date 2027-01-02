@@ -1,0 +1,92 @@
+"""One isolated Browser Use process per turn. The runner owns both relay credentials."""
+import asyncio
+import json
+import os
+from pathlib import Path
+import sys
+import tempfile
+from types import SimpleNamespace
+import uuid
+
+from browser_use_browser import BrowserAccess, browser_agent, validate_plugs
+from browser_use_csv import export_csv
+from browser_use_history import run_turn
+from browser_use_input import enabled, incomplete
+from browser_use_model import turn_model
+
+
+def _emit(event):
+    print(json.dumps(event), flush=True)
+
+
+def _connect(servers, disabled):
+    from vimax_tools import McpServer
+
+    plugs, = [s for s in servers if s.get("name") == "plugs"]
+    client = McpServer("plugs", validate_plugs(plugs))
+    client.start()
+    return BrowserAccess.discover(client, disabled, server=plugs)
+
+
+async def _turn(job, token):
+    cwd = Path(job["cwd"]).resolve(strict=True)
+    if cwd != Path.cwd():
+        raise ValueError("Unexpected session workspace")
+    resume = job.get("resume_session_id")
+    sid = resume or uuid.uuid4().hex
+    model = job["model"]
+    _emit({"type": "system", "subtype": "init", "session_id": sid, "model": model})
+    async with turn_model(job["relay_base"], token, model) as llm:
+        from browser_use.agent.loop import Session
+
+        access = await asyncio.to_thread(_connect, job["mcp_servers"], job["tools_disabled"])
+
+        async def invoke(name, args):
+            cid = uuid.uuid4().hex
+            _emit({"type": "assistant", "message": {"content": [
+                {"type": "tool_use", "id": cid, "name": name if name == "write_csv" else "mcp__plugs__" + name,
+                 "input": args}]}})
+            ok, text = False, "Browser request failed."
+            try:
+                if name == "write_csv":
+                    ok, text = await asyncio.to_thread(export_csv, cwd, job["tools_disabled"], **args)
+                else:
+                    ok, text = await asyncio.to_thread(access.call, name, args)
+            finally:
+                _emit({"type": "user", "message": {"content": [
+                    {"type": "tool_result", "tool_use_id": cid, "is_error": not ok, "content": text}]}})
+            return {"ok": ok, "text": text}
+
+        agent = browser_agent(llm, access.names, invoke, can_ask=enabled(job),
+                              can_export="write_csv" not in job["tools_disabled"],
+                              autonomous=job.get("autonomous", False), agent_doc=job["agent_doc"])
+        with tempfile.TemporaryDirectory() as state:
+            # No upstream Python executor, CDP handle, or local browser launch.
+            deps = Session(repl=SimpleNamespace(state=Path(state), workspace=cwd, secrets={}, search=None),
+                           max_steps=job["max_steps"], timeout_s=job["timeout_s"], vision=False)
+            answer, question = await run_turn(agent, job["prompt"], deps, model, cwd=cwd, sid=sid,
+                                              resume=bool(resume), emit=_emit)
+    if answer.status != "completed" or answer.success is False:
+        raise RuntimeError("Browser Use did not complete")
+    if question is not None:
+        return incomplete(sid, question, _emit)
+    _emit({"type": "assistant", "message": {"content": [{"type": "text", "text": answer.text}]}})
+    return {"type": "result", "subtype": "success", "session_id": sid, "is_error": False,
+            "result": answer.text, "usage": {}}
+
+
+def main():
+    try:
+        job = json.loads(os.environ.pop("HR_DRIVER_JOB"))
+        os.environ.update(BROWSER_USE_SETUP_LOGGING="false", no_proxy="127.0.0.1")
+        result = asyncio.run(_turn(job, os.environ.pop("HR_BROWSER_USE_TOKEN")))
+    except Exception as exc:
+        # Never print a provider exception, the job, or either relay address.
+        result = {"type": "result", "subtype": "error", "is_error": True, "usage": {},
+                  "reason": "harness_error", "result": f"Browser Use turn failed ({type(exc).__name__})."}
+    _emit(result)
+    return int(result["is_error"])
+
+
+if __name__ == "__main__":
+    sys.exit(main())

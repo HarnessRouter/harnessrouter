@@ -104,6 +104,7 @@ import realtime_backend   # the realtime base: its builder, its one-call relay r
 import realtime_shell   # run_command on the realtime base: one command in the task's sandbox (runner/realtime_shell.py)
 import dassi_backend   # the dassi base: its builder and its session probe (runner/dassi_backend.py)
 import vimax_backend   # the vimax base: its builder and its session probe (runner/vimax_backend.py)
+import browser_use_backend
 import tradingagents_backend
 import vimax_media     # the media server as the vimax driver reaches it: which entry it is, its two file routes
 import deeptutor_backend  # the deeptutor base: its builder and its session probe (runner/deeptutor_backend.py)
@@ -831,6 +832,7 @@ _SESSION_PRESENT = {
     # vimax: the conversation is one file in the workspace, which the driver puts back into ViMax's
     # loop every turn; a turn that names a session whose file is gone starts from nothing.
     "vimax": vimax_backend.session_present,
+    "browser-use": browser_use_backend.session_present,
     "tradingagents": tradingagents_backend.session_present,
     # dassi: the conversation is a record the driver keeps under .harness/dassi, and goes with each message.
     "dassi": dassi_backend.session_present,
@@ -2912,6 +2914,7 @@ _PER_TURN_CONFIG = (".harness/opencode.json", ".harness/kilo.json", ".harness/mc
 # A base's own state directory outside the CLI home, which it rewrites on every turn (see
 # _git_ensure). Not in the checkpoint repo; in the tar like .harness/home.
 _STATE_DIRS = (".harness/nanobot/", ".harness/opensquilla/", ".harness/goose/", ".harness/zeroclaw/",
+               ".harness/browser-use/",
                # Roder, a base until 0.46.9: a workspace it ran in still holds its store
                ".harness/roder/",
                # dassi's browser profile, rewritten on every turn
@@ -4415,7 +4418,7 @@ def _compose_agent_doc(cwd: str, backend: str, agent_doc: str | None, skills_met
     instructions and its managed block (_write_agent_doc says what is in it); "" for a base that reads
     no workspace. Made from the turn's request alone, with nothing read from the workspace, so it is
     the owner's text whatever the agent has written there."""
-    if backend in ("systemone", "qoder", "realtime", "vimax", "dassi", "deeptutor", "tradingagents"):
+    if backend in ("systemone", "qoder", "realtime", "vimax", "dassi", "deeptutor", "tradingagents", "browser-use"):
         return ""
     base = (agent_doc or "").strip()
     lines = [_AGENTS_BEGIN, "## Workspace", "",
@@ -21234,6 +21237,8 @@ BACKENDS = {
     # for realtime's reason: the driver writes the conversation and says its result on its way out.
     "vimax": {"providers": sorted(vimax_backend.PROVIDERS), "default_model": vimax_backend.DEFAULT_MODEL,
               "normalize": _claude_passthrough, "stop_grace": True},
+    # Explicit Chat Completions connection and model only. No provider-specific default.
+    "browser-use": {"providers": ["openai-api"], "default_model": "", "normalize": _claude_passthrough},
     "tradingagents": {"providers": sorted(tradingagents_backend.PROVIDERS),
                       "default_model": tradingagents_backend.DEFAULT_MODEL,
                       "normalize": _claude_passthrough, "stop_grace": True},
@@ -21562,7 +21567,7 @@ _GENERIC_STEP_BUDGET = {"codex", "dsh", "pi", "omp", "qwen", "gemini", "cline",
 # and name the call mcp__harnessrouter__ask_user in their trace: theirs is still read by that name, from the call's
 # own arguments (_ask_question_seen), and so is a turn that was given no nonce.
 _ASK_SERVER_NAME = "harnessrouter"
-_ASK_BUILTIN = frozenset({"realtime", "vimax", "deeptutor", "tradingagents"})
+_ASK_BUILTIN = frozenset({"realtime", "vimax", "deeptutor", "tradingagents", "browser-use"})
 # The bases that cannot be served `ask_user`, and why: the runner takes no question on them whatever the request
 # says (_start_turn), and the gateway reports them as not taking one. Every other base takes MCP servers through
 # its builder, and every builder's writer takes a stdio entry ({name, command, args}, the plugin launcher's shape).
@@ -25045,6 +25050,23 @@ def _start_turn(req: TurnReq, identifier: str = "") -> dict:
                                          input_requests=bool(req.input_requests),
                                          autonomous=bool(req.autonomous),
                                          context=req.realtime_context)
+        elif backend == "browser-use":
+            if req.provider not in spec["providers"] or auth.api_format not in (None, "", "openai"):
+                raise HTTPException(400, "Browser Use requires an openai-api Chat Completions connection")
+            try:
+                cmd = browser_use_backend.build(
+                    auth, model, req.prompt, cwd, env, python=browser_use_backend.PYTHON,
+                    relay=_hermes_relay_route, driver_cmd=_driver_cmd,
+                    mcp_servers=req.mcp_servers, tools_disabled=req.tools_disabled,
+                    max_turns=req.max_turns, timeout_seconds=_turn_cap(req.timeout_seconds),
+                    resume_session_id=req.resume_session_id, input_requests=req.input_requests,
+                    autonomous=req.autonomous, agent_doc=agent_doc)
+            except browser_use_backend.Unavailable as exc:
+                raise HTTPException(503, str(exc)) from exc
+            except browser_use_backend.HistoryLost as exc:
+                raise HTTPException(409, str(exc)) from exc
+            except ValueError as exc:
+                raise HTTPException(400, "Invalid Browser Use turn configuration") from exc
         elif backend == "tradingagents":
             cmd = tradingagents_backend.build(
                 req.provider, auth, model, req.prompt, cwd, env, max_turns=req.max_turns,
