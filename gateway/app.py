@@ -31841,6 +31841,8 @@ async def _setup_bases(org: str) -> dict:
         takes = bool(b.get("skills", True))
         bases[bid] = {"name": b["label"], "default": d if d in runs else runs[0], "models": list(runs), "skills": takes,
                       "environments": bool(b.get("environments", True)), "auto": takes and bid not in _SETUP_NOT_AUTO}
+        if backend in _NO_IMAGE_CREDENTIAL:
+            bases[bid]["image_skill"] = False
     return bases
 
 
@@ -33405,7 +33407,8 @@ async def list_bases(request: Request) -> dict:
             # skills of its own at run time that nothing outside a turn can enumerate, so
             # `builtinSkillsEnumerable` stays False: the console must say "and it brings its own"
             # rather than presenting this list as everything the agent has.
-            "builtinSkills": ([dict(s) for s in builtin_skills] if b.get("skills", True) else []),
+            "builtinSkills": ([dict(s) for s in builtin_skills if s["name"] != _IMAGE_SKILL or backend not in _NO_IMAGE_CREDENTIAL]
+                              if b.get("skills", True) else []),
             "builtinSkillsEnumerable": False,
             "takesSkills": bool(b.get("skills", True)),
             # False for a base whose runtime is remote (qoder): an environment is mounted on this

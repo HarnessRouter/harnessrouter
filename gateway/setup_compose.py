@@ -44,6 +44,8 @@ CONNECTABLE = ("github", "vercel", "insforge", "browser", "telem")
 # plugin under this id, in the console's own words for it.
 MEDIA_ID = "media"
 MEDIA = {"name": "Media tools", "about": "Image, video, speech and music generation, plus film assembly."}
+# the built-in image skill, by its folder's name
+IMAGE_SKILL = "imagegen"
 _NAME_FILLER = frozenset({"agent", "agents", "bot", "bots", "assistant", "assistants", "harness", "ai"})
 
 
@@ -301,6 +303,15 @@ def _pick(vals, allowed: dict, cap: int, skip: set | None = None) -> list[str]:
         if k in allowed and k not in out and k not in (skip or set()):
             out.append(k)
     return out[:cap]
+
+
+def images(b: dict, skills: list[str], plugins: list[str], offered: dict) -> tuple[list[str], list[str]]:
+    """A base whose commands get no image credential (`image_skill` False) makes its images with the media tools: the
+    built-in image skill chosen for it becomes those, where they are offered."""
+    if b.get("image_skill", True) or IMAGE_SKILL not in skills:
+        return skills, plugins
+    add = [MEDIA_ID] if MEDIA_ID in offered and MEDIA_ID not in plugins else []
+    return [k for k in skills if k != IMAGE_SKILL], [*plugins, *add]
 
 
 class BadAnswer(ValueError):

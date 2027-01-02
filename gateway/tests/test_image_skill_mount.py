@@ -90,3 +90,42 @@ def test_every_other_base_is_still_asked_for_its_image_provider(monkeypatch):
     monkeypatch.setattr(gw, "_effective_image_model_map", none)
     monkeypatch.setattr(gw, "HR_BROKER_IMAGES", True)
     assert asyncio.run(gw._image_auth("hsess1", "claude")) is None and asked == [1]
+
+def _offer(**base):
+    import setup_compose as sx
+    return {"bases": {"deeptutor": {"name": "DeepTutor", "default": "m", "models": ["m"], "skills": True, "auto": False, **base}},
+            "default_base": "deeptutor", "skills": {"imagegen": {"name": "Image generation", "about": ""}, "docx": {"name": "Word", "about": ""}},
+            "plugins": {"media": dict(sx.MEDIA)}, "connect": {}}
+
+
+ASKED = {"name": "Picture lessons", "example_task": "Draw the water cycle for a ten year old.", "skills": ["imagegen", "docx"], "plugins": [],
+         "instructions": "You teach with pictures. Ask what the student knows, draw one picture for each idea, and check with a question. " * 4}
+
+
+def test_the_builder_gives_such_a_base_the_media_tools_in_the_skills_place():
+    import setup_builder as sb
+    ids = lambda xs: [x["id"] for x in xs]  # noqa: E731
+    settle = lambda inv: sb.settle(ASKED, inv, "deeptutor", "m", {}, "Teach with pictures")  # noqa: E731
+    out = settle(_offer(image_skill=False))
+    assert ids(out["skills"]) == ["docx"] and ids(out["plugins"]) == ["media"]
+    bare = {**_offer(image_skill=False), "plugins": {}}                       # no media tools here: nothing is made up
+    assert ids(settle(bare)["skills"]) == ["docx"] and ids(settle(bare)["plugins"]) == []
+    out = settle(_offer())
+    assert ids(out["skills"]) == ["imagegen", "docx"] and ids(out["plugins"]) == []
+
+
+def test_the_settings_list_offers_the_skill_only_where_it_works(monkeypatch):
+    async def member(_request):
+        return "local", "owner"
+
+    async def servable(_org, _backend):
+        return set()
+    monkeypatch.setattr(gw, "_pub_org_member", member)
+    monkeypatch.setattr(gw, "_servable_models", servable)
+    monkeypatch.setattr(gw, "_builtin_skills", lambda: {n: {"title": n, "description": n, "default_enabled": True, "origin": "bundled", "files": []}
+                                                        for n in ("docx", "imagegen")})
+    listed = {b["backend"]: [x["name"] for x in b["builtinSkills"]] for b in asyncio.run(gw.list_bases(None))["bases"] if b["takesSkills"]}
+    assert listed["claude"] == ["docx", "imagegen"]
+    without = {b for b, names in listed.items() if "imagegen" not in names}
+    assert without == set(listed) & gw._NO_IMAGE_CREDENTIAL and {"deeptutor", "tradingagents", "vimax"} <= without
+    assert all("docx" in names for names in listed.values())
