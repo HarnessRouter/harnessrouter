@@ -11107,7 +11107,7 @@ class _HermesRelayHandler(http.server.BaseHTTPRequestHandler):
         # claude-code's context_management, 2026-08-27). Strip exactly the field the provider
         # names and retry — a fixed strip-list would silently rot as either side moves.
         resp = None
-        for _ in range(4):
+        for attempt in range(4):
             req = urllib.request.Request(url, data=json.dumps(obj).encode(), method="POST",
                                          headers={"authorization": f"Bearer {key}",
                                                   "content-type": "application/json",
@@ -11123,7 +11123,8 @@ class _HermesRelayHandler(http.server.BaseHTTPRequestHandler):
                 # measured live from dsh's client); walk it — ints are list indices — and pop
                 # the leaf. A path that no longer resolves means we already stripped it and the
                 # provider is complaining about something else: fall through and surface it.
-                if m and _pop_json_path(obj, m.group(1).decode()):
+                # So does the last try's refusal: there is no try left to send the body without it.
+                if m and attempt < 3 and _pop_json_path(obj, m.group(1).decode()):
                     continue
                 self.send_response(e.code)
                 self.send_header("content-type", e.headers.get("content-type") or "application/json")
