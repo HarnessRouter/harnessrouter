@@ -3613,6 +3613,11 @@ _HYDRATE_FAILED_MESSAGE = "This task's files and conversation could not be resto
 _HYDRATE_PAUSES = (1.0, 3.0, 6.0, 12.0, 24.0, 48.0, None)     # seven tries, 94 s: a sandbox's allocation under a burst
 
 
+def _checkpoint_time(v: dict) -> float:
+    """Older sessions recorded only mid-turn saves, and no time for a completed turn."""
+    return float(v.get("ws_mid_turn_at") or v.get("ws_checkpoint_at") or 0)
+
+
 async def _hydrate(sid: str, rec: dict, force: bool = False) -> None:
     """Restore the session's last checkpoint into the sandbox /workspace before the turn runs.
     `force` skips the warm-sandbox probe: the workspace is wiped and restored from the durable
@@ -3690,8 +3695,7 @@ async def _hydrate(sid: str, rec: dict, force: bool = False) -> None:
             # during one, #505). Anything an app wrote since then has just been wiped out of it, so put it back
             # before the agent opens the file. The warm-resume branch above returns early and never
             # reaches this: that workspace was never wiped, so it still holds those writes.
-            rec["app_writes_reapplied"] = await _reapply_app_writes(
-                sid, float(v.get("ws_mid_turn_at") or v.get("ws_checkpoint_at") or 0))
+            rec["app_writes_reapplied"] = await _reapply_app_writes(sid, _checkpoint_time(v))
         if not rec["hydrated"] and want_sha:
             # A checkpoint EXISTED (ws_sha on the vertex) but restoring it failed, every time. The turn
             # must not run on this workspace (the caller refuses it), and this turn must never
@@ -18515,10 +18519,9 @@ async def _app_writes_since(sid: str, tf: tarfile.TarFile | None, state=None,
     had just put there was missing from the list, the archive and the share page, and one they had replaced came
     back with its old bytes. The hosted backing writes into the archive itself and leaves no capture.
 
-    When the checkpoint was taken is read from the archive: it is committed just before it is packed, so its newest
-    `.git` entry is from that moment. One taken while a turn ran commits nothing and is stamped on the session
-    instead (ws_mid_turn_at). A write from before that moment is already in the archive, or the agent has changed
-    or removed the file since, so it is left alone."""
+    The newest Git entry gives a lower bound for older archives. The session also records the save time:
+    Git timestamps can lose fractions of a second and a mid-turn checkpoint commits nothing. A write from
+    before the save is already in the archive, or the agent has changed or removed it since."""
     since, sub, pats = 0.0, "", ()
     if tf is not None:
         sub, pats = _ws_rules(tf)
@@ -18533,7 +18536,7 @@ async def _app_writes_since(sid: str, tf: tarfile.TarFile | None, state=None,
     if not wrote:
         return {}
     if tf is not None:
-        since = max(since, float((await _vertex_get(sid) or {}).get("ws_mid_turn_at") or 0))
+        since = max(since, _checkpoint_time(await _vertex_get(sid) or {}))
     return {n: cid for n, cid in wrote.items()
             if (stamps or {}).get(n, 0.0) > since and _ws_view(_ws_member(n, sub), sub, pats) == n}
 
@@ -18875,6 +18878,12 @@ async def session_workspace_files(sid: str, request: Request, changed: bool = Fa
     # keep the FIRST id per filename while the by-path read kept the NEWEST, so the listing could
     # hand out the id of a superseded capture and the two routes disagreed about the same file.
     cfile_by_name = await _cfile_by_name(sid, state)
+    if tf is not None and _checkpoint_time(v):
+        # A pre-checkpoint app capture may still be the newest capture, but the listing
+        # describes the archive's file. Its download must open those same bytes.
+        for path, (_, from_app) in state[0].items():
+            if from_app and path not in since:
+                cfile_by_name.pop(path, None)
     for path in gone - since.keys():          # its kept copy is no longer there: named by the archive's own id
         cfile_by_name.pop(path, None)
     rows: dict[str, int] = {}

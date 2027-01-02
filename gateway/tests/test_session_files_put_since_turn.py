@@ -156,7 +156,8 @@ async def test_cold_restore_keeps_the_agents_changes_and_only_replays_later_app_
 
     async def runner(request):
         if request.url.path == "/checkpoint":
-            return httpx.Response(200, content=_tar(box.live, time.time()))
+            # A Git timestamp can predate the save (the archive stores whole seconds).
+            return httpx.Response(200, content=_tar(box.live, time.time() - 1))
         assert request.url.path == "/hydrate"
         box.live.clear()
         with tarfile.open(fileobj=io.BytesIO(request.content)) as tf:
@@ -172,6 +173,10 @@ async def test_cold_restore_keeps_the_agents_changes_and_only_replays_later_app_
         await gw._checkpoint(box.sid, rec)
         assert rec["checkpointed"]
         await box.put("notes.md", b"later save")
+        files = await box.listed()
+        assert set(files) == {"sheet.json", "notes.md"}
+        assert (await gw._container_file_bytes(box.sid, files["sheet.json"]["file_id"]))[0] == b"agent edit"
+        assert await box.zipped() == {"sheet.json": b"agent edit", "notes.md": b"later save"}
         await gw._hydrate(box.sid, rec, force=True)
     assert rec["hydrated"]
     assert box.live == {"sheet.json": b"agent edit", "notes.md": b"later save"}
