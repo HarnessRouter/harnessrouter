@@ -27,6 +27,19 @@ class RegistrationTests(unittest.TestCase):
         self.assertIs(server._SESSION_PRESENT[BASE], backend.session_present)
         self.assertIs(server.BACKENDS[BASE]["normalize"], server._claude_passthrough)
 
+    def test_current_skill_manifest(self):
+        import server
+        from browser_use_skills import prepare
+
+        with tempfile.TemporaryDirectory() as directory:
+            bundle = {"name": "demo", "files": [{"path": "SKILL.md", "content": "Run report"},
+                                                {"path": "report.py", "content": "print(42)"}]}
+            installed = server._write_skills(directory, [bundle], BASE)
+            scripts, notes = prepare(dict(skills=installed, skill_policy={"on": True}, tools_disabled=[]),
+                                     Path(directory).resolve())
+            self.assertEqual(list(scripts), ["demo/report.py"])
+            self.assertIn("Run report", notes)
+
     def test_owner_instructions_travel_in_job(self):
         import server
 

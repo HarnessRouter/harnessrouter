@@ -27509,10 +27509,10 @@ _BASE_CATALOG: dict[str, dict] = {
                   ("browser_snapshot", "Snapshot"), ("browser_extract_text", "Extract Text"),
                   ("browser_click", "Click"), ("browser_type", "Type"),
                   ("browser_press_key", "Press Key"), ("browser_scroll", "Scroll"),
-                  ("write_csv", "Write CSV")],
+                  ("write_csv", "Write CSV"), ("run_skill", "Run Skill")],
         "tool_enforcement": "hard",
         "input_requests": True,
-        "skills": False,
+        "skills": True,
         "environments": False,
     },
     "tradingagents": {

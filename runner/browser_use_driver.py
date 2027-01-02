@@ -5,11 +5,13 @@ import os
 from pathlib import Path
 import sys
 import tempfile
+import threading
 from types import SimpleNamespace
 import uuid
 
 from browser_use_browser import BrowserAccess, browser_agent, call_custom, custom_tools, validate_plugs
 from browser_use_csv import export_csv
+import browser_use_skills
 from browser_use_history import run_turn
 from browser_use_input import enabled, incomplete
 from browser_use_model import turn_model
@@ -57,6 +59,8 @@ async def _turn(job, token):
             origin, route, _ = server["url"].rsplit("/", 2)
             private.extend((origin, route))
 
+        scripts, notes = browser_use_skills.prepare(job, cwd)
+
         async def invoke(name, args):
             cid = uuid.uuid4().hex
             _emit({"type": "assistant", "message": {"content": [
@@ -64,7 +68,14 @@ async def _turn(job, token):
                  "input": {**args, "text": "[redacted]"} if name == "browser_type" else args}]}})
             ok, text = False, "Browser request failed."
             try:
-                if name in custom:
+                if name == "run_skill":
+                    stop = threading.Event()
+                    try:
+                        ok, text = await asyncio.to_thread(browser_use_skills.execute, job, cwd, scripts,
+                                                           args["script"], stop)
+                    finally:
+                        stop.set()
+                elif name in custom:
                     ok, text = await asyncio.to_thread(call_custom, custom, name, args)
                 elif name == "write_csv":
                     ok, text = await asyncio.to_thread(export_csv, cwd, job["tools_disabled"], **args)
@@ -77,7 +88,8 @@ async def _turn(job, token):
 
         agent = browser_agent(llm, access.names if access else (), invoke, custom=custom, can_ask=enabled(job),
                               can_export="write_csv" not in job["tools_disabled"],
-                              autonomous=job.get("autonomous", False), agent_doc=job["agent_doc"])
+                              autonomous=job.get("autonomous", False), can_run=bool(scripts),
+                              agent_doc="\n\n".join(filter(None, (job["agent_doc"], notes))))
         with tempfile.TemporaryDirectory() as state:
             # No upstream Python executor, CDP handle, or local browser launch.
             deps = Session(repl=SimpleNamespace(state=Path(state), workspace=cwd, secrets={}, search=None),

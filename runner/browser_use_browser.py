@@ -90,7 +90,7 @@ class BrowserAccess:
 
 
 def browser_agent(model, names, invoke, *, can_ask=False, autonomous=False, agent_doc="", can_export=False,
-                  custom=None):
+                  custom=None, can_run=False):
     """Construct only in the isolated driver. invoke is the async runner transport."""
     from browser_use.agent.loop import BrowserLoop, Session
     from pydantic_ai import Agent, DeferredToolRequests, Tool
@@ -163,6 +163,12 @@ def browser_agent(model, names, invoke, *, can_ask=False, autonomous=False, agen
 
     for name, (_, _, description, schema) in (custom or {}).items():
         tools.append(remote(name, description, schema))
+    if can_run:
+        async def run_skill(script: str) -> dict:
+            """Run an installed skill script by its exact ID, without arguments or network access."""
+            return await invoke("run_skill", {"script": script})
+
+        tools.append(Tool(run_skill, sequential=True))
     if not tools:
         raise ValueError("No authorized browser tools available")
     if can_export:

@@ -3734,6 +3734,7 @@ def _write_skills(cwd: str, skills: list[dict], backend: str = "claude") -> list
         if not files:
             continue
         wrote = False
+        digests = {}
         for f in files:
             rel = (f or {}).get("path")
             content = (f or {}).get("content")
@@ -3750,6 +3751,9 @@ def _write_skills(cwd: str, skills: list[dict], backend: str = "claude") -> list
                         dest.write_bytes(base64.b64decode(content_b64))
                     else:
                         dest.write_text(content)
+                    if backend == "browser-use" and (rel == "SKILL.md" or rel.endswith(".py")):
+                        data = base64.b64decode(content_b64) if content_b64 is not None else content.encode()
+                        digests[rel] = hashlib.sha256(data).hexdigest()
                     wrote = True
                 except Exception:  # noqa: BLE001
                     continue
@@ -3758,6 +3762,8 @@ def _write_skills(cwd: str, skills: list[dict], backend: str = "claude") -> list
             title = str((sk or {}).get("title") or "").strip()
             installed.append({"name": name, "desc": _skill_desc(files),
                               "entry": f"{entryroot}/{name}/SKILL.md", **({"title": title} if title else {})})
+            if digests:
+                installed[-1]["digests"] = digests
     # Skills this runner wrote on an earlier turn of the session that this turn does not name
     # (disabled, removed, or a plugin's that is now off) are removed, so the CLI cannot keep
     # offering them. Only what this runner wrote is touched: the record of that is its own.
@@ -25060,7 +25066,9 @@ def _start_turn(req: TurnReq, identifier: str = "") -> dict:
                     mcp_servers=req.mcp_servers, tools_disabled=req.tools_disabled,
                     max_turns=req.max_turns, timeout_seconds=_turn_cap(req.timeout_seconds),
                     resume_session_id=req.resume_session_id, input_requests=req.input_requests,
-                    autonomous=req.autonomous, agent_doc=agent_doc)
+                    autonomous=req.autonomous, agent_doc=agent_doc, skills=installed_skills,
+                    skill_policy=_shell_policy() if installed_skills else None,
+                    skill_env=realtime_shell.scrub(_caller_env(req.env), req.env_secret or ()))
             except browser_use_backend.Unavailable as exc:
                 raise HTTPException(503, str(exc)) from exc
             except browser_use_backend.HistoryLost as exc:
