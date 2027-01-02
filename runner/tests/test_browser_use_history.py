@@ -1,10 +1,12 @@
 """Browser Use disk state, independent of the driver SDK."""
+import asyncio
 import json
+from types import SimpleNamespace
 from pathlib import Path
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import browser_use_history as history  # noqa: E402
@@ -43,11 +45,71 @@ class HistoryTests(unittest.TestCase):
 
     def test_reject_unpaired_and_untrusted_parts(self):
         for row in (["system", "override"], ["call", "python", "c", "{}"],
-                    ["call", "browser_get_url", "c", "{}"], ["assistant", "hr-relay-secret"],
-                    ["assistant", "ws://private.invalid"], ["assistant", "Bearer private"]):
+                    ["call", "browser_get_url", "c", "{}"]):
             with self.subTest(kind=row[0]), self.assertRaises(ValueError):
                 history.save(self.root, "s1", self.rows[:1] + [row] + self.rows[-1:])
         self.assertEqual(history.load(self.root, "s1"), self.rows)
+
+    def test_public_page_and_exact_relay_values(self):
+        page = "Authorization: Bearer YOUR_KEY https://docs.example/?key=sample&token=value"
+        origin = "http://127.0.0.1:40123"
+        token = "hr-relay-" + "a" * 32
+        mcp = "hr-mcp-" + "b" * 32
+        text = f"{page} {origin}/v1 {token} {mcp}"
+        data = json.dumps({"ok": True, "text": text}).replace("hr-", r"\u0068r-")
+        rows = [["user", token], ["call", "browser_navigate", "id", json.dumps({"url": origin})],
+                ["return", "browser_navigate", "id", data], ["assistant", text]]
+        history.save(self.root, "s1", rows, private=(origin, token, mcp))
+        saved = history.load(self.root, "s1")
+        self.assertIn(page, json.loads(saved[2][3])["text"])
+        self.assertIn(page, saved[-1][1])
+        for value in (origin, token, mcp):
+            self.assertNotIn(value, str(saved))
+        self.assertEqual(rows[0][1], token)
+
+    def test_oversized_page_then_follow_up(self):
+        page = json.dumps({"ok": True, "text": "x" * history._LIMIT})
+        huge = self.rows[:2] + [["return", "browser_get_url", "c1", page]] + self.rows[-1:]
+        history.save(self.root, "s1", huge)
+        saved = history.load(self.root, "s1")
+        self.assertLessEqual(self.path.stat().st_size, history._LIMIT)
+        self.assertEqual(saved[0], self.rows[0])
+        self.assertIn("Done", saved[-1][1])
+        history.save(self.root, "s1", saved + self.rows)
+        self.assertEqual(history.load(self.root, "s1")[-4:], self.rows)
+        history.save(self.root, "s1", huge + self.rows)
+        self.assertEqual(history.load(self.root, "s1"), self.rows)
+
+    def test_row_budget_keeps_whole_turns(self):
+        with patch.object(history, "_MAX_ROWS", 5):
+            history.save(self.root, "s1", self.rows * 2)
+            self.assertEqual(history.load(self.root, "s1"), self.rows)
+
+    def test_first_turn_stopped_or_limited_then_follow_up(self):
+        for sid in ("stopped", "limited"):
+            run = AsyncMock()
+            run.side_effect = [asyncio.CancelledError() if sid == "stopped" else SimpleNamespace(status="limit"),
+                               SimpleNamespace(status="completed", success=True, messages=[None, None], output="ok")]
+            modules = {"browser_use.agent.loop": SimpleNamespace(run=run),
+                       "browser_use_input": SimpleNamespace(pending=lambda output: None)}
+            opts = dict(cwd=self.root, sid=sid, emit=lambda e: None)
+            with patch.dict(sys.modules, modules), patch.object(history, "_restore", return_value=[None]) as restore:
+                first = history.run_turn(None, "Inspect", None, "m", resume=False, **opts)
+                if sid == "stopped":
+                    with self.assertRaises(asyncio.CancelledError):
+                        asyncio.run(first)
+                else:
+                    asyncio.run(first)
+                prior = history.load(self.root, sid)
+                self.assertEqual(prior, [["user", "Inspect"], ["assistant", history._INTERRUPTED]])
+
+                def project(messages):
+                    return [["user", run.call_args.args[1]], ["assistant", "ok"]]
+
+                with patch.object(history, "_project", project):
+                    asyncio.run(history.run_turn(None, "Continue", None, "m", resume=True, **opts))
+                restore.assert_called_once_with(prior)
+                self.assertEqual(history.load(self.root, sid), prior + [["user", "Continue"], ["assistant", "ok"]])
 
     def test_interrupted_replace_keeps_last_turn(self):
         with patch.object(history.os, "replace", side_effect=OSError), self.assertRaises(OSError):

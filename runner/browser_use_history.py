@@ -1,4 +1,4 @@
-"""Private, versioned text history for completed Browser Use turns."""
+"""Private, versioned text history for Browser Use turns."""
 import json
 import os
 from pathlib import Path
@@ -11,8 +11,8 @@ from browser_use_browser import _ACTIONS
 _LIMIT = 4 * 1024 * 1024
 NOTICE = "The previous browser closed. Your task history is available, but the browser starts fresh."
 _GUIDANCE = "Reopen the page before acting. Previous tabs, element references and page state are gone."
-_PRIVATE = re.compile(r"hr-relay-|bearer\s+|wss?://|/devtools/browser/|[?&](?:token|key|signature|password)=",
-                      re.IGNORECASE)
+_INTERRUPTED = "The turn did not finish. Verify the page before repeating any action."
+_MAX_ROWS = 4096
 
 
 def _path(cwd, sid):
@@ -24,17 +24,15 @@ def _path(cwd, sid):
     return path
 
 
-def _validate(rows):
+def _validate(rows, *, loading=False):
     # Each row carries only text or one tool interaction. Never restore system instructions,
     # executable objects, provider metadata, images, or a tool outside the browser surface.
-    if not isinstance(rows, list) or not rows or len(rows) > 4096:
+    if not isinstance(rows, list) or not rows or (loading and len(rows) > _MAX_ROWS):
         raise ValueError("Invalid Browser Use transcript")
     pending = {}
     for row in rows:
         if not isinstance(row, list) or not row or not all(isinstance(x, str) for x in row):
             raise ValueError("Invalid Browser Use entry")
-        if any(_PRIVATE.search(x) for x in row):
-            raise ValueError("Private data in Browser Use transcript")
         if row[0] in ("user", "assistant") and len(row) == 2 and not pending:
             continue
         if len(row) != 4 or row[1] not in _ACTIONS | {"write_csv"} or not row[2]:
@@ -53,18 +51,67 @@ def _validate(rows):
                 raise ValueError("Invalid browser tool result")
         else:
             raise ValueError("Unmatched Browser Use tool entry")
-        if any(_PRIVATE.search(v) for v in payload.values() if isinstance(v, str)):
-            raise ValueError("Private browser tool data")
     if pending or rows[0][0] != "user" or rows[-1][0] != "assistant":
         raise ValueError("Incomplete Browser Use turn")
 
 
-def save(cwd, sid, rows):
+def _redact(rows, private):
+    secrets = sorted(set(filter(None, private)), key=len, reverse=True)
+
+    def clean(value):
+        if isinstance(value, str):
+            for secret in secrets:
+                value = value.replace(secret, "[redacted]")
+        return value
+
+    for kind, *fields in rows:
+        if kind in ("user", "assistant"):
+            yield [kind, clean(fields[0])]
+        else:
+            name, cid, data = fields
+            # Decode first so JSON escapes cannot hide a relay token.
+            payload = {clean(k): clean(v) for k, v in json.loads(data).items()}
+            yield [kind, name, clean(cid), json.dumps(payload, ensure_ascii=False)]
+
+
+def _encode(sid, rows):
+    return json.dumps({"version": 1, "session": sid, "rows": rows}, ensure_ascii=False).encode()
+
+
+def _checkpoint(sid, rows):
+    # Keep the newest complete turns. A tool call and its result must age out together.
+    size = len(_encode(sid, []))
+    start = len(rows)
+    for i in range(len(rows) - 1, max(-1, len(rows) - _MAX_ROWS - 1), -1):
+        size += len(json.dumps(rows[i], ensure_ascii=False).encode()) + (2 if i < len(rows) - 1 else 0)
+        if size > _LIMIT:
+            break
+        if rows[i][0] == "user":
+            start = i
+    if start < len(rows):
+        return _encode(sid, rows[start:])
+
+    # Even a single page can exceed the budget. Preserve the request and final
+    # answer (including a pending question) without replaying partial tool output.
+    last = next(row for row in reversed(rows) if row[0] == "user")
+    limit = 65536
+    while limit:
+        pair = [[role, text if len(text) <= limit else text[:limit] + " [truncated]"]
+                for role, text in (last, rows[-1])]
+        pair[1][1] += " [Earlier steps omitted for size.]"
+        data = _encode(sid, pair)
+        if len(data) <= _LIMIT:
+            return data
+        limit //= 2
+    raise ValueError("Browser Use history budget too small")
+
+
+def save(cwd, sid, rows, *, private=()):
     path = _path(cwd, sid)
     _validate(rows)
-    data = json.dumps({"version": 1, "session": sid, "rows": rows}, ensure_ascii=False).encode()
-    if len(data) > _LIMIT:
-        raise ValueError("Browser Use history too large")
+    safe = list(_redact(rows, private))
+    _validate(safe)
+    data = _checkpoint(sid, safe)
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     stream = tempfile.NamedTemporaryFile(dir=path.parent, delete=False)
     tmp = Path(stream.name)
@@ -92,7 +139,7 @@ def load(cwd, sid):
             or doc.get("version") != 1 or doc.get("session") != sid
             or set(doc) != {"version", "session", "rows"}):
         raise ValueError("Invalid Browser Use history header")
-    _validate(doc["rows"])
+    _validate(doc["rows"], loading=True)
     return doc["rows"]
 
 
@@ -145,7 +192,7 @@ def _restore(rows):
     return messages
 
 
-async def run_turn(agent, prompt, session, model, *, cwd, sid, resume, emit):
+async def run_turn(agent, prompt, session, model, *, cwd, sid, resume, emit, private=(), on_ready=None):
     """The gateway closes each turn's browser. Resume only the transcript."""
     from browser_use.agent.loop import run
     from browser_use_input import pending
@@ -153,6 +200,12 @@ async def run_turn(agent, prompt, session, model, *, cwd, sid, resume, emit):
     if not resume and _path(cwd, sid).exists():
         raise ValueError("Browser Use session already exists")
     previous = load(cwd, sid) if resume else []
+    if not resume:
+        # A hard stop can kill the driver without running a finally block.
+        # Publish a resumable id only after this first checkpoint exists.
+        save(cwd, sid, [["user", prompt], ["assistant", _INTERRUPTED]], private=private)
+    if on_ready:
+        on_ready()
     history = _restore(previous) if resume else None
     if resume:
         emit({"type": "system", "subtype": "notice", "text": NOTICE})
@@ -171,5 +224,5 @@ async def run_turn(agent, prompt, session, model, *, cwd, sid, resume, emit):
         question = pending(result.output)
         if question is not None:
             current.append(["assistant", json.dumps(question, ensure_ascii=False)])
-        save(cwd, sid, previous + current)
+        save(cwd, sid, previous + current, private=private)
     return result, question

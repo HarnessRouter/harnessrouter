@@ -35,11 +35,20 @@ async def _turn(job, token):
     resume = job.get("resume_session_id")
     sid = resume or uuid.uuid4().hex
     model = job["model"]
-    _emit({"type": "system", "subtype": "init", "session_id": sid, "model": model})
+
+    def ready():
+        _emit({"type": "system", "subtype": "init", "session_id": sid, "model": model})
+
+    if resume:
+        ready()
     async with turn_model(job["relay_base"], token, model) as llm:
         from browser_use.agent.loop import Session
 
         access = await asyncio.to_thread(_connect, job["mcp_servers"], job["tools_disabled"])
+
+        plugs = next(s["url"] for s in job["mcp_servers"] if s.get("name") == "plugs")
+        origin, route, _ = plugs.rsplit("/", 2)
+        private = (token, job["relay_base"].removesuffix("/v1"), origin, route)
 
         async def invoke(name, args):
             cid = uuid.uuid4().hex
@@ -65,7 +74,8 @@ async def _turn(job, token):
             deps = Session(repl=SimpleNamespace(state=Path(state), workspace=cwd, secrets={}, search=None),
                            max_steps=job["max_steps"], timeout_s=job["timeout_s"], vision=False)
             answer, question = await run_turn(agent, job["prompt"], deps, model, cwd=cwd, sid=sid,
-                                              resume=bool(resume), emit=_emit)
+                                              resume=bool(resume), emit=_emit, private=private,
+                                              on_ready=None if resume else ready)
     if answer.status != "completed" or answer.success is False:
         raise RuntimeError("Browser Use did not complete")
     if question is not None:
