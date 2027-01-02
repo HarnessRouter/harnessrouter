@@ -594,7 +594,9 @@ class Graphiti(mp.Provider):
         out = []
         for i, k in enumerate(kept):
             until = kept[i + 1]["at"] if i + 1 < len(kept) else head["time"]["written_at"]
-            out.append({**head, "title": k.get("title") or "", "content": k.get("content") or [], "attributes": k.get("attributes") or head["attributes"], "version": k.get("v") or i + 1, "status": "superseded",
+            out.append({**head, "title": k.get("title") or "", "content": k.get("content") or [],
+                        "attributes": k["attributes"] if isinstance(k.get("attributes"), dict) else head["attributes"],
+                        "version": k.get("v") or i + 1, "status": "superseded",
                         "supersedes": (k.get("v") or i + 1) - 1 or None, "written_by": k.get("by") or head["written_by"], "time": {**head["time"], **(k.get("world") or {}), "written_at": k.get("at"), "invalidated_at": until}})
         return [*out, head]
 
