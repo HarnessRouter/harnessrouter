@@ -831,8 +831,12 @@ def _named(env, **card):
     return asyncio.run(put())
 
 
+def _card(base):
+    return asyncio.run(gw._prior_manifest(base))
+
+
 def _name(base):
-    return asyncio.run(gw._prior_manifest(base)).get("title")
+    return _card(base).get("title")
 
 
 def test_a_deleted_message_no_longer_names_its_task(env):
@@ -862,14 +866,42 @@ def test_a_name_that_cannot_be_written_does_not_stop_the_delete(env, monkeypatch
     assert said and "user-0" not in "".join(said)
 
 
-def test_a_message_deleted_while_its_turn_runs_does_not_name_the_task_at_its_end(env):
-    base = _named(env, title="user-0")
+def test_a_turn_ending_while_the_messages_are_read_keeps_its_card(env, monkeypatch):
+    base = _named(env, title="user-0", status="running", last_response_id=env["ids"][2])
+    left = gw._title_left
+
+    async def slow(sid, title=""):
+        now = await left(sid, title)
+        await gw._index_manifest(base, {**await gw._prior_manifest(base), "status": "completed", "result": "assistant-2",
+                                        "usage": {"input_tokens": 300}, "user_prompt": "user-2"})
+        return now
+    monkeypatch.setattr(gw, "_title_left", slow)
+    assert env["client"].delete(f"/v1/responses/{env['ids'][0]}").status_code < 300
+    c = _card(base)
+    assert (c["status"], c["result"], c["usage"], c["user_prompt"]) == ("completed", "assistant-2", {"input_tokens": 300}, "user-2")
+    assert c["title"] == "user-1"
+
+
+@pytest.mark.parametrize("chosen", [{}, {"title_custom": "1"}])
+def test_a_deleted_last_message_and_its_answer_leave_the_card(env, chosen):
+    base = _named(env, title="user-0", last_response_id=env["ids"][2], user_prompt="user-2", result="assistant-2", **chosen)
+    assert env["client"].delete(f"/v1/responses/{env['ids'][1]}").status_code < 300
+    assert (_card(base)["user_prompt"], _card(base)["result"]) == ("user-2", "assistant-2")
+    assert env["client"].delete(f"/v1/responses/{env['ids'][2]}").status_code < 300
+    c = _card(base)
+    assert (c["title"], c["user_prompt"], c["result"]) == ("user-0", "", "")
+    assert "user-2" not in json.dumps(c) and "assistant-2" not in json.dumps(c)
+
+
+def test_a_message_deleted_while_its_turn_runs_is_not_on_the_card_at_its_end(env):
+    base = _named(env, title="user-0", last_response_id=env["ids"][0], user_prompt="user-0")
     for rid in env["ids"]:
         assert env["client"].delete(f"/v1/responses/{rid}").status_code < 300
     gw._session_trace[env["sid"]] = {"prefix": base, "org": env["org"], "harness_id": env["hid"], "last_response_id": env["ids"][0]}
     try:
         asyncio.run(gw._trace_finalize(env["sid"], {"user_text": "user-0", "status": "completed", "output": [], "usage": {},
-                                                    "model": "claude"}))
+                                                    "result": "assistant-0", "model": "claude"}))
     finally:
         gw._session_trace.pop(env["sid"], None)
-    assert _name(base) == env["sid"][:16]
+    c = _card(base)
+    assert (c["title"], c["user_prompt"], c["result"], c["status"]) == (env["sid"][:16], "", "", "completed")
