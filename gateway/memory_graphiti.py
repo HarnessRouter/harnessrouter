@@ -468,7 +468,7 @@ class Graphiti(mp.Provider):
         for k, v in (patch.get("time") or {}).items():
             if k in ("valid_from", "valid_to"):
                 a["hr_" + k] = v
-        title = patch.get("title", cur["title"])
+        title = str(patch["title"] or "") if "title" in patch else cur["title"]
         attrs = {**cur["attributes"], **(patch.get("attributes") or {})}
         refs = patch.get("references", cur["references"])
         a.update({"hr_stated": "1", "hr_type": cur["type"], "hr_version": cur["version"] + 1, "hr_written_at": _now(), "hr_versions": json.dumps(kept, separators=(",", ":")),
@@ -476,6 +476,8 @@ class Graphiti(mp.Provider):
                   "hr_refs": json.dumps(refs, separators=(",", ":"))})
         if title:
             a["hr_title"] = title
+        else:
+            a.pop("hr_title", None)
         a["hr_text"] = said
         reread = said != mp.text_of(cur["content"]) or title != cur["title"]
         if reread:
@@ -483,7 +485,7 @@ class Graphiti(mp.Provider):
             # still sees a change of words and starts over
             await self._may_delete()
             await self._drop_copies(mid, rid[len(NODE):])
-        r = await self._call("PUT", f"/groups/{mid}/nodes/{rid[len(NODE):]}", body={"name": title or said[:120], "summary": said, "attributes": a})
+        r = await self._call("PUT", f"/groups/{mid}/nodes/{rid[len(NODE):]}", body={"name": title or said[:120] or uuid.uuid4().hex, "summary": said, "attributes": a})
         if r.status_code != 200:
             raise GraphitiUnavailable("the revision was not stored")
         if reread:
