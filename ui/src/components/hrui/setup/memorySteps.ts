@@ -284,8 +284,13 @@ export function readableStep(item: ToolItem): ToolItem {
   };
 }
 
-/** Every memory search in a turn, readable. */
+/** The agent's question, asked through the console's own tool, under whatever name an agent CLI gives it. The question is
+ *  in the conversation itself (its card, then its words), so the call is no step of its own. Another server's tool of the
+ *  same name is a step like any other. */
+export const isAsk = (name: string) => /^(?:mcp_{1,2})?harnessrouter(?:_{1,2}|[.:/-])ask_user$/i.test(String(name || '').trim());
+
+/** Every memory search in a turn, readable, and no step for a question it asked. */
 export function readableTurn(t: Turn): Turn {
-  if (!t.items.some((x) => x.kind === 'tool' && isRecall(x.name))) return t;
-  return { ...t, items: t.items.map((x) => (x.kind === 'tool' ? readableStep(x) : x)) };
+  if (!t.items.some((x) => x.kind === 'tool' && (isRecall(x.name) || isAsk(x.name)))) return t;
+  return { ...t, items: t.items.filter((x) => x.kind !== 'tool' || !isAsk(x.name)).map((x) => (x.kind === 'tool' ? readableStep(x) : x)) };
 }

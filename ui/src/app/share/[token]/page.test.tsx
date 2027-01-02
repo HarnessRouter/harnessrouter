@@ -195,3 +195,13 @@ test('a question the agent asked is in a shared task with its choices, the answe
   const said = el.textContent || '';
   expect(['Which city?', '- Oslo', 'Lisbon it is.'].map((x) => said.indexOf(x)).every((n, i, xs) => n > (i ? xs[i - 1] : -1))).toBe(true);
 });
+
+test("a reply's link by a file's full place opens this task's file through the share; another task's does not become one", async () => {
+  global.fetch = jest.fn((url: string) => (String(url).endsWith('/meta') ? json(200, { title: 'Report', session_id: 'hsess_1' })
+    : String(url).endsWith('/files') ? json(200, { files: [{ path: 'charts/a.svg' }] })
+    : json(200, { turns: [{ id: 'resp_1', user: 'Go', assistant: '[a](/data/workspaces/hsess_1/charts/a.svg) [b](/data/workspaces/hsess_2/charts/a.svg)' }] }))) as unknown as typeof fetch;
+  el = document.createElement('div'); document.body.appendChild(el); root = createRoot(el);
+  await act(async () => { root.render(<SharePage />); });
+  await flush();
+  expect(Array.from(el.querySelectorAll('.share-asst a')).map((a) => a.getAttribute('href'))).toEqual(['/api/share/shr1/f/charts/a.svg', '/data/workspaces/hsess_2/charts/a.svg']);
+});

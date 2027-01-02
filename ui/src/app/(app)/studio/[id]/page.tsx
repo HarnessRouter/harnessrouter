@@ -403,7 +403,7 @@ export default function SetupPage() {
           <>
             <PreviewGrip pv={pv} />
             <aside className="tk-preview" aria-label="File preview">
-              <FilesPanel files={preview.files} active={preview.key} onSelect={(key) => setPreview((p) => (p ? { ...p, key } : p))} onClose={() => setPreview(null)} overlay={false} />
+              <FilesPanel harnessId={id} files={preview.files} active={preview.key} onSelect={(key) => setPreview((p) => (p ? { ...p, key } : p))} onClose={() => setPreview(null)} overlay={false} />
             </aside>
           </>
         ) : docked && browserShown ? (
@@ -415,7 +415,7 @@ export default function SetupPage() {
         ) : stack()}
       </div>
       {preview && narrow ? (
-        <FilesPanel files={preview.files} active={preview.key} onSelect={(key) => setPreview((p) => (p ? { ...p, key } : p))} onClose={() => setPreview(null)} overlay />
+        <FilesPanel harnessId={id} files={preview.files} active={preview.key} onSelect={(key) => setPreview((p) => (p ? { ...p, key } : p))} onClose={() => setPreview(null)} overlay />
       ) : null}
       {browserShown && narrow ? <BrowserSlot harnessId={id} sid={testSid} tb={tb} overlay /> : null}
       {sheets}

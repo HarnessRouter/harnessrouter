@@ -211,3 +211,10 @@ test('what the platform recalled as the task began says Recalled too, with no se
   expect(recalledLine({ n: 0, cut: false }, 0)).toBe('');
   expect(recalledLine(null, -1)).toBe('');
 });
+
+test('a question the agent asked is no step: it is in the conversation itself; another server’s tool of that name is one', () => {
+  const asked = ['mcp__harnessrouter__ask_user', 'harnessrouter__ask_user', 'harnessrouter.ask_user', 'mcp_harnessrouter_ask_user'];
+  const turn = (names: string[]) => ({ items: [{ kind: 'text', id: 't', text: 'Hi' }, ...names.map((name) => ({ ...call(), name }))] }) as unknown as Turn;
+  expect(readableTurn(turn(asked)).items.map((x) => x.kind)).toEqual(['text']);
+  expect(readableTurn(turn(['mcp__desk__ask_user', 'ask_user', 'mcp__harnessrouter__other'])).items).toHaveLength(4);
+});

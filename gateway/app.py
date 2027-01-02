@@ -3200,7 +3200,8 @@ async def _prior_session_totals(prefix: str, manifest: dict | None = None) -> tu
 def _card_title(prior: dict, user_text: str, sid: str) -> tuple[str, bool]:
     """A session card's title, and whether a person chose it. A chosen title (PATCH /v1/sessions,
     `title_custom` on the card) survives every later turn; otherwise the card is named after the
-    first line of this turn's message, and failing that after the session. ONE decision for the
+    first line of the task's first message and keeps that name (an answer to a question, a "yes, go on",
+    is no name for the task), and failing that after the session. ONE decision for the
     running card written at accept and the terminal card written at finish: the finish used to
     name the card from the message on its own, so a name the person had given lasted exactly
     until the next turn ended (a kit's "Direct message" session was renamed after the question it
@@ -3208,8 +3209,49 @@ def _card_title(prior: dict, user_text: str, sid: str) -> tuple[str, bool]:
     chosen = str(prior.get("title") or "") if str(prior.get("title_custom") or "") == "1" else ""
     if chosen:
         return chosen, True
-    text = (user_text or "").strip()
-    return (text.splitlines()[0][:120] if text else sid[:16]), False
+    first = str(prior.get("title") or "")
+    if first and first not in (sid[:16], "Voice call"):        # those two stand in until there is a message
+        return first, False
+    return _first_line(user_text) or sid[:16], False
+
+
+def _first_line(text: str) -> str:
+    """What a message gives a task as its name."""
+    text = (text or "").strip()
+    return text.splitlines()[0][:120] if text else ""
+
+
+async def _title_left(sid: str, title: str = "") -> str:
+    """The name a task has by the messages still in it: `title` while one of them gives it, else the
+    earliest one's, else the stand-in, so the next message names it. Messages that can't be read give none."""
+    try:
+        lines = [x for x in (_first_line(t.get("user") or "") for t in (await _session_turns_data(sid, strict=True))["turns"]) if x]
+    except Exception as e:  # noqa: BLE001
+        print(f"[title] the task's messages could not be read sid={sid}: {type(e).__name__}", flush=True)
+        lines = []
+    return title if title in lines else (lines[0] if lines else sid[:16])
+
+
+async def _card_after_delete(sid: str, response_id: str) -> None:
+    """A message that was deleted is no longer on its task's card: not as the task's name (one a person chose
+    stays), nor, when it was the last, as its message and answer. The delete stands whether or not this could be written."""
+    try:
+        base = _prefix_from_vertex(sid, await _vertex_get(sid))
+        m = await _prior_manifest(base) if base else {}
+        was = now = str(m.get("title") or "")
+        if was and str(m.get("title_custom") or "") != "1" and was not in (sid[:16], "Voice call"):
+            now = await _title_left(sid, was)
+        # The card as it is now: a turn may have ended, or begun, while the messages were read.
+        v, m = await _vertex_get(sid) or {}, await _prior_manifest(base) if base else {}
+        new: dict = {}
+        if now != was and str(m.get("title") or "") == was and str(m.get("title_custom") or "") != "1":
+            new["title"] = now
+        if str(m.get("last_response_id") or "") == response_id:
+            new.update(user_prompt="", result="")
+        if new:      # `deleted`: for the end of a turn that still runs (_trace_finalize); the next turn's card starts without it
+            await _index_manifest(base, {**m, **new, "deleted": [*(m.get("deleted") or []), response_id]}, turn=str(v.get("turn_lease") or ""))
+    except Exception as e:  # noqa: BLE001
+        print(f"[title] a deleted message could not be taken off its task's card sid={sid}: {type(e).__name__}", flush=True)
 
 
 async def _write_running_card(tr: dict, *, sid: str, org: str, member: str, harness_id: str,
@@ -3467,6 +3509,10 @@ async def _trace_finalize(sid: str, rec: dict) -> None:
     # cost so far (added to below) and the scope fields the index keys need.
     _pm = await _prior_manifest(tr["prefix"])
     title, chosen = _card_title(_pm, tr.get("title_text") or prompt, sid)
+    _gone = _pm.get("deleted") or []       # messages deleted while the turn ran (_card_after_delete)
+    if _gone and str(_pm.get("title") or "") == sid[:16]:
+        title = await _title_left(sid)
+    _mine_gone = bool(_gone) and tr.get("last_response_id") in _gone
     manifest = {
         "session_id": sid, "org_id": tr.get("org"), "tenant": tr.get("org"),
         "billing_org": tr.get("billing_org") or tr.get("org"),
@@ -3477,15 +3523,15 @@ async def _trace_finalize(sid: str, rec: dict) -> None:
         "title": title,
         **({"title_custom": "1"} if chosen else {}),
         # the message and the answer whole, as GET /v1/sessions/{id} reads them
-        "user_prompt": prompt, "status": rec.get("status"),
+        "user_prompt": "" if _mine_gone else prompt, "status": rec.get("status"),
         "connection": rec.get("connection"), "cli_session_id": rec.get("cli_session_id"),
         "served_model": rec.get("served_model") or None,
         "served_model_reason": rec.get("served_model_reason") or None,
-        "result": rec.get("result") or "",
+        "result": "" if _mine_gone else rec.get("result") or "",
         "elapsed": rec.get("elapsed") or (round(time.time() - rec["started"], 1) if rec.get("started") else None),
         "event_count": real_count, "trace_blob": tr.get("prefix"),
         "chunks": [f"events/{cid.rsplit('/', 1)[-1]}" for cid in _chunk_ids],
-        "finished_at": time.time(), "schema_version": 1,
+        "finished_at": time.time(), "schema_version": 1, **({"deleted": _gone} if _gone else {}),
     }
     _elapsed_s = manifest.get("elapsed") or 0
     _borg = str(manifest.get("billing_org") or "")
@@ -17709,6 +17755,8 @@ async def delete_response(response_id: str, request: Request):
         except Exception:  # noqa: BLE001
             pass
         await _vg_upsert("HarnessResponse", response_id, {"status": "deleted", "deleted_at": str(now)})
+    if sid := str(rec.get("_session_id") or ""):
+        await _card_after_delete(sid, response_id)
 
 
 # ── Session sharing + artifact serving by path (HRP-011) ─────────────────────────────────

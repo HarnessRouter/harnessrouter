@@ -109,3 +109,15 @@ def test_finalize_names_an_unnamed_session_after_the_message(monkeypatch):
     asyncio.run(gw._trace_finalize("hsessU", {"user_text": "Plan the launch\nin two lines", "status": "completed",
                                                  "output": [], "usage": {}, "model": "gpt-5.5"}))
     assert puts and all(m["title"] == "Plan the launch" and "title_custom" not in m for _, m in puts)
+
+
+def test_a_task_keeps_its_first_message_as_its_name():
+    """A later message ("yes, go on", the answer to a question) is no name for the task."""
+    sid = "hsess0123456789abcdef"
+    title = lambda prior, text: gw._card_title(prior, text, sid)
+    assert title({}, "Analyze NVDA\nin depth") == ("Analyze NVDA", False)
+    assert title({"title": "Analyze NVDA"}, "Answer to your question: yes") == ("Analyze NVDA", False)
+    assert title({"title": "Mine", "title_custom": "1"}, "more") == ("Mine", True)
+    for stand_in in (sid[:16], "Voice call", "", None):        # no message had named it yet
+        assert title({"title": stand_in}, "Plan the launch") == ("Plan the launch", False)
+    assert title({}, "") == (sid[:16], False)
