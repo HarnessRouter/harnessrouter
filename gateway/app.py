@@ -3691,7 +3691,7 @@ async def _hydrate(sid: str, rec: dict, force: bool = False) -> None:
             # before the agent opens the file. The warm-resume branch above returns early and never
             # reaches this: that workspace was never wiped, so it still holds those writes.
             rec["app_writes_reapplied"] = await _reapply_app_writes(
-                sid, float(v.get("ws_mid_turn_at") or 0))
+                sid, float(v.get("ws_mid_turn_at") or v.get("ws_checkpoint_at") or 0))
         if not rec["hydrated"] and want_sha:
             # A checkpoint EXISTED (ws_sha on the vertex) but restoring it failed, every time. The turn
             # must not run on this workspace (the caller refuses it), and this turn must never
@@ -3812,6 +3812,7 @@ async def _checkpoint(sid: str, rec: dict, mid_turn: bool = False, *, response_i
                 if not await _turn_write(sid, rec.get("turn_lease") or "",
                                          {"checkpoint_bytes": str(nbytes), "git_head": git_head, "ws_sha": ws_sha,
                                           "ws_key": key[0] if key else "", "ws_key_before": str(before.get("ws_key") or ""),
+                                          "ws_checkpoint_at": str(taken_at),
                                           "ws_mid_turn_at": str(taken_at) if mid_turn else ""}):
                     rec["checkpoint_skipped_stale"] = True      # taken over while it was being saved
                     if key:
@@ -18740,7 +18741,7 @@ async def _cfile_by_name(sid: str, state=None) -> dict[str, str]:
     return {name: cid for name, (cid, _app) in (state[0] if state else await _newest_captures(sid)).items()}
 
 
-async def _reapply_app_writes(sid: str, mid_turn_at: float = 0.0) -> int:
+async def _reapply_app_writes(sid: str, checkpoint_at: float = 0.0) -> int:
     """Put back the files an APP wrote since the last checkpoint, into a freshly hydrated workspace.
 
     Hydrate restores the checkpoint, and the checkpoint is taken while a TURN runs or when it ends.
@@ -18748,20 +18749,13 @@ async def _reapply_app_writes(sid: str, mid_turn_at: float = 0.0) -> int:
     copy, write it back, and the person's rows would be gone — the same loss the durable capture
     fixes for reads, arriving one turn later instead.
 
-    The test is deliberately conservative: re-apply ONLY where the app's capture is the newest one
-    for that filename. If the agent touched the same file in its last turn, its capture is newer,
-    the checkpoint already holds it, and this leaves it alone. That way the repair can never be the
-    thing that overwrites the agent's work.
-
-    `mid_turn_at`: the checkpoint restored was taken WHILE a turn ran, at that time (#505), and that
-    turn never ended: its sandbox died. The test above leans on the agent's edits being captured when
-    its turn ends, so here they are in the checkpoint and in no capture, and the app's older capture
-    still reads as the newest — re-applying it would put the app's copy over the agent's edit. An
-    app cannot write while a turn runs (_refuse_if_busy), so a capture written before the checkpoint
-    was taken is already in it, or the agent changed it since; only a newer one is put back."""
+    A checkpoint can contain an agent edit or deletion without a new capture for that path.
+    The newest capture may therefore still be the app's older copy. Replay only writes after
+    the checkpoint, whether it was taken mid-turn or at the end. For older sessions without
+    a checkpoint time, keep the original newest-capture rule."""
     stamps: dict[str, float] = {}
     try:
-        caps = ((await _capture_state(sid, stamps))[0] if mid_turn_at
+        caps = ((await _capture_state(sid, stamps))[0] if checkpoint_at
                 else await _newest_captures(sid))
     except Exception:  # noqa: BLE001 — blob store unavailable: the turn still runs
         return 0
@@ -18769,7 +18763,7 @@ async def _reapply_app_writes(sid: str, mid_turn_at: float = 0.0) -> int:
     for name, (cid, from_app) in caps.items():
         if not from_app or not _ws_path_allowed(name):    # an app's write of this kind from before the rule stays out
             continue
-        if mid_turn_at and stamps.get(name, 0.0) <= mid_turn_at:
+        if checkpoint_at and stamps.get(name, 0.0) <= checkpoint_at:
             continue
         try:
             got = await _container_file_bytes(sid, cid)
