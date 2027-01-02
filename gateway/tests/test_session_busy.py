@@ -2189,8 +2189,12 @@ def test_file_removal_and_the_last_save_cannot_overlap(play, monkeypatch, move, 
             assert (await gw._vertex_get(sid))["status"] == "done"
             if lapsed:
                 g.runner.gone.add(last)
-                await g.lapsed(sid)
-                changed = await change()
+                async def says_nothing(*a, **kw):
+                    return {}
+                with monkeypatch.context() as m:        # a server that is gone renews nothing meanwhile
+                    m.setattr(store, "lease_renew", says_nothing)
+                    await g.lapsed(sid)
+                    changed = await change()
                 assert changed.status_code == 200, changed.text
             else:
                 before = await lease_of(g.world.org, sid)
