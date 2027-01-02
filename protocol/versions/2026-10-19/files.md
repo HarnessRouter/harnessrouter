@@ -78,6 +78,14 @@ A client that renders only text still shows a correct answer; a client that read
 offer the file. That is the intended layering — artifacts are additive to the message, never a
 replacement for it.
 
+The text MAY place a picture among the session's artifacts where it belongs, as a Markdown image whose
+address is the file's path relative to the workspace: `![Sales by month](charts/sales.png)`. A client
+SHOULD draw it there, and otherwise show its description. The annotation for the file is sent as for
+any other artifact.
+
+Such a path names an artifact of that session and nothing else. A client SHOULD NOT load an image from an
+address outside the server on its own: doing so tells that address who reads the answer.
+
 ### 2.2 By listing the session
 
 ```http

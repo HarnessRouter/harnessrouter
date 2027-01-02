@@ -81,7 +81,8 @@ def session_present(cwd: str, cmd: list, sid: str) -> bool:
 # deliver_file is the call that puts a file among a task's results, where the driver takes it from. What a website offers as a download
 # goes to a folder of this turn alone and is gone with it, so the agent is told not to count on it.
 FILES = ("How files work here: call deliver_file once for each file or folder the person should get. It is saved for the person when your "
-         "answer ends. A file a website offers as a download isn't kept, so never say it was saved unless you handed it over with deliver_file.")
+         "answer ends. A file a website offers as a download isn't kept, so never say it was saved unless you handed it over with deliver_file. "
+         "To show a picture in your answer, hand it over and place it there by its name: ![what it shows](picture.png).")
 
 
 def prompt_with(agent_doc: str, prompt: str, tools_disabled: list[str] | None = None) -> str:
