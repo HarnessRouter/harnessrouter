@@ -5,6 +5,7 @@ the refusal as final although its harness had the media tools (found on the host
 2026-10-06). Here the skill is dropped only where the turn carries the media tools: with no other
 way to make an image, its refusal is what tells a self-hosting operator what to add.
 """
+import asyncio
 import sys
 from pathlib import Path
 
@@ -63,4 +64,29 @@ def test_the_media_server_is_known_by_its_own_path_whatever_it_was_named():
 def test_the_turn_applies_it_right_after_its_image_credential_is_read():
     src = (Path(__file__).resolve().parents[1] / "app.py").read_text()
     assert ("    image_auth = await _image_auth(sid, backend)\n"
-            "    skills, skills_suppressed = _without_shadowing_image_skill(skills, skills_suppressed, image_auth, mcp_servers)\n") in src
+            "    skills, skills_suppressed = _without_shadowing_image_skill(skills, skills_suppressed, image_auth, mcp_servers, backend)\n") in src
+
+
+@pytest.mark.parametrize("backend", ["deeptutor", "realtime", "tradingagents", "vimax"])
+def test_a_base_whose_commands_get_no_credential_is_given_neither_it_nor_the_skill(backend, monkeypatch):
+    """Its script said "image generation is not configured", a failed step before the media tool (DeepTutor, 2027-01-02)."""
+    async def unasked(*_a, **_k):
+        raise AssertionError("no image provider is looked up for it")
+    for name in ("_effective_image_model_map", "_vertex_get"):
+        monkeypatch.setattr(gw, name, unasked)
+    monkeypatch.setattr(gw, "HR_BROKER_IMAGES", True)
+    auth = asyncio.run(gw._image_auth("hsess1", backend))
+    assert auth is None
+    skills, off = gw._without_shadowing_image_skill([BUILTIN, DOCX], [], auth, None, backend)
+    assert [s["name"] for s in skills] == ["docx"] and off == ["imagegen"]
+
+
+def test_every_other_base_is_still_asked_for_its_image_provider(monkeypatch):
+    asked = []
+
+    async def none():
+        asked.append(1)
+        return {}
+    monkeypatch.setattr(gw, "_effective_image_model_map", none)
+    monkeypatch.setattr(gw, "HR_BROKER_IMAGES", True)
+    assert asyncio.run(gw._image_auth("hsess1", "claude")) is None and asked == [1]
