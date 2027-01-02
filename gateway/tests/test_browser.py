@@ -498,6 +498,47 @@ def test_a_turn_browses_and_the_session_is_priced_metered_and_stopped(client, wo
     asyncio.run(gw._browser_close(sid, "turn_end"))
 
 
+@pytest.mark.parametrize("during", ["delete", "context_close", "vendor_stop"])
+def test_cancelled_close_still_stops_and_meters_once(client, world, monkeypatch, during):
+    reg, ven, posted = world
+    reg.record = _record()
+    hid = _harness(client)
+    _include(client, hid)
+    sid = _session_of(hid)
+
+    async def run():
+        session = await browser_plane.open_session(sid, hid, ORG, WS, [], [])
+        entered, resume = asyncio.Event(), asyncio.Event()
+        obj, name = {"delete": (browser_plane.registry, "delete"),
+                     "context_close": (session.context, "close"),
+                     "vendor_stop": (browser_plane, "vendor_stop")}[during]
+        original = getattr(obj, name)
+
+        async def pause(*args):
+            # A remote delete can commit before its reply reaches the gateway.
+            if during == "delete":
+                deleted = await original(*args)
+            entered.set()
+            await resume.wait()
+            return deleted if during == "delete" else await original(*args)
+
+        monkeypatch.setattr(obj, name, pause)
+        closing = asyncio.create_task(gw._browser_close(sid, "turn_end"))
+        await asyncio.wait_for(entered.wait(), 2)
+        assert await browser_plane.registry.get(sid) is None
+        closing.cancel()
+        resume.set()
+        with pytest.raises(asyncio.CancelledError):
+            await closing
+        await gw._browser_close(sid, "turn_end")
+        assert ven.stopped == ["bu_1"]
+        assert session.context.closed and session.browser.closed
+
+    asyncio.run(run())
+    assert len([r for r in _rows(hid) if r["tool"] == "session"]) == 1
+    assert [p[2] for p in posted if p[1] == "browser.usd"] == [ven.cost]
+
+
 @pytest.mark.parametrize("asked, opened", [
     ("example.com/login?next=https://example.com/home", "https://example.com/login?next=https://example.com/home"),
     ("example.com", "https://example.com"),
