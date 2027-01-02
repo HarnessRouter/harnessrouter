@@ -6101,28 +6101,38 @@ def _gemini_schema(node):
 # The declaration goes out with every request, and types that all refer to each other multiply at every level.
 _SCHEMA_REFS_MAX_CHARS = 30_000
 _SCHEMA_REFS_MAX_DEPTH = 32
-# What they may add to all the tools of one request together.
+# What they may add to all the tools of one request together, and what may be written for that on the way,
+# passes given up as too long included: this runs while other requests wait.
 _SCHEMA_REFS_MAX_CHARS_ALL = 300_000
+_SCHEMA_REFS_MAX_WORK = 1_500_000
 
 
-def _schema_without_refs(root: dict, left: int = _SCHEMA_REFS_MAX_CHARS_ALL) -> tuple[dict, int]:
+def _schema_without_refs(root: dict, room: dict) -> dict:
     """A tool's JSON schema with what each `$ref` and `allOf` stands for written in its place, since
     Google's Schema has neither key. A model as a parameter's type is a `$ref` into `$defs` (Pydantic,
     so most Python MCP servers), and with the key merely dropped the parameter was declared a string.
     Keys beside the `$ref` win over the referred type's. A type that refers to itself is cut at its
     second meeting, to its type and description. When the result is too long, references are followed
-    one level less, until it fits, so every parameter keeps its upper levels. The first level stays as long as
-    it fits in `left`, what the request's tools may still add; past that a reference leaves its type alone.
-    Returns the schema and the characters added. One nested too deep to walk comes back as it was."""
+    fewer levels, the most that fit (found by halving), so every parameter keeps its upper levels. The
+    first level stays as long as the request has room for it; past that a reference leaves its type alone.
+    `room` is what the request's tools may still add and still cost; one nested too deep to walk comes
+    back as it was."""
+    fits, over, best, depth = 0, _SCHEMA_REFS_MAX_DEPTH + 1, None, _SCHEMA_REFS_MAX_DEPTH
     try:
-        for depth in range(_SCHEMA_REFS_MAX_DEPTH, 0, -1):
-            limit = left if depth == 1 else min(left, _SCHEMA_REFS_MAX_CHARS)
+        while over - fits > 1 and room["work"] > 0:
+            limit = min(room["work"], room["added"], room["added"] if depth == 1 else _SCHEMA_REFS_MAX_CHARS)
             out, added = _schema_with_refs_written(root, depth, limit)
+            room["work"] -= added
             if added <= limit:
-                return out, added
-        return _schema_with_refs_written(root, 0, float("inf"))
+                fits, best = depth, (out, added)
+            else:
+                over = depth
+            depth = (fits + over) // 2
+        out, added = best or _schema_with_refs_written(root, 0, float("inf"))
     except RecursionError:
-        return root, 0
+        return root
+    room["added"] = max(0, room["added"] - added)
+    return out
 
 
 def _schema_with_refs_written(root: dict, depth: int, limit: float) -> tuple[dict, int]:
@@ -6161,14 +6171,21 @@ def _schema_with_refs_written(root: dict, depth: int, limit: float) -> tuple[dic
                 parts.append(cut)
             elif isinstance(target, dict):
                 parts.append(plain(target, (*seen, ref)))
+        props = dict(out["properties"]) if isinstance(out.get("properties"), dict) else {}
+        required = dict.fromkeys(r for r in out["required"] if isinstance(r, str)) if isinstance(out.get("required"), list) else {}
         for part in parts:
             for k, v in part.items() if isinstance(part, dict) else ():
-                if k == "properties" and isinstance(v, dict) and isinstance(out.get(k), dict):
-                    out[k] = {**v, **out[k]}
-                elif k == "required" and isinstance(v, list) and isinstance(out.get(k), list):
-                    out[k] = out[k] + [r for r in v if r not in out[k]]
+                if k == "properties" and isinstance(v, dict):
+                    for name, prop in v.items():
+                        props.setdefault(name, prop)
+                elif k == "required" and isinstance(v, list):
+                    required.update(dict.fromkeys(r for r in v if isinstance(r, str)))
                 else:
                     out.setdefault(k, v)
+        if parts and props:
+            out["properties"] = props
+        if parts and required:
+            out["required"] = list(required)
         return out
 
     return plain(root, ()), added
@@ -6186,14 +6203,12 @@ def _with_gemini_schemas(body: bytes) -> bytes:
     if not isinstance(doc, dict) or not isinstance(doc.get("tools"), list):
         return body
     changed = False
-    left = _SCHEMA_REFS_MAX_CHARS_ALL
+    room = {"added": _SCHEMA_REFS_MAX_CHARS_ALL, "work": _SCHEMA_REFS_MAX_WORK}
     for tool in doc["tools"]:
         fn = tool.get("function") if isinstance(tool, dict) else None
         if not isinstance(fn, dict) or not isinstance(fn.get("parameters"), dict):
             continue
-        plain, added = _schema_without_refs(fn["parameters"], left)
-        left = max(0, left - added)
-        params = _gemini_schema(plain)
+        params = _gemini_schema(_schema_without_refs(fn["parameters"], room))
         if params.get("type") == "object" and not params.get("properties"):
             fn.pop("parameters")
         else:

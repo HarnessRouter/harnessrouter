@@ -169,6 +169,39 @@ def test_all_tools_of_a_request_share_one_limit(name):
 
 
 @pytest.mark.parametrize("name", COPIES)
+def test_the_way_to_a_small_result_is_limited_too(name, monkeypatch):
+    """The first level is small, the second jumps past a tool's limit: every try but the last is given up."""
+    jump = {"type": "object", "properties": {"a": {"$ref": "#/$defs/A"}}, "$defs": {
+        "A": {"type": "object", "properties": {"b": {"$ref": "#/$defs/B"}}},
+        "B": {"anyOf": [{"$ref": "#/$defs/C"}] * 220}, "C": {"type": "string", "description": "x" * 130}}}
+    city = {"type": "object", "properties": {"city": {"type": "string"}}}
+    last = {"type": "object", "properties": {"address": {"$ref": "#/$defs/Address"}, "note": {"type": "string"}}, "$defs": {"Address": city}}
+    mod, done = COPIES[name], []
+    written = mod._schema_with_refs_written
+
+    def counted(root, depth, limit):
+        out, added = written(root, depth, limit)
+        done.append((depth, added))
+        return out, added
+
+    monkeypatch.setattr(mod, "_schema_with_refs_written", counted)
+    got, more, seconds = _sent(mod, [jump] * 2000 + [last])
+    assert got[0]["a"]["properties"]["b"]                                              # the first tools keep what fits
+    assert got[-1] == {"address": {"type": "object"}, "note": {"type": "string"}}      # the last one goes out, with its types
+    assert sum(added for _, added in done) < 2 * mod._SCHEMA_REFS_MAX_WORK and seconds < 5
+    done.clear()
+    _sent(mod, [jump])
+    assert len(done) <= 6
+
+
+@pytest.mark.parametrize("name", COPIES)
+def test_what_allof_brings_together_is_not_gone_through_again_for_each_part(name):
+    parts = [{"type": "object", "properties": {f"p{i}": {"type": "string"}}, "required": [f"p{i}"]} for i in range(20_000)]
+    got, _, seconds = _sent(COPIES[name], [{"type": "object", "allOf": parts}])
+    assert len(got[0]) == 20_000 and seconds < 5
+
+
+@pytest.mark.parametrize("name", COPIES)
 def test_a_schema_too_deep_to_walk_goes_out_as_before(name):
     deep = {"type": "string"}
     for _ in range(600):
