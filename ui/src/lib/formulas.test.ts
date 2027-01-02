@@ -57,7 +57,7 @@ describe('what is a formula in an answer', () => {
   it('is asked for only where the page also draws what it writes', () => {
     const files = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? files(join(dir, e.name)) : [join(dir, e.name)]));
     const users = files(join(__dirname, '..')).filter((f) => /\.tsx$/.test(f) && !/\.test\./.test(f) && readFileSync(f, 'utf8').includes('withFormulas('));
-    expect(users.length).toBeGreaterThanOrEqual(3);
+    expect(users.length).toBeGreaterThanOrEqual(2);   // an answer (an opened file is drawn by the same), a shared task
     expect(users.filter((f) => !/code: CodeOrFormula\b/.test(readFileSync(f, 'utf8')))).toEqual([]);
   });
   it('reads a long answer in no time, closed or not', () => {
