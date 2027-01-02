@@ -94,7 +94,7 @@ class Endpoint(BaseHTTPRequestHandler):
             message = {"role": "assistant", "content": step if isinstance(step, str) else None}
             if isinstance(step, list):
                 message["tool_calls"] = [
-                    {"type": "function", "id": f"call_{len(self.server.requests)}_{i}",
+                    {"type": "function", "id": getattr(self.server, "call_id", f"call_{len(self.server.requests)}_{i}"),
                      "function": {"name": name, "arguments": json.dumps(args)}}
                     for i, (name, args) in enumerate(step)]
             body = {"choices": [{"index": 0, "message": message,
@@ -227,6 +227,23 @@ def test_failed_native_tool_reports_validation_summary(endpoint, tmp_path):
     assert use["name"] == "calc"
     assert result["tool_use_id"] == use["id"] and result["is_error"]
     assert "expression" in result["content"]
+
+
+@pytest.mark.parametrize("same", ["call_same", ""])
+def test_two_calls_with_one_id_each_have_their_own_result(endpoint, tmp_path, same):
+    endpoint.call_id = same
+    endpoint.steps = [[("calc", {"expression": "17 * 3"}), ("calc", {"expression": "6 * 7"})], "Done."]
+    events, _ = _launch(endpoint, tmp_path, "Calculate", "first")
+    blocks = [b for e in events if "message" in e for b in e["message"]["content"]]
+    uses = [b["id"] for b in blocks if b["type"] == "tool_use"]
+    results = [b["tool_use_id"] for b in blocks if b["type"] == "tool_result"]
+    assert len(uses) == len(set(uses)) == 2 and sorted(results) == sorted(uses)
+    # and the model reads each result under the call that asked for it
+    asked, *read = endpoint.requests[-1]["messages"][-3:]
+    calls = {c["id"]: json.loads(c["function"]["arguments"])["expression"] for c in asked["tool_calls"]}
+    assert len(calls) == 2 and {calls[m["tool_call_id"]]: m["content"] for m in read}.keys() == {"17 * 3", "6 * 7"}
+    for m in read:
+        assert {"17 * 3": "51", "6 * 7": "42"}[calls[m["tool_call_id"]]] in m["content"]
 
 
 def test_native_evidence_survives_resume(endpoint, tmp_path):

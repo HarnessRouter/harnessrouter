@@ -116,6 +116,8 @@ function modelClient({ model, base, token }) {
       }
       if (message.content) yield { type: "text", text: message.content };
       if (message.tool_calls?.length) {
+        // The loop finds a call by its id alone: one that comes twice in a reply, or empty, gets one of its own.
+        const ids = new Set();
         for (const call of message.tool_calls) {
           if (call.type !== "function") throw new Error("Unsupported tool call");
           let args;
@@ -125,7 +127,9 @@ function modelClient({ model, base, token }) {
             // An invalid object must fail the registry's validation even for an argumentless tool.
             args = null;
           }
-          yield { type: "tool-call", name: call.function.name, callId: call.id, args };
+          const callId = call.id && !ids.has(call.id) ? call.id : "call_" + randomUUID().replaceAll("-", "");
+          ids.add(callId);
+          yield { type: "tool-call", name: call.function.name, callId, args };
         }
       }
       const usage = completion.usage;
