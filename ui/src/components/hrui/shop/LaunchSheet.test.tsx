@@ -109,3 +109,14 @@ it('a connection test that got no answer says it could not be checked, not that 
   await click('Test connection');
   expect(document.querySelector('.kl-test [role="status"]')?.textContent).toBe('Connected, x, 3 tables.');
 });
+
+it('a kit with no app of its own is added, not launched: the sheet and its button say Add', async () => {
+  const kit = { ...KIT([C('claude-code', 'opus', true, true)]), id: 'lovestory', title: 'Love Story', route: '' };
+  await act(async () => { root.render(<LaunchSheet kit={kit} bases={[]} mode="launch" onClose={jest.fn()} onDone={jest.fn()} />); });
+  expect(document.getElementById('klh')?.textContent).toBe('Add Love Story');
+  expect(Array.from(document.querySelectorAll('.sheet-actions button')).map((b) => b.textContent).slice(-2)).toEqual(['Cancel', 'Add']);
+  act(() => root.unmount()); root = createRoot(el);
+  await act(async () => { root.render(<LaunchSheet kit={KIT([C('claude-code', 'opus', true, true)])} bases={[]} mode="launch" onClose={jest.fn()} onDone={jest.fn()} />); });
+  expect(document.getElementById('klh')?.textContent).toBe('Launch Dashboard');
+  expect(Array.from(document.querySelectorAll('.sheet-actions button')).map((b) => b.textContent).slice(-2)).toEqual(['Cancel', 'Launch']);
+});
