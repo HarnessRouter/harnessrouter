@@ -14,7 +14,7 @@ RUNNER = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(RUNNER))
 import browser_use_backend as backend  # noqa: E402
 import server  # noqa: E402
-from browser_use_history import NOTICE  # noqa: E402
+from browser_use_history import NOTICE, _INTERRUPTED  # noqa: E402
 
 READ = "browser_extract_text"
 
@@ -52,7 +52,7 @@ class Fixture(BaseHTTPRequestHandler):
         if s.case == "first" and len(s.requests) == 1:
             finish = "tool_calls"
             message.update(content=None, tool_calls=[{"id": "call_1", "type": "function",
-                                                      "function": {"name": READ, "arguments": "{}"}}])
+                                                      "function": {"name": READ, "arguments": '{"selector":null}'}}])
         if s.case == "custom" and len(s.requests) == 1:
             finish = "tool_calls"
             message.update(content=None, tool_calls=[{
@@ -181,7 +181,15 @@ def exercise(s, cwd):
             saved = path.read_bytes()
             assert b"hr-mcp-" not in saved and b"hr-relay-" not in saved
         else:
-            assert proc.returncode == 1 and events[-1]["is_error"] and path.read_bytes() == saved
+            assert proc.returncode == 1 and events[-1]["is_error"]
+            if case == "denied":
+                expected = json.loads(saved)
+                expected["rows"].extend([["user", prompt], ["assistant", _INTERRUPTED]])
+                assert json.loads(path.read_bytes()) == expected
+                saved = path.read_bytes()
+            else:
+                # A disabled tool fails before the agent loop even starts.
+                assert path.read_bytes() == saved
 
 
 if __name__ == "__main__":

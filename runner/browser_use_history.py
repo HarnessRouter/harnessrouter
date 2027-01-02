@@ -24,6 +24,27 @@ def _path(cwd, sid):
     return path
 
 
+_OPTIONAL = {
+    "browser_click": {"ref", "selector"},
+    "browser_type": {"ref", "selector"},
+    "browser_snapshot": {"max_elements"},
+    "browser_extract_text": {"selector", "max_chars"},
+}
+
+
+def _known_tool(name):
+    return name in _ACTIONS | {"write_csv", "write_text", "run_skill"} or bool(
+        re.fullmatch(r"mcp__[A-Za-z0-9_-]+__[A-Za-z0-9_-]+", name))
+
+
+def _valid_args(name, args):
+    return isinstance(args, dict) and all(
+        type(value) in (int, str)
+        or (value is None and key in _OPTIONAL.get(name, ()))
+        or (name == "browser_type" and key == "submit" and type(value) is bool)
+        for key, value in args.items())
+
+
 def _validate(rows, *, loading=False):
     # Each row carries only text or one tool interaction. Never restore system instructions,
     # executable objects, provider metadata, images, or a tool outside the browser surface.
@@ -37,16 +58,14 @@ def _validate(rows, *, loading=False):
             continue
         if len(row) != 4 or not row[2]:
             raise ValueError("Invalid Browser Use tool entry")
-        if row[1] not in _ACTIONS | {"write_csv", "write_text", "run_skill"} and not re.fullmatch(r"mcp__[A-Za-z0-9_-]+__[A-Za-z0-9_-]+", row[1]):
+        if not _known_tool(row[1]):
             raise ValueError("Invalid Browser Use tool entry")
         kind, name, cid, value = row
         payload = json.loads(value)
         if not isinstance(payload, dict):
             raise ValueError("Invalid browser tool payload")
         if kind == "call" and cid not in pending:
-            if any(type(v) not in (int, str)
-                   and not (name == "browser_type" and k == "submit" and type(v) is bool)
-                   for k, v in payload.items()):
+            if not _valid_args(name, payload):
                 raise ValueError("Invalid browser tool arguments")
             pending[cid] = name
         elif kind == "return" and pending.pop(cid, None) == name:
@@ -152,28 +171,41 @@ def load(cwd, sid):
 
 
 def _project(messages):
+    # A retry prompt can replace a return. Only commit pairs with a usable
+    # result, preserving the original order of parallel calls and replies.
     rows = []
+    pending = {}
     for message in messages:
         for part in message.parts:
-            kind = part.part_kind
-            # The next input is a normal user message. Never replay a dangling SDK
-            # call or rejected question arguments. Retain the validated question below.
-            if kind in ("tool-call", "tool-return") and part.tool_name == "ask_user":
-                continue
+            kind = getattr(part, "part_kind", None)
             if kind in ("user-prompt", "text") and isinstance(part.content, str):
+                pending.clear()
                 rows.append(["user" if kind == "user-prompt" else "assistant", part.content])
-            elif kind == "tool-call":
-                rows.append(["call", part.tool_name, part.tool_call_id, part.args_as_json_str()])
-            elif kind == "tool-return" and isinstance(part.content, dict):
-                # Retain the observation, never the transport envelope or diagnostic headers.
-                text = part.content.get("text")
-                if not isinstance(text, str) or type(part.content.get("ok")) is not bool:
-                    raise ValueError("Unexpected browser result")
-                rows.append(["return", part.tool_name, part.tool_call_id,
-                             json.dumps({"ok": part.content["ok"], "text": text})])
-            elif kind != "thinking":
-                raise ValueError("Unsupported Browser Use history part")
-    return rows
+                continue
+            cid = getattr(part, "tool_call_id", None)
+            if not isinstance(cid, str) or not cid:
+                continue
+            call = pending.pop(cid, None)
+            name = getattr(part, "tool_name", None)
+            if not isinstance(name, str) or not _known_tool(name):
+                continue
+            if kind == "tool-call":
+                pending[cid] = (len(rows), part)
+                rows.append(None)
+            elif kind == "tool-return" and call and call[1].tool_name == name:
+                result = part.content
+                if (not isinstance(result, dict) or type(result.get("ok")) is not bool
+                        or not isinstance(result.get("text"), str)):
+                    continue
+                try:
+                    args = json.loads(call[1].args_as_json_str())
+                except (ValueError, TypeError, RecursionError):
+                    continue
+                if not _valid_args(name, args):
+                    continue
+                rows[call[0]] = ["call", name, cid, json.dumps(args)]
+                rows.append(["return", name, cid, json.dumps({"ok": result["ok"], "text": result["text"]})])
+    return [row for row in rows if row is not None]
 
 
 def _restore(rows):
@@ -208,10 +240,8 @@ async def run_turn(agent, prompt, session, model, *, cwd, sid, resume, emit, pri
     if not resume and _path(cwd, sid).exists():
         raise ValueError("Browser Use session already exists")
     previous = load(cwd, sid) if resume else []
-    if not resume:
-        # A hard stop can kill the driver without running a finally block.
-        # Publish a resumable id only after this first checkpoint exists.
-        save(cwd, sid, [["user", prompt], ["assistant", _INTERRUPTED]], private=private)
+    # A hard stop may skip cleanup. Replace this marker on successful completion.
+    save(cwd, sid, previous + [["user", prompt], ["assistant", _INTERRUPTED]], private=private)
     if on_ready:
         on_ready()
     history = _restore(previous) if resume else None

@@ -122,6 +122,57 @@ class HistoryTests(unittest.TestCase):
                 restore.assert_called_once_with(prior)
                 self.assertEqual(history.load(self.root, sid), prior + [["user", "Continue"], ["assistant", "ok"]])
 
+    def test_null_optional_argument_survives_retry_and_unknown_parts(self):
+        def call(cid, args):
+            return SimpleNamespace(part_kind="tool-call", tool_name="browser_click", tool_call_id=cid,
+                                   args_as_json_str=lambda: args)
+
+        def reply(cid):
+            return SimpleNamespace(part_kind="tool-return", tool_name="browser_click", tool_call_id=cid,
+                                   content={"ok": True, "text": "Clicked"})
+
+        parts = [
+            SimpleNamespace(part_kind="user-prompt", content="Open the next page"),
+            call("bad", "{"), SimpleNamespace(part_kind="retry-prompt", tool_call_id="bad"),
+            call("good", '{"ref":"e5","selector":null}'),
+            call("unknown", "{}"), SimpleNamespace(part_kind="future-result", tool_call_id="unknown"),
+            reply("unknown"), reply("good"), SimpleNamespace(part_kind="future-metadata"),
+            call("dangling", "{}"), SimpleNamespace(part_kind="text", content="Opened"),
+        ]
+        rows = history._project([SimpleNamespace(parts=parts)])
+        history.save(self.root, "s1", rows)
+        saved = history.load(self.root, "s1")
+        self.assertEqual([r[0] for r in saved], ["user", "call", "return", "assistant"])
+        self.assertEqual([r[2] for r in saved[1:3]], ["good", "good"])
+        self.assertEqual(json.loads(saved[1][3]), {"ref": "e5", "selector": None})
+        self.assertEqual(saved[-1], ["assistant", "Opened"])
+
+    def test_untrusted_disk_rows_stay_strict(self):
+        for bad in (["call", "browser_get_url", "c1", '{"unexpected":null}'],
+                    ["call", "browser_get_url", "c1", '{"nested":[]}'],
+                    ["call", "python", "c1", "{}"], ["retry-prompt", "bad"]):
+            self.path.write_text(json.dumps(dict(version=1, session="s1",
+                                                 rows=self.rows[:1] + [bad] + self.rows[2:])))
+            with self.subTest(row=bad), self.assertRaises(ValueError):
+                history.load(self.root, "s1")
+
+    def test_stopped_follow_up_retains_request_and_prior_observations(self):
+        run = AsyncMock(side_effect=[asyncio.CancelledError(),
+                                    SimpleNamespace(status="completed", success=True, messages=[], output="ok")])
+        modules = {"browser_use.agent.loop": SimpleNamespace(run=run),
+                   "browser_use_input": SimpleNamespace(pending=lambda output: None)}
+        opts = dict(cwd=self.root, sid="s1", resume=True, emit=lambda e: None)
+        with patch.dict(sys.modules, modules), patch.object(history, "_restore", return_value=[]) as restore:
+            with self.assertRaises(asyncio.CancelledError):
+                asyncio.run(history.run_turn(None, "Compare prices", None, "m", **opts))
+            expected = self.rows + [["user", "Compare prices"], ["assistant", history._INTERRUPTED]]
+            self.assertEqual(history.load(self.root, "s1"), expected)
+            with patch.object(history, "_project",
+                              side_effect=lambda _: [["user", run.call_args.args[1]], ["assistant", "Done"]]):
+                asyncio.run(history.run_turn(None, "Continue", None, "m", **opts))
+            restore.assert_called_with(expected)
+            self.assertEqual(history.load(self.root, "s1"), expected + [["user", "Continue"], ["assistant", "Done"]])
+
     def test_interrupted_replace_keeps_last_turn(self):
         with patch.object(history.os, "replace", side_effect=OSError), self.assertRaises(OSError):
             history.save(self.root, "s1", self.rows * 2)
