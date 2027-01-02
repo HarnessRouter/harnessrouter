@@ -3015,7 +3015,7 @@ RUNNER_KEY_DIR=/run/harnessrouter
 install -d -m 700 -o root -g root "$RUNNER_KEY_DIR"
 ( umask 077; printf '%s' "$HARNESS_INTERNAL_KEY" > "$RUNNER_KEY_DIR/internal-key" )
 ( cd /app/runner && runner_env_only && exec env HR_INTERNAL_KEY_FILE="$RUNNER_KEY_DIR/internal-key" \
-    HR_SESSION_UIDS=1 "$PY" -m uvicorn server:app --host 127.0.0.1 --port 8081 --log-level warning ) &
+    HR_SESSION_UIDS=1 "$PY" -m uvicorn server:app --host 127.0.0.1 --port 8081 --log-level warning --workers 1 ) &
 pids+=($!)
 
 # The Realtime Harness, beside the gateway, for the voice calls it relays (docs/realtime.md, "Voice calls").

@@ -580,6 +580,8 @@ For a stopped container, use `docker start harnessrouter`; to restart it, use
 `docker restart harnessrouter`. Running the original `docker run` command again while a container
 with that name exists gives a name conflict.
 
+Run only one HarnessRouter container at a time per data volume, including during upgrades and replacements.
+
 To upgrade, back up your data, pull the desired image, stop and remove only the old container, and
 recreate it with the same volume, ports, and configuration. Keep `HR_SECRET_KEY` unchanged if used.
 Do not delete the data volume. For Compose, use `docker compose pull` followed by
