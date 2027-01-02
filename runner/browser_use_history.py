@@ -35,7 +35,9 @@ def _validate(rows, *, loading=False):
             raise ValueError("Invalid Browser Use entry")
         if row[0] in ("user", "assistant") and len(row) == 2 and not pending:
             continue
-        if len(row) != 4 or row[1] not in _ACTIONS | {"write_csv"} or not row[2]:
+        if len(row) != 4 or not row[2]:
+            raise ValueError("Invalid Browser Use tool entry")
+        if row[1] not in _ACTIONS | {"write_csv"} and not re.fullmatch(r"mcp__[A-Za-z0-9_-]+__[A-Za-z0-9_-]+", row[1]):
             raise ValueError("Invalid Browser Use tool entry")
         kind, name, cid, value = row
         payload = json.loads(value)
@@ -73,6 +75,8 @@ def _redact(rows, private):
             name, cid, data = fields
             # Decode first so JSON escapes cannot hide a relay token.
             payload = {clean(k): clean(v) for k, v in json.loads(data).items()}
+            if kind == "call" and name.startswith("mcp__"):
+                payload = {"arguments_json": "{}"}
             if kind == "call" and name == "browser_type" and "text" in payload:
                 payload["text"] = "[redacted]"
             yield [kind, name, clean(cid), json.dumps(payload, ensure_ascii=False)]

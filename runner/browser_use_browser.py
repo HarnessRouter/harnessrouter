@@ -18,6 +18,52 @@ def validate_plugs(plugs):
     return url
 
 
+def exclusions(disabled, server):
+    off = set()
+    for group in (disabled, server.get("disabled_tools"), server.get("disabledTools")):
+        if group is None:
+            continue
+        if not isinstance(group, (list, tuple)) or not all(isinstance(t, str) for t in group):
+            raise ValueError("Invalid browser tool policy")
+        off.update(group)
+    return off
+
+
+def custom_tools(client, server, disabled):
+    """Expose only the current turn's advertised tools, under their own namespace."""
+    off = exclusions(disabled, server)
+    tools = {}
+    for item in client.tools():
+        raw = item.get("name")
+        if not isinstance(raw, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", raw):
+            continue
+        name = f"mcp__{client.name}__{raw}"
+        if len(name) > 64 or raw in off or name in off:
+            continue
+        if name in tools:
+            raise ValueError("Duplicate MCP tool")
+        schema = item.get("inputSchema") or {"type": "object"}
+        if not isinstance(schema, dict) or schema.get("type") != "object":
+            continue
+        tools[name] = (client, raw, item.get("description") or raw, schema)
+    return tools
+
+
+def call_custom(tools, name, args):
+    import json
+
+    if name not in tools:
+        raise PermissionError("MCP action unavailable")
+    client, raw, _, _ = tools[name]
+    try:
+        payload = json.loads(args["arguments_json"])
+    except (KeyError, TypeError, ValueError, RecursionError):
+        payload = None
+    if not isinstance(payload, dict):
+        return False, "Supply a JSON object matching the tool schema."
+    return client.call(raw, payload)
+
+
 @dataclass(frozen=True)
 class BrowserAccess:
     """A turn-local grant, derived from the gateway plugs server and the harness policy."""
@@ -30,14 +76,7 @@ class BrowserAccess:
         if plugs.name != "plugs":
             raise ValueError("Expected the gateway plugs server")
         # The runner's harness policy and the MCP server's own exclusions are additive.
-        server = server or {}
-        off = set()
-        for group in (disabled, server.get("disabled_tools"), server.get("disabledTools")):
-            if group is None:
-                continue
-            if not isinstance(group, (list, tuple)) or not all(isinstance(t, str) for t in group):
-                raise ValueError("Invalid browser tool policy")
-            off.update(group)
+        off = exclusions(disabled, server or {})
         names = frozenset(t["name"] for t in plugs.tools() if t.get("name") in _ACTIONS
                           and t["name"] not in off and "mcp__plugs__" + t["name"] not in off)
         return cls(names, plugs)
@@ -50,7 +89,8 @@ class BrowserAccess:
         return self._plugs.call(name, args)
 
 
-def browser_agent(model, names, invoke, *, can_ask=False, autonomous=False, agent_doc="", can_export=False):
+def browser_agent(model, names, invoke, *, can_ask=False, autonomous=False, agent_doc="", can_export=False,
+                  custom=None):
     """Construct only in the isolated driver. invoke is the async runner transport."""
     from browser_use.agent.loop import BrowserLoop, Session
     from pydantic_ai import Agent, DeferredToolRequests, Tool
@@ -111,6 +151,18 @@ def browser_agent(model, names, invoke, *, can_ask=False, autonomous=False, agen
     functions = (browser_navigate, browser_get_url, browser_snapshot, browser_extract_text,
                  browser_click, browser_type, browser_press_key, browser_scroll)
     tools = [Tool(fn, sequential=True) for fn in functions if fn.__name__ in names]
+    def remote(name, description, schema):
+        import json
+
+        async def call(arguments_json: str) -> dict:
+            return await invoke(name, {"arguments_json": arguments_json})
+
+        call.__name__ = name
+        call.__doc__ = f"{description}\nPass arguments_json as a JSON object string matching {json.dumps(schema)}"
+        return Tool(call, sequential=True)
+
+    for name, (_, _, description, schema) in (custom or {}).items():
+        tools.append(remote(name, description, schema))
     if not tools:
         raise ValueError("No authorized browser tools available")
     if can_export:

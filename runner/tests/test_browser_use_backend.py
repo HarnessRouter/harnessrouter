@@ -56,6 +56,28 @@ class BackendTests(unittest.TestCase):
                 self.build(mcp_servers=servers)
         self.relay.assert_not_called()
 
+    def test_custom_route_and_tool_boundaries(self):
+        from browser_use_browser import call_custom, custom_tools
+
+        server = dict(self.plugs, name="docs", disabled_tools=["delete"])
+        self.build(mcp_servers=[server])
+        self.assertEqual(json.loads(self.env["HR_DRIVER_JOB"])["mcp_servers"][0]["name"], "docs")
+        with self.assertRaises(ValueError):
+            self.build(mcp_servers=[server, server])
+        with self.assertRaises(ValueError):
+            self.build(mcp_servers=[dict(server, url="https://example.org/mcp")])
+        client = Mock()
+        client.name = "docs"
+        client.tools.return_value = [{"name": n} for n in ("lookup", "delete", "browser_snapshot", "search")]
+        tools = custom_tools(client, server, ["mcp__docs__search"])
+        self.assertEqual(list(tools), ["mcp__docs__lookup"])
+        with self.assertRaises(PermissionError):
+            call_custom(tools, "mcp__docs__search", {})
+        self.assertFalse(call_custom(tools, "mcp__docs__lookup", {"arguments_json": "[]"})[0])
+        client.call.assert_not_called()
+        call_custom(tools, "mcp__docs__lookup", {"arguments_json": '{"nested":[true]}'})
+        client.call.assert_called_once_with("lookup", {"nested": [True]})
+
     def test_invalid_limits_or_interpreter(self):
         for args in (dict(max_turns=0), dict(timeout_seconds=-1), dict(python="python")):
             with self.subTest(args=args), self.assertRaises(ValueError):

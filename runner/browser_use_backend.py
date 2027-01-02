@@ -1,5 +1,6 @@
 """Build one Browser Use turn without loading its SDK into the runner."""
 import os
+import re
 from pathlib import Path
 
 from browser_use_browser import validate_plugs
@@ -40,17 +41,21 @@ def build(auth, model, prompt, cwd, env, *, python, relay, driver_cmd, mcp_serve
         raise ValueError("Invalid Browser Use turn limits")
     if resume_session_id and not session_present(cwd, None, resume_session_id):
         raise HistoryLost("Browser Use history unavailable")
-    matches = [s for s in mcp_servers or [] if isinstance(s, dict) and s.get("name") == "plugs"]
-    if len(matches) != 1:
-        raise ValueError("Expected one managed plugs server")
-    plugs = matches[0]
-    if plugs.get("headers") or plugs.get("auth") or plugs.get("command"):
-        raise ValueError("Expected a relayed plugs server")
-    # Forward only the capability and its restrictions, never other server configurations.
-    public = {k: plugs[k] for k in ("name", "url", "disabled_tools", "disabledTools") if k in plugs}
-    validate_plugs(public)
+    servers = []
+    names = set()
+    for server in mcp_servers or ():
+        name = server.get("name") if isinstance(server, dict) else None
+        if not name or not server.get("url") or server["url"].endswith("/sse"):
+            continue  # Only Streamable HTTP. Never launch a caller's command.
+        if not re.fullmatch(r"[A-Za-z0-9_-]+", name) or "__" in name or name in names or server.get("command"):
+            raise ValueError("Invalid or duplicate MCP server")
+        validate_plugs(server)
+        names.add(name)
+        servers.append({k: server[k] for k in ("name", "url", "disabled_tools", "disabledTools") if k in server})
+    if not servers:
+        raise ValueError("Expected a managed server")
     base, token = relay(auth.base_url, auth.api_key)
-    job = dict(cwd=str(cwd), model=model, prompt=prompt, relay_base=base, mcp_servers=[public],
+    job = dict(cwd=str(cwd), model=model, prompt=prompt, relay_base=base, mcp_servers=servers,
                resume_session_id=resume_session_id or "", tools_disabled=[] if tools_disabled is None else tools_disabled,
                max_steps=max_turns, timeout_s=timeout_seconds, agent_doc=agent_doc or "",
                input_requests=input_requests is True and not autonomous, autonomous=bool(autonomous))

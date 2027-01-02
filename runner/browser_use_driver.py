@@ -8,7 +8,7 @@ import tempfile
 from types import SimpleNamespace
 import uuid
 
-from browser_use_browser import BrowserAccess, browser_agent, validate_plugs
+from browser_use_browser import BrowserAccess, browser_agent, call_custom, custom_tools, validate_plugs
 from browser_use_csv import export_csv
 from browser_use_history import run_turn
 from browser_use_input import enabled, incomplete
@@ -22,10 +22,16 @@ def _emit(event):
 def _connect(servers, disabled):
     from vimax_tools import McpServer
 
-    plugs, = [s for s in servers if s.get("name") == "plugs"]
-    client = McpServer("plugs", validate_plugs(plugs))
-    client.start()
-    return BrowserAccess.discover(client, disabled, server=plugs)
+    browser = None
+    custom = {}
+    for server in servers:
+        client = McpServer(server["name"], validate_plugs(server))
+        client.start()
+        if client.name == "plugs":
+            browser = BrowserAccess.discover(client, disabled, server=server)
+        else:
+            custom.update(custom_tools(client, server, disabled))
+    return browser, custom
 
 
 async def _turn(job, token):
@@ -44,29 +50,32 @@ async def _turn(job, token):
     async with turn_model(job["relay_base"], token, model) as llm:
         from browser_use.agent.loop import Session
 
-        access = await asyncio.to_thread(_connect, job["mcp_servers"], job["tools_disabled"])
+        access, custom = await asyncio.to_thread(_connect, job["mcp_servers"], job["tools_disabled"])
 
-        plugs = next(s["url"] for s in job["mcp_servers"] if s.get("name") == "plugs")
-        origin, route, _ = plugs.rsplit("/", 2)
-        private = (token, job["relay_base"].removesuffix("/v1"), origin, route)
+        private = [token, job["relay_base"].removesuffix("/v1")]
+        for server in job["mcp_servers"]:
+            origin, route, _ = server["url"].rsplit("/", 2)
+            private.extend((origin, route))
 
         async def invoke(name, args):
             cid = uuid.uuid4().hex
             _emit({"type": "assistant", "message": {"content": [
-                {"type": "tool_use", "id": cid, "name": name if name == "write_csv" else "mcp__plugs__" + name,
+                {"type": "tool_use", "id": cid, "name": "mcp__plugs__" + name if name.startswith("browser_") else name,
                  "input": {**args, "text": "[redacted]"} if name == "browser_type" else args}]}})
             ok, text = False, "Browser request failed."
             try:
-                if name == "write_csv":
+                if name in custom:
+                    ok, text = await asyncio.to_thread(call_custom, custom, name, args)
+                elif name == "write_csv":
                     ok, text = await asyncio.to_thread(export_csv, cwd, job["tools_disabled"], **args)
-                else:
+                elif access is not None:
                     ok, text = await asyncio.to_thread(access.call, name, args)
             finally:
                 _emit({"type": "user", "message": {"content": [
                     {"type": "tool_result", "tool_use_id": cid, "is_error": not ok, "content": text}]}})
             return {"ok": ok, "text": text}
 
-        agent = browser_agent(llm, access.names, invoke, can_ask=enabled(job),
+        agent = browser_agent(llm, access.names if access else (), invoke, custom=custom, can_ask=enabled(job),
                               can_export="write_csv" not in job["tools_disabled"],
                               autonomous=job.get("autonomous", False), agent_doc=job["agent_doc"])
         with tempfile.TemporaryDirectory() as state:

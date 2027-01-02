@@ -53,6 +53,12 @@ class Fixture(BaseHTTPRequestHandler):
             finish = "tool_calls"
             message.update(content=None, tool_calls=[{"id": "call_1", "type": "function",
                                                       "function": {"name": READ, "arguments": "{}"}}])
+        if s.case == "custom" and len(s.requests) == 1:
+            finish = "tool_calls"
+            message.update(content=None, tool_calls=[{
+                "id": "external_1", "type": "function",
+                "function": {"name": "mcp__docs__browser_extract_text",
+                             "arguments": json.dumps({"arguments_json": '{"query":"read"}'})}}])
         if s.case == "question" and len(s.requests) <= 2:
             finish = "tool_calls"
             args = {} if len(s.requests) == 1 else {"kind": "confirm", "prompt": "Include the total?"}
@@ -78,7 +84,7 @@ def exercise(s, cwd):
     s.actions = []
     sid = None
     for case, count in (("first", 2), ("second", 1), ("denied", 1), ("disabled", 0),
-                        ("server_disabled", 0), ("question", 2), ("answer", 1), ("autonomous", 1)):
+                        ("server_disabled", 0), ("question", 2), ("answer", 1), ("autonomous", 1), ("custom", 2)):
         s.case, s.requests = case, []
         tokens = []
 
@@ -92,6 +98,8 @@ def exercise(s, cwd):
                          disabled_tools=["browser_snapshot"])
             if case == "server_disabled":
                 plugs["disabled_tools"].append(READ)
+            if case == "custom":
+                plugs.update(name="docs", disabled_tools=["browser_snapshot", "python", "browser_navigate"])
             servers = server._mcp_through_relay([plugs])
             tokens.append(servers[0]["url"].split("/")[-2])
             disabled = ["mcp__plugs__browser_navigate", "write_csv"]
@@ -127,7 +135,15 @@ def exercise(s, cwd):
             assert "Use the fixture workspace." in str(req["messages"])
             names = [t["function"]["name"] for t in req["tools"]]
             expected = [READ, "ask_user"] if case in ("question", "answer") else [READ]
+            if case == "custom":
+                expected = ["mcp__docs__browser_extract_text"]
             assert req["model"] == case and sorted(names) == sorted(expected), (case, names)
+        if case == "custom":
+            assert proc.returncode == 0 and events[-1]["subtype"] == "success"
+            assert s.actions == [{"name": READ, "arguments": {}}, {"name": READ, "arguments": {"query": "read"}}]
+            assert events[2]["message"]["content"][0]["name"] == "mcp__docs__browser_extract_text"
+            assert "external_1" in path.read_text() and "hr-mcp-" not in path.read_text()
+            continue
         assert s.actions == [{"name": READ, "arguments": {}}]
         if case == "first":
             sid = events[0]["session_id"]
