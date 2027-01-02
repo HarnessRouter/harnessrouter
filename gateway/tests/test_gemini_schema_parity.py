@@ -13,6 +13,7 @@ import json
 import os
 import pathlib
 import sys
+import time
 
 import pytest
 
@@ -138,3 +139,39 @@ def test_tangled_types_leave_the_other_parameters_whole_and_the_request_small(na
     assert got["address"] == address
     assert got["first"]["properties"]["t1"] == {"type": "object", "description": "d" * 200}
     assert len(json.dumps(got)) < 30_000
+
+
+def _sent(mod, tools: list[dict]) -> tuple[list[dict], int, float]:
+    body = json.dumps({"model": "google/gemini-3.8-flash", "tools": [
+        {"type": "function", "function": {"name": f"tool_{i}", "parameters": p}} for i, p in enumerate(tools)]}).encode()
+    began = time.process_time()
+    out = mod._with_gemini_schemas(body)
+    return [t["function"]["parameters"]["properties"] for t in json.loads(out)["tools"]], len(out) - len(body), time.process_time() - began
+
+
+@pytest.mark.parametrize("name", COPIES)
+def test_many_parameters_of_one_large_type_stay_small(name):
+    large = {"type": "object", "description": "d" * 20_000, "properties": {"q": {"type": "string"}}}
+    got, more, seconds = _sent(COPIES[name], [{"type": "object", "properties": {
+        f"p{i}": {"$ref": "#/$defs/Large", "description": f"number {i}"} for i in range(1000)}, "$defs": {"Large": large}}])
+    assert got[0]["p999"] == {"type": "object", "description": "number 999"}
+    assert more < 300_000 and seconds < 5
+
+
+@pytest.mark.parametrize("name", COPIES)
+def test_all_tools_of_a_request_share_one_limit(name):
+    address = {"type": "object", "description": "d" * 2000, "properties": {"city": {"type": "string"}}}
+    tool = {"type": "object", "properties": {f"a{i}": {"$ref": "#/$defs/Address"} for i in range(10)}, "$defs": {"Address": address}}
+    got, more, seconds = _sent(COPIES[name], [tool] * 200)
+    assert got[0]["a9"] == address                       # the first tools whole
+    assert got[-1]["a9"] == {"type": "object"}           # the last ones with their types
+    assert more < 300_000 and seconds < 5
+
+
+@pytest.mark.parametrize("name", COPIES)
+def test_a_schema_too_deep_to_walk_goes_out_as_before(name):
+    deep = {"type": "string"}
+    for _ in range(600):
+        deep = {"type": "array", "items": deep}
+    got, more, _ = _sent(COPIES[name], [{"type": "object", "properties": {"deep": deep}}])
+    assert got[0]["deep"]["type"] == "array" and more < 1000

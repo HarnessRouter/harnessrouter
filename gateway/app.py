@@ -6101,20 +6101,28 @@ def _gemini_schema(node):
 # The declaration goes out with every request, and types that all refer to each other multiply at every level.
 _SCHEMA_REFS_MAX_CHARS = 30_000
 _SCHEMA_REFS_MAX_DEPTH = 32
+# What they may add to all the tools of one request together.
+_SCHEMA_REFS_MAX_CHARS_ALL = 300_000
 
 
-def _schema_without_refs(root: dict) -> dict:
+def _schema_without_refs(root: dict, left: int = _SCHEMA_REFS_MAX_CHARS_ALL) -> tuple[dict, int]:
     """A tool's JSON schema with what each `$ref` and `allOf` stands for written in its place, since
     Google's Schema has neither key. A model as a parameter's type is a `$ref` into `$defs` (Pydantic,
     so most Python MCP servers), and with the key merely dropped the parameter was declared a string.
     Keys beside the `$ref` win over the referred type's. A type that refers to itself is cut at its
     second meeting, to its type and description. When the result is too long, references are followed
-    one level less, until it fits, so every parameter keeps its upper levels; the first level always stays."""
-    for depth in range(_SCHEMA_REFS_MAX_DEPTH, 1, -1):
-        out, added = _schema_with_refs_written(root, depth, _SCHEMA_REFS_MAX_CHARS)
-        if added <= _SCHEMA_REFS_MAX_CHARS:
-            return out
-    return _schema_with_refs_written(root, 1, float("inf"))[0]
+    one level less, until it fits, so every parameter keeps its upper levels. The first level stays as long as
+    it fits in `left`, what the request's tools may still add; past that a reference leaves its type alone.
+    Returns the schema and the characters added. One nested too deep to walk comes back as it was."""
+    try:
+        for depth in range(_SCHEMA_REFS_MAX_DEPTH, 0, -1):
+            limit = left if depth == 1 else min(left, _SCHEMA_REFS_MAX_CHARS)
+            out, added = _schema_with_refs_written(root, depth, limit)
+            if added <= limit:
+                return out, added
+        return _schema_with_refs_written(root, 0, float("inf"))
+    except RecursionError:
+        return root, 0
 
 
 def _schema_with_refs_written(root: dict, depth: int, limit: float) -> tuple[dict, int]:
@@ -6148,7 +6156,7 @@ def _schema_with_refs_written(root: dict, depth: int, limit: float) -> tuple[dic
                 step = urllib.parse.unquote(step).replace("~1", "/").replace("~0", "~")
                 target = target.get(step) if isinstance(target, dict) else None
             if isinstance(target, dict) and (ref in seen or len(seen) >= depth):
-                cut = {"type": "object", **{k: target[k] for k in ("type", "description") if k in target}}
+                cut = {"type": "object", **{k: target[k] for k in (("type", "description") if depth else ("type",)) if k in target}}
                 added += len(json.dumps(cut))
                 parts.append(cut)
             elif isinstance(target, dict):
@@ -6178,11 +6186,14 @@ def _with_gemini_schemas(body: bytes) -> bytes:
     if not isinstance(doc, dict) or not isinstance(doc.get("tools"), list):
         return body
     changed = False
+    left = _SCHEMA_REFS_MAX_CHARS_ALL
     for tool in doc["tools"]:
         fn = tool.get("function") if isinstance(tool, dict) else None
         if not isinstance(fn, dict) or not isinstance(fn.get("parameters"), dict):
             continue
-        params = _gemini_schema(_schema_without_refs(fn["parameters"]))
+        plain, added = _schema_without_refs(fn["parameters"], left)
+        left = max(0, left - added)
+        params = _gemini_schema(plain)
         if params.get("type") == "object" and not params.get("properties"):
             fn.pop("parameters")
         else:
