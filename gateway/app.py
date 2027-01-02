@@ -6097,6 +6097,56 @@ def _gemini_schema(node):
     return out
 
 
+# How many `$ref`s of one tool's declaration are written out. Types that all refer to each other multiply
+# at every level; past this many, a type is cut as if it referred to itself.
+_SCHEMA_REFS_MAX = 200
+
+
+def _schema_without_refs(root: dict) -> dict:
+    """A tool's JSON schema with what each `$ref` and `allOf` stands for written in its place, since
+    Google's Schema has neither key. A model as a parameter's type is a `$ref` into `$defs` (Pydantic,
+    so most Python MCP servers), and with the key merely dropped the parameter was declared a string.
+    Keys beside the `$ref` win over the referred type's. A type that refers to itself is cut at its
+    second meeting, to its type and description."""
+    left = _SCHEMA_REFS_MAX
+
+    def below(key: str, value, seen: tuple):
+        if key == "properties" and isinstance(value, dict):
+            return {name: plain(prop, seen) for name, prop in value.items()}
+        if key in ("items", "anyOf", "oneOf"):
+            return [plain(x, seen) for x in value] if isinstance(value, list) else plain(value, seen)
+        return value
+
+    def plain(node, seen: tuple):
+        nonlocal left
+        if not isinstance(node, dict):
+            return node
+        out = {k: below(k, v, seen) for k, v in node.items() if k not in ("$ref", "allOf")}
+        parts = [plain(x, seen) for x in node["allOf"]] if isinstance(node.get("allOf"), list) else []
+        ref = node.get("$ref")
+        if isinstance(ref, str) and ref.startswith("#"):
+            target = root
+            for step in ref.split("/")[1:]:
+                step = urllib.parse.unquote(step).replace("~1", "/").replace("~0", "~")
+                target = target.get(step) if isinstance(target, dict) else None
+            if isinstance(target, dict) and (ref in seen or left <= 0):
+                parts.append({"type": "object", **{k: target[k] for k in ("type", "description") if k in target}})
+            elif isinstance(target, dict):
+                left -= 1
+                parts.append(plain(target, (*seen, ref)))
+        for part in parts:
+            for k, v in part.items() if isinstance(part, dict) else ():
+                if k == "properties" and isinstance(v, dict) and isinstance(out.get(k), dict):
+                    out[k] = {**v, **out[k]}
+                elif k == "required" and isinstance(v, list) and isinstance(out.get(k), list):
+                    out[k] = out[k] + [r for r in v if r not in out[k]]
+                else:
+                    out.setdefault(k, v)
+        return out
+
+    return plain(root, ())
+
+
 def _with_gemini_schemas(body: bytes) -> bytes:
     """The chat request with every tool's parameters normalised for Google's validator; a tool
     that declares no parameter loses the empty declaration. A body without tools is untouched."""
@@ -6113,7 +6163,7 @@ def _with_gemini_schemas(body: bytes) -> bytes:
         fn = tool.get("function") if isinstance(tool, dict) else None
         if not isinstance(fn, dict) or not isinstance(fn.get("parameters"), dict):
             continue
-        params = _gemini_schema(fn["parameters"])
+        params = _gemini_schema(_schema_without_refs(fn["parameters"]))
         if params.get("type") == "object" and not params.get("properties"):
             fn.pop("parameters")
         else:

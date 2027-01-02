@@ -95,3 +95,32 @@ def test_a_nullable_enum_loses_its_null_member_in_every_copy():
     for name, mod in COPIES.items():
         out = mod._gemini_schema({"type": ["string", "null"], "enum": ["a", None]})
         assert out == {"type": "string", "enum": ["a"], "nullable": True}, (name, out)
+
+
+def _declared(mod, parameters: dict) -> dict:
+    tool = {"type": "function", "function": {"name": "create_order", "parameters": parameters}}
+    body = json.dumps({"model": "google/gemini-3.8-flash", "tools": [tool]}).encode()
+    return json.loads(mod._with_gemini_schemas(body))["tools"][0]["function"]["parameters"]["properties"]
+
+
+@pytest.mark.parametrize("name", COPIES)
+def test_a_parameter_declared_by_reference_keeps_its_type(name):
+    # Pydantic's schema for `address: Address`, `previous: list[Address]` and `status: Status = Field(description=...)`
+    address = {"type": "object", "properties": {"city": {"type": "string"}}, "required": ["city"]}
+    got = _declared(COPIES[name], {
+        "type": "object",
+        "properties": {"address": {"$ref": "#/$defs/Address"},
+                       "previous": {"type": "array", "items": {"$ref": "#/$defs/Address"}},
+                       "status": {"allOf": [{"$ref": "#/$defs/Status"}], "description": "where it stands"}},
+        "$defs": {"Address": address, "Status": {"type": "string", "enum": ["new", "paid"]}}})
+    assert got == {"address": address, "previous": {"type": "array", "items": address},
+                   "status": {"type": "string", "enum": ["new", "paid"], "description": "where it stands"}}
+
+
+@pytest.mark.parametrize("name", COPIES)
+def test_a_type_that_refers_to_itself_is_cut(name):
+    node = {"type": "object", "properties": {"children": {"type": "array", "items": {"$ref": "#/$defs/Node"}}}}
+    got = _declared(COPIES[name], {"type": "object", "properties": {"tree": {"$ref": "#/$defs/Node"}},
+                                   "$defs": {"Node": node}})
+    assert got == {"tree": {"type": "object", "properties": {
+        "children": {"type": "array", "items": {"type": "object"}}}}}
