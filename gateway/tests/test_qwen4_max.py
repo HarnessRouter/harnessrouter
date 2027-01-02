@@ -27,6 +27,7 @@ DEFAULTS = {
     "vibe": "claude-sonnet-5.5", "docker-agent": "claude-sonnet-5.5", "fast-agent": "claude-sonnet-5.5", "dcode": "gpt-6.1-sol",
     "systemone": "jev-latest", "qoder": "ultimate",
     "realtime": "gpt-realtime-2.1",
+    "browser-use": "",
     "tradingagents": "claude-sonnet-5.5",
     "vimax": "gpt-5.5",
     "dassi": "claude-sonnet-5.5",      # opt-in (2026-12-28), on the chat bases' shared default

@@ -373,6 +373,7 @@ backend_bin() {
     # vimax has no binary of its own either: the turn process is runner/vimax_driver.py, which
     # imports ViMax from a venv of its own (install_vimax).
     vimax) echo "$TOOLS/vimax-venv/bin/python" ;;
+    browser-use) echo "$TOOLS/browser-use-venv/bin/python" ;;
     tradingagents) echo "$TOOLS/tradingagents/driver.cjs" ;;
     # dassi is an extension on the volume and a Chromium in the container: the link is there when both are.
     dassi) echo "$TOOLS/dassi/chromium" ;;
@@ -598,7 +599,7 @@ install_now() {
 # can gain no privilege (--no-new-privs: no setuid program in the image changes its uid back).
 INSTALL_UID_BASE=19000
 # A new base goes at the END, so no base's uid moves; a base that is gone leaves `-` in its place.
-INSTALL_UID_ORDER=" claude codex hermes pi dsh opencode kilo qwen gemini cline omp goose kimi minimax grok aider openhands agentzero systemone cheetahclaws mimo jcode opensquilla nanobot zeroclaw qoder vibe docker-agent fast-agent dcode - realtime zcode jiuwenswarm fx vimax dassi deeptutor tradingagents "
+INSTALL_UID_ORDER=" claude codex hermes pi dsh opencode kilo qwen gemini cline omp goose kimi minimax grok aider openhands agentzero systemone cheetahclaws mimo jcode opensquilla nanobot zeroclaw qoder vibe docker-agent fast-agent dcode - realtime zcode jiuwenswarm fx vimax dassi deeptutor tradingagents browser-use "
 IU_UID=""; IU_HOME=""
 declare -A IU_HELD=()
 # Every directory the current install has filled, held or given back (a base can fill more than one:
@@ -1326,6 +1327,28 @@ if asks:
   rm -rf "$TOOLS/dassi" && mkdir -p "$TOOLS/dassi" && cp -r --no-preserve=ownership "$da_x" "$TOOLS/dassi/extension" \
     && ln -s /usr/bin/chromium "$TOOLS/dassi/chromium" || { rm -rf "$da_tmp" "$TOOLS/dassi"; return 1; }
   rm -rf "$da_tmp"
+}
+
+# Browser Use (MIT) is opt-in via HR_BACKENDS=browser-use. The gateway owns Chromium.
+BROWSER_USE_PIN=1.0.12
+install_browser_use() {
+  local venv="$TOOLS/browser-use-venv"
+  install_locked_venv browser-use python3 "$venv" browser-use.lock.txt || return 1
+  iu "$venv/bin/python" -IB -m pip check || return 1
+  # Check the loop and deferred tools that the driver imports, without starting a browser.
+  iu env PYTHON_DOTENV_DISABLED=1 ANONYMIZED_TELEMETRY=false BH_TELEMETRY=0 BROWSER_USE_SETUP_LOGGING=false \
+    "$venv/bin/python" -IB -c '
+import sys
+from importlib.metadata import version
+
+if sys.version_info[:2] != (3, 12) or version("browser-use") != sys.argv[1]:
+    sys.exit("Unexpected Browser Use runtime")
+from browser_use.agent.loop import BrowserLoop, Session, run
+from browser_use.llm import compatible_profile
+from pydantic_ai import Agent, CallDeferred, DeferredToolRequests, Tool
+from pydantic_ai.models.openai import OpenAIChatModel
+from pydantic_ai.providers.openai import OpenAIProvider
+' "$BROWSER_USE_PIN"
 }
 
 # TradingAgents is opt-in. Only the bundle and upstream licence survive the install.
@@ -2765,6 +2788,10 @@ install_backends() {
     echo "[harnessrouter] installing the Realtime Harness $REALTIME_PIN (Apache-2.0)…"
     install_base realtime "Realtime Harness" install_realtime || true
   fi
+  if wanted browser-use && ! current browser-use "$(lock_ident "$BROWSER_USE_PIN" "$BROWSER_USE_PIN" browser-use.lock.txt)"; then
+    echo "[harnessrouter] installing Browser Use $BROWSER_USE_PIN (MIT)…"
+    install_base browser-use "Browser Use" install_browser_use || true
+  fi
   if wanted tradingagents && ! current tradingagents "$(tradingagents_ident)"; then
     echo "[harnessrouter] installing TradingAgents $TRADINGAGENTS_PIN (Apache-2.0)…"
     install_base tradingagents "TradingAgents" install_tradingagents || true
@@ -2916,6 +2943,7 @@ install_backends() {
   [ -x "$TOOLS/cheetahclaws-venv/bin/python" ] && export HR_CHEETAHCLAWS_PYTHON="$TOOLS/cheetahclaws-venv/bin/python"
   [ -x "$TOOLS/qoder-venv/bin/python" ] && export HR_QODER_PYTHON="$TOOLS/qoder-venv/bin/python"
   [ -x "$TOOLS/realtime-venv/bin/python" ] && export HR_REALTIME_PYTHON="$TOOLS/realtime-venv/bin/python"
+  [ -x "$(backend_bin browser-use)" ] && export HR_BROWSER_USE_PYTHON="$(backend_bin browser-use)"
   [ -x "$(backend_bin tradingagents)" ] && export HR_TRADINGAGENTS_BUNDLE="$(backend_bin tradingagents)"
   [ -x "$TOOLS/vimax-venv/bin/python" ] && export HR_VIMAX_PYTHON="$TOOLS/vimax-venv/bin/python"
   [ -x "$TOOLS/deeptutor-venv/bin/python" ] && export HR_DEEPTUTOR_PYTHON="$TOOLS/deeptutor-venv/bin/python"

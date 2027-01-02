@@ -17,6 +17,7 @@ import os
 import sys
 import time
 from pathlib import Path
+from unittest.mock import AsyncMock
 
 import pytest
 from fastapi.testclient import TestClient
@@ -370,11 +371,18 @@ def test_a_continuation_reads_its_input_exactly_as_before(env):
 
 
 @pytest.mark.parametrize("base", sorted(gw._BASE_CATALOG))
-def test_every_base_is_handed_the_history(env, base):
+def test_every_base_is_handed_the_history(env, base, monkeypatch):
     """Every base, through the route: the turn is given the history in its prompt and only the new
     message as its own text."""
     hid = _setup(env, base=base)
-    r = _post(env, hid, fork_input())
+    options = {}
+    if base == "browser-use":
+        endpoint = {"name": "local", "provider": "custom", "config": {"api_format": "openai"},
+                    "models": [{"canonical": "local-chat", "provider_id": "local-chat"}]}
+        monkeypatch.setattr(gw, "_integrations_doc", AsyncMock(return_value=[endpoint]))
+        monkeypatch.setattr(gw, "_effective_model_map", AsyncMock(return_value={"local-chat": "local"}))
+        options["model"] = "local-chat"
+    r = _post(env, hid, fork_input(), **options)
     assert r.status_code == 200, r.text
     ran = env["turns"].ran[-1]
     assert ran["backend"] == gw._BASE_CATALOG[base]["backend"]

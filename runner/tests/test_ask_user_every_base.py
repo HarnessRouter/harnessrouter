@@ -2,7 +2,7 @@
 (#476, UEP #944, contract §4 and §5).
 
 Asking: every base that takes MCP servers gets the question server as one more stdio server, with the turn's nonce,
-and the configuration its CLI reads (or its driver's job) carries it; realtime, vimax and tradingagents have the tool built in; the
+and the configuration its CLI reads (or its driver's job) carries it; some drivers have the tool built in; the
 bases in _CANNOT_ASK take none. The base's own question tool is withheld. Off: nothing of the kind. Autonomous: no
 question server whatever else the request says, the own question tool withheld all the same, and one line in the
 instructions the base already reads. Each turn is started for real through _start_turn; nothing runs."""
@@ -19,7 +19,7 @@ import yaml
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 import server  # noqa: E402
 
-BUILTIN = {"realtime", "vimax", "deeptutor", "tradingagents"}
+BUILTIN = {"realtime", "vimax", "deeptutor", "tradingagents", "browser-use"}
 SERVED = sorted(set(server.BACKENDS) - set(server._CANNOT_ASK) - BUILTIN)
 AUTONOMOUS = server._AUTONOMOUS_LINE
 
@@ -74,6 +74,9 @@ def start(tmp_path, tmp_path_factory, monkeypatch):
         ws = tmp_path / f"ws-{backend}-{len(list(tmp_path.iterdir()))}"
         spec = server.BACKENDS[backend]
         monkeypatch.setattr(server, "_SANDBOX_PER_SESSION", backend == "dassi")      # it starts only where a task has a user or a box of its own
+        if backend == "browser-use":
+            monkeypatch.setattr(server.browser_use_backend, "PYTHON", sys.executable)
+            kw["mcp_servers"] = [{"name": "plugs", "url": "https://plugs.example/mcp"}]
         req = server.TurnReq(backend=backend, provider=(spec.get("providers") or ["openai"])[0], model="m",
                              prompt="hi", cwd=str(ws), auth=server.Auth(api_key="k", base_url="https://api.example/v1"),
                              **kw)
@@ -133,7 +136,14 @@ def test_an_autonomous_turn_of_a_built_in_driver_is_told_so_in_its_job(start, ba
     assert AUTONOMOUS not in text and json.dumps(AUTONOMOUS)[1:-1] not in text, "said once, by the driver"
 
 
+def test_browser_use_without_questions_keeps_its_builtin_tool_off(start):
+    rec, text, _ = start("browser-use")
+    assert rec["asks"] is False and rec["ask_nonce"] == "" and "ask_user_mcp.py" not in text
+    assert re.search(r'input_requests\\*": false', text)
+
+
 def test_the_bases_with_the_tool_built_in_are_told_so_and_given_no_server(start):
+    assert BUILTIN == server._ASK_BUILTIN
     for backend in sorted(BUILTIN):
         rec, text, _ = start(backend, input_requests=True)
         assert rec["asks"] is True and rec["ask_nonce"] == "" and "ask_user_mcp.py" not in text
