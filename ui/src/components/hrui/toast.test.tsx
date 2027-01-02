@@ -33,4 +33,46 @@ describe('toast', () => {
     el.remove();
     jest.useRealTimers();
   });
+
+  it.each(['uac-composer', 'composer', 'savebar'])('stands above the %s where it would cover it, and in its own place otherwise', (cls) => {
+    const el = document.createElement('div'); document.body.appendChild(el);
+    const bar = document.createElement('div'); bar.className = cls; document.body.appendChild(bar);
+    const rect = (top: number, bottom: number, left = 300, right = 900) => ({ top, bottom, left, right, height: bottom - top }) as DOMRect;
+    let barAt = rect(640, 756);
+    const spy = jest.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      return this === bar ? barAt : rect(706, 744, 500, 700);
+    });
+    const root: Root = createRoot(el);
+    act(() => { root.render(<ToastHost />); });
+    const place = (said: string) => { act(() => { toast(said); }); return (el.querySelector('.toast') as HTMLElement).style.bottom; };
+    expect(place('Not sent.')).toBe(`${window.innerHeight - 640 + 8}px`);
+    barAt = rect(300, 420);
+    expect(place('Higher up.')).toBe('');
+    barAt = rect(640, 756, 720, 1000);
+    expect(place('Beside it.')).toBe('');
+    barAt = rect(0, 0, 0, 0);
+    expect(place('Not shown.')).toBe('');
+    act(() => { root.unmount(); }); spy.mockRestore(); el.remove(); bar.remove();
+  });
+
+  it('goes up with a message box that grows while the line is shown', () => {
+    let grown: () => void = () => {}; const gone = jest.fn();
+    Object.assign(globalThis, { ResizeObserver: class { constructor(f: () => void) { grown = f; } observe() {} disconnect() { gone(); } } });
+    const el = document.createElement('div'); document.body.appendChild(el);
+    const bar = document.createElement('div'); bar.className = 'uac-composer'; document.body.appendChild(bar);
+    let top = 700;
+    const spy = jest.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      return (this === bar ? { top, bottom: 756, left: 300, right: 900, height: 756 - top } : { top: 706, bottom: 744, left: 500, right: 700, height: 38 }) as DOMRect;
+    });
+    const root: Root = createRoot(el);
+    act(() => { root.render(<ToastHost />); });
+    act(() => { toast('Not sent.'); });
+    const bottom = () => (el.querySelector('.toast') as HTMLElement).style.bottom;
+    expect(bottom()).toBe(`${window.innerHeight - 700 + 8}px`);
+    top = 560; grown();
+    expect(bottom()).toBe(`${window.innerHeight - 560 + 8}px`);
+    act(() => { root.unmount(); });
+    expect(gone).toHaveBeenCalledTimes(1);
+    spy.mockRestore(); el.remove(); bar.remove(); Reflect.deleteProperty(globalThis, 'ResizeObserver');
+  });
 });
