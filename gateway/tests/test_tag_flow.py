@@ -1076,3 +1076,10 @@ def test_telegram_puts_the_ack_in_place_of_the_pen_or_clears_it(w):
     run(port.settle({"chat_id": GROUP, "thread_key": "msg:300"}, ["303"], False))
     got = sent(w, "setMessageReaction")
     assert [(r["message_id"], r["reaction"]) for r in got] == [(302, [{"type": "emoji", "emoji": "👀"}]), (303, [])]
+
+
+def test_a_chat_is_told_a_picture_in_words_not_its_markdown(w, gw):
+    acct, task = _running_task(w)
+    gw.text = "Plums lead.\n\n![Fruit by count](charts/fruit.png)"
+    run(turns._run(acct, task["id"]))
+    assert gw.port.calls[-1] == ("result", "Plums lead.\n\nFruit by count (fruit.png)", "300")

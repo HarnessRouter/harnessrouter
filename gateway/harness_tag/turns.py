@@ -31,7 +31,7 @@ from typing import Protocol
 
 import httpx
 
-from harness_tag import core
+from harness_tag import core, pictures
 
 log = logging.getLogger("harness.tag")
 
@@ -816,7 +816,7 @@ async def _turn(account: dict, task: dict, port: Port) -> tuple[str, float]:
         await port.stopped(task, elapsed)
         return core.TASK_STOPPED, cost
     if status in ("completed", "incomplete") and text:
-        await port.result(task, text, elapsed)
+        await port.result(task, pictures.as_words(text), elapsed)
         if not is_dm and last_read:
             # a thread under the channel's message it answered branches from here (_branch_plan); every group
             # conversation's points count its turns, for the guard said again (GUARD_EVERY)
