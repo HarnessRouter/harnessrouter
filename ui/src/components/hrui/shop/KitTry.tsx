@@ -15,6 +15,10 @@
 // design's starter sheet (Connect your app, starter: the coding agent takes the kit's app from the
 // starter-kit repository, in that repository's own steps), as the design's launchKit does, rather
 // than leaving the page.
+//
+// A kit with no app of its own (route "", the Love Story kit: an agent used in its harness's own chat) has nothing
+// to frame: its page is what the kit is and one button, Add (the launch sheet, then its harness) or, once added,
+// Open (its harness).
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
@@ -29,7 +33,7 @@ import { cutWords, durMs, preview, type TaskState } from '../setup/fmt';
 import { rowOf, type SetupRow } from '../setups';
 import { SetUpApp } from '../SetUpApp';
 import { TraceView, dkind, ROLE, turnsOf, turnSpan, type DKind } from '../trace/TraceView';
-import { appHref, appPath, envPending, fetchKitBases, fetchKits, KIT_ENV_POLL_MS, kitTower, launchError, launchKit, partsOf, runtimeOf, type Base, type Kit, type Launched } from './kits';
+import { appHref, appPath, envPending, fetchKitBases, fetchKits, hasApp, KIT_ENV_POLL_MS, kitTower, launchError, launchKit, partsOf, refreshKit, runtimeOf, type Base, type Kit, type Launched } from './kits';
 import { EnvLine, HLogo, KitIc } from './parts';
 import { LaunchSheet, type LaunchMode } from './LaunchSheet';
 import { useKitRun, type FRow } from './useKitRun';
@@ -105,7 +109,7 @@ export function KitTryPage({ kitId }: { kitId: string }) {
   // up what its kit definition has changed since (its package, its prompt, the tools it needs).
   const opened = useRef('');
   useEffect(() => {
-    if (!kit) return;
+    if (!kit || !hasApp(kit)) return;
     if (!kit.launched) { setApp('setup'); return; }
     if (opened.current === kit.id) return;
     opened.current = kit.id;
@@ -127,7 +131,22 @@ export function KitTryPage({ kitId }: { kitId: string }) {
     return () => { alive = false; clearInterval(t); };
   }, [envWait, kitId]);
 
-  const run = useKitRun(kit?.launched ? kit.harnessId : null);
+  // A kit with no app of its own has nothing to see on a page of its own, and framing the address an app would have
+  // shows "Not found". Added, its harness's chat opens at once, in this page's place, so Back goes where the person
+  // was; not yet, its launch sheet opens at once, and Add opens the chat (onLaunched). Closing the sheet leaves the
+  // page, with Add. Added, it is brought current on the way, in the background (refreshKit), as a kit with an app
+  // is by its launch.
+  const routed = useRef('');
+  useEffect(() => {
+    if (!kit || hasApp(kit) || routed.current === kit.id) return;
+    routed.current = kit.id;
+    if (kit.launched && kit.harnessId) {
+      refreshKit(kit.id);
+      openNewSetup({ push: router.replace, replace: router.replace }, { id: kit.harnessId });
+    } else setSheet('launch');
+  }, [kit, router]);
+
+  const run = useKitRun(kit?.launched && hasApp(kit) ? kit.harnessId : null);
   const st: TaskState | null = run.st;
   const following = !!run.card;
   const isRun = st === 'running';
@@ -343,22 +362,43 @@ export function KitTryPage({ kitId }: { kitId: string }) {
     frameIn = <div className="kt-idle"><p role="status">{app === 'opening' ? `Opening ${kit.title}…` : ''}</p></div>;
   }
 
+  const head = (act: ReactNode) => (
+    <header className="kt-h">
+      <Link className="kt-back" href="/shop">‹ Shop</Link>
+      <div className="kt-id">
+        <KitIc kit={kit} as="span" />
+        <div>
+          <h1>{kit.title}</h1>
+          <p className="kt-meta meta"><span className="meta-in">{meta.map((m, i) => <span key={i} className="meta-i">{m}</span>)}</span></p>
+        </div>
+      </div>
+      <div className="kt-act">{act}</div>
+    </header>
+  );
+
+  if (!hasApp(kit)) {
+    // added: its harness, where it is used; not yet: the launch sheet, which opens the harness when it is done
+    // (onLaunched)
+    const hid = kit.launched ? kit.harnessId : null;
+    return (
+      <div className="kt kt-agent">
+        {head(hid
+          ? <button type="button" className="btn primary" onClick={() => { refreshKit(kit.id); openNewSetup(router, { id: hid }); }}>Open</button>
+          : <button type="button" className="btn primary" onClick={() => setSheet('launch')}>Add</button>)}
+        <EnvLine kit={kit} className="kt-env" />
+        <div className="kt-about">
+          {kit.tagline ? <p className="kt-lead">{kit.tagline}</p> : null}
+          {kit.description ? <p className="kt-desc">{kit.description}</p> : null}
+        </div>
+        {sheet ? <LaunchSheet kit={kit} bases={bases} basesFailed={basesErr} onRetryBases={loadBases} mode={sheet} onClose={() => setSheet(null)} onDone={onLaunched} /> : null}
+      </div>
+    );
+  }
+
   return (
     // `done` is the design's mark for showing the next step on the app tab; it stays on
     <div className="kt done" data-tab={tab}>
-      <header className="kt-h">
-        <Link className="kt-back" href="/shop">‹ Shop</Link>
-        <div className="kt-id">
-          <KitIc kit={kit} as="span" />
-          <div>
-            <h1>{kit.title}</h1>
-            <p className="kt-meta meta"><span className="meta-in">{meta.map((m, i) => <span key={i} className="meta-i">{m}</span>)}</span></p>
-          </div>
-        </div>
-        <div className="kt-act">
-          <button type="button" className="btn" onClick={() => void launchToUsers()}>Launch to your users</button>
-        </div>
-      </header>
+      {head(<button type="button" className="btn" onClick={() => void launchToUsers()}>Launch to your users</button>)}
       <EnvLine kit={kit} className="kt-env" />
       <div className="kt-tabs" role="tablist" onKeyDown={(e) => tabKeys(e, KT_TABS, tab, setTab)}>
         <button type="button" role="tab" aria-selected={tab === 'app'} tabIndex={tab === 'app' ? 0 : -1} className={tab === 'app' ? 'on' : ''} onClick={() => setTab('app')}>App</button>

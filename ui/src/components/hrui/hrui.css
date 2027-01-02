@@ -2426,6 +2426,12 @@
 #hrui .kt-env:where(:not(.hrui-legacy *)){flex:none;margin:0;padding:8px 28px;border-bottom:1px solid var(--line);font-size:13px;line-height:1.45;color:var(--muted);overflow-wrap:anywhere}#hrui .kt-env.bad:where(:not(.hrui-legacy *)){color:var(--fg)}#hrui .kt-env a:where(:not(.hrui-legacy *)){text-decoration:underline}
 @media (max-width:1100px){#hrui .kt-env:where(:not(.hrui-legacy *)){padding:8px 24px}}
 @media (max-width:700px){#hrui .kt-env:where(:not(.hrui-legacy *)){padding:8px 16px}}
+/* a kit with no app of its own: what it is, under the header, in place of the app and its trace */
+#hrui .kt-agent .kt-about:where(:not(.hrui-legacy *)){padding:28px;max-width:736px}
+#hrui .kt-agent .kt-lead:where(:not(.hrui-legacy *)){font-size:17px;line-height:1.45;font-weight:500;color:var(--fg);margin:0 0 12px}
+#hrui .kt-agent .kt-desc:where(:not(.hrui-legacy *)){font-size:15px;line-height:1.6;color:var(--muted);margin:0}
+@media (max-width:1100px){#hrui .kt-agent .kt-about:where(:not(.hrui-legacy *)){padding:24px}}
+@media (max-width:700px){#hrui .kt-agent .kt-about:where(:not(.hrui-legacy *)){padding:18px 16px}#hrui .kt-agent .kt-lead:where(:not(.hrui-legacy *)){font-size:16px}}
 #hrui .kc-meta .h-logo:where(:not(.hrui-legacy *)){margin-right:1px}#hrui .kc-dot:where(:not(.hrui-legacy *)){color:var(--faint)}#hrui .kc-m:where(:not(.hrui-legacy *)){font-family:var(--mono);font-size:12px;color:var(--muted);overflow:hidden;text-overflow:ellipsis}
 #hrui .kc.set .kc-pieces:where(:not(.hrui-legacy *)){margin:8px 0 0;gap:5px}
 #hrui .kc.set .kp:where(:not(.hrui-legacy *)){padding:2px 8px 2px 4px;border-radius:7px;font-size:12px;gap:4px}#hrui .kc.set .kp .iso:where(:not(.hrui-legacy *)){width:15px}
